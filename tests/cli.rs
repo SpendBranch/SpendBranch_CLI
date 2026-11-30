@@ -41,6 +41,16 @@ impl System for Inert {
 
 /// Runs the command line with only these variables set; `tty` says whether it is a terminal.
 fn run_env(args: &[&str], vars: &[(&str, &str)], tty: bool) -> (i32, String) {
+    run_sized(args, vars, tty, None)
+}
+
+/// The same, on a terminal `columns` wide (`None`: it does not say).
+fn run_sized(
+    args: &[&str],
+    vars: &[(&str, &str)],
+    tty: bool,
+    columns: Option<u16>,
+) -> (i32, String) {
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
     let vars: Vec<(String, String)> = vars
         .iter()
@@ -57,6 +67,7 @@ fn run_env(args: &[&str], vars: &[(&str, &str)], tty: bool) -> (i32, String) {
             sleep: &|_| {},
             open_url: &|_| {},
             interactive: tty,
+            columns,
             system: &Inert,
         },
     );
@@ -111,6 +122,34 @@ fn color_goes_as_far_as_the_terminal_says_it_shows() {
         plain.contains("( @ )"),
         "the owl keeps its shape without color"
     );
+}
+
+#[test]
+fn a_terminal_narrower_than_the_screens_gets_them_without_borders_but_with_color() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().to_str().unwrap();
+    let vars = [("SPENDBRANCH_HOME", home), ("TERM", "xterm")];
+    let screen = |columns| run_sized(&[], &vars, true, columns).1;
+    for wide in [None, Some(80), Some(200)] {
+        assert!(screen(wide).contains('╭'), "{wide:?}: the box");
+    }
+    for narrow in [Some(79), Some(40)] {
+        let text = screen(narrow);
+        assert!(
+            !text.contains('╭') && !text.contains('│'),
+            "{narrow:?}: {text}"
+        );
+        assert!(
+            !text.contains("( @ )"),
+            "{narrow:?}: no owl, the help instead"
+        );
+        assert!(
+            text.contains("[1;33mspendbranch"),
+            "{narrow:?}: color stays"
+        );
+    }
+    let (_, help) = run_sized(&["--help"], &vars, true, Some(60));
+    assert!(!help.contains("──"), "no rules: {help}");
 }
 
 #[test]

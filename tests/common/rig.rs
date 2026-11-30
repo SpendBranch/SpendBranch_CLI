@@ -191,6 +191,7 @@ impl Rig {
                 sleep: &|d| sleeps.borrow_mut().push(d.as_secs()),
                 open_url: &|u| opened.borrow_mut().push(u.to_owned()),
                 interactive: tty,
+                columns: None,
                 system: &self.system,
             },
         );

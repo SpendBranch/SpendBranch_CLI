@@ -25,6 +25,8 @@ pub struct Io<'a> {
     pub sleep: &'a dyn Fn(Duration),
     pub open_url: &'a dyn Fn(&str),
     pub interactive: bool,
+    /// The terminal's width, when it says.
+    pub columns: Option<u16>,
     pub system: &'a dyn System,
 }
 
@@ -76,14 +78,15 @@ fn ctx<'b>(env: Env<'b>, io: &'b mut Io, style: Style) -> Ctx<'b> {
 }
 
 fn dispatch(args: &[String], env: Env, io: &mut Io) -> Result<i32, Box<dyn std::error::Error>> {
-    // Borders and the owl only on a terminal; color only as far as the terminal says it goes.
+    // Borders, the owl and spinners only on a terminal at least as wide as the screens (a
+    // narrower one would break them across lines); color as far as the terminal says it goes.
     let st = Style {
         colors: if io.interactive {
             colors(env)
         } else {
             Colors::None
         },
-        tty: io.interactive,
+        tty: io.interactive && io.columns.is_none_or(|c| usize::from(c) >= screen::WIDTH),
     };
     let command = match args::parse(args) {
         Ok(c) => c,
@@ -94,7 +97,8 @@ fn dispatch(args: &[String], env: Env, io: &mut Io) -> Result<i32, Box<dyn std::
     };
     let text = match command {
         Parsed::Version => VERSION.to_owned(),
-        Parsed::Home if io.interactive => screen::home(st, &commands::home(&ctx(env, io, st))),
+        // The start screen is a box with the owl: only where boxes are drawn.
+        Parsed::Home if st.tty => screen::home(st, &commands::home(&ctx(env, io, st))),
         Parsed::Home | Parsed::Help => screen::help(st),
         Parsed::CommandHelp(name) => match messages::command_help(name) {
             Some(h) => screen::command_help(st, h),
