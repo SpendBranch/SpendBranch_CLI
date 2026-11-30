@@ -78,17 +78,34 @@ fn home_screen(vars: &[(&str, &str)]) -> String {
 }
 
 #[test]
-fn the_owl_on_a_terminal_is_colored_only_where_truecolor_is_known_to_work() {
-    let escapes = |vars: &[(&str, &str)]| home_screen(vars).contains('\x1b');
-    assert!(escapes(&[("COLORTERM", "truecolor")]));
-    assert!(escapes(&[
+fn color_goes_as_far_as_the_terminal_says_it_shows() {
+    let screen = |vars: &[(&str, &str)]| home_screen(vars);
+    let truecolor = |vars: &[(&str, &str)]| screen(vars).contains("[38;2;");
+    assert!(truecolor(&[("COLORTERM", "truecolor")]));
+    assert!(truecolor(&[
         ("COLORTERM", "24bit"),
         ("TERM", "xterm-256color")
     ]));
-    assert!(!escapes(&[]), "no COLORTERM: no promise of truecolor");
-    assert!(escapes(&[("WT_SESSION", "0c1d2e3f")]), "Windows Terminal");
-    assert!(!escapes(&[("COLORTERM", "truecolor"), ("TERM", "dumb")]));
-    assert!(!escapes(&[("COLORTERM", "truecolor"), ("NO_COLOR", "1")]));
+    assert!(truecolor(&[("WT_SESSION", "0c1d2e3f")]), "Windows Terminal");
+    // macOS Terminal: 256 colors, no COLORTERM. The owl and the amber in the nearest of them.
+    let near = screen(&[("TERM", "xterm-256color")]);
+    assert!(near.contains("[38;5;") && !near.contains("[38;2;"));
+    // Any other terminal: the 16 standard colors, and the owl without them.
+    let basic = screen(&[("TERM", "xterm")]);
+    assert!(basic.contains("[1;33m") && !basic.contains("[38;"));
+    assert!(
+        basic.contains("( @ )") && basic.contains('✗'),
+        "glyphs, not [x] marks"
+    );
+    // No TERM (the old Windows console), `dumb` or `NO_COLOR`: no escape at all.
+    for vars in [
+        &[][..],
+        &[("COLORTERM", "truecolor"), ("TERM", "dumb")],
+        &[("COLORTERM", "truecolor"), ("NO_COLOR", "1")],
+        &[("TERM", "xterm-256color"), ("NO_COLOR", "1")],
+    ] {
+        assert!(!screen(vars).contains(''), "{vars:?}");
+    }
     let plain = home_screen(&[]);
     assert!(
         plain.contains("( @ )"),
