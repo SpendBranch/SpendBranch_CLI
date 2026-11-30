@@ -496,6 +496,31 @@ pub fn joint(st: Style) -> Option<String> {
     st.tty.then(|| st.line("│"))
 }
 
+// --- questions ------------------------------------------------------------------------
+
+/// A yes/no question as `messages` writes it (what it is about, then the question line ending
+/// in `[y/N] `). On a terminal the question line gets an amber `?`, bold text and a dim choice;
+/// elsewhere the text as it is.
+pub fn question(st: Style, text: &str) -> String {
+    if !st.tty {
+        return text.to_owned();
+    }
+    let (about, ask) = text.rsplit_once('\n').unwrap_or(("", text));
+    let ask = ask.trim_end();
+    let (words, choice) = ask.rsplit_once(' ').unwrap_or((ask, ""));
+    let line = format!("{} {} {} ", st.accent("?"), st.bold(words), st.dim(choice));
+    if about.is_empty() {
+        line
+    } else {
+        format!("{about}\n{line}")
+    }
+}
+
+/// Said under a question whose answer was neither yes nor no.
+pub fn answer_hint(st: Style) -> String {
+    format!("  {}", st.dim("Answer y or n (Enter is no)."))
+}
+
 // --- login ----------------------------------------------------------------------------
 
 /// Where to approve this device, and the code to check there. Off a terminal the same three

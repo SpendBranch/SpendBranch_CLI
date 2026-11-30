@@ -251,6 +251,33 @@ impl Write for Held<'_> {
     }
 }
 
+/// Asks a yes/no question (`text` ends in `[y/N] `): only `y` or `yes` is yes. On a terminal an
+/// answer that is neither yes, no nor empty is asked again, up to three times in all; anywhere
+/// else, and at the end of input, it is no.
+pub(super) fn confirm(ctx: &mut Ctx, text: &str) -> Result<bool> {
+    const TRIES: usize = 3;
+    let st = ctx.style;
+    let mut asking = screen::question(st, text);
+    for _ in 0..TRIES {
+        write!(ctx.out, "{asking}")?;
+        ctx.out.flush()?;
+        let mut answer = String::new();
+        if ctx.input.read_line(&mut answer)? == 0 {
+            return Ok(false);
+        }
+        match answer.trim().to_ascii_lowercase().as_str() {
+            "y" | "yes" => return Ok(true),
+            "" | "n" | "no" => return Ok(false),
+            _ if !st.tty => return Ok(false),
+            _ => {}
+        }
+        writeln!(ctx.out, "{}", screen::answer_hint(st))?;
+        // Again, the question line alone.
+        asking = screen::question(st, text.rsplit('\n').next().unwrap_or(text));
+    }
+    Ok(false)
+}
+
 pub(super) fn say(ctx: &mut Ctx, text: &str, code: i32) -> Result<i32> {
     writeln!(ctx.out, "{text}")?;
     Ok(code)

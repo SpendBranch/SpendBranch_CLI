@@ -1,5 +1,5 @@
 //! `login`: pair this device with the person's organization.
-use super::super::{Ctx, Result, captured, redraw, say, wipe};
+use super::super::{Ctx, Result, captured, confirm, redraw, say, wipe};
 use super::status::local_status;
 use super::{Account, Connection, failure, fetch_status, now, open, raw_status, revoke};
 use crate::api::{
@@ -119,14 +119,7 @@ fn confirmed(ctx: &mut Ctx, organization: &str, member: Option<&str>) -> Result<
         Some(member) => writeln!(ctx.out, "Member: {member}")?,
         None => writeln!(ctx.out, "{}", m::MEMBER_UNKNOWN)?,
     }
-    write!(ctx.out, "{}", m::confirm_organization(organization))?;
-    ctx.out.flush()?;
-    let mut answer = String::new();
-    ctx.input.read_line(&mut answer)?;
-    Ok(matches!(
-        answer.trim().to_ascii_lowercase().as_str(),
-        "y" | "yes"
-    ))
+    confirm(ctx, &m::confirm_organization(organization))
 }
 
 fn wait_for_lock(ctx: &mut Ctx, dir: &std::path::Path) -> Result<Option<lock::SyncLock>> {

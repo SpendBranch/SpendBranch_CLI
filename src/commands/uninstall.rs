@@ -3,7 +3,7 @@
 //! whether something is left.
 use super::account::{self, Disconnected, Revoked};
 use super::hooks::{self, Removal};
-use super::{Ctx, Result, spinning};
+use super::{Ctx, Result, confirm, spinning};
 use crate::cli::{messages as m, render, screen};
 use crate::infra::{
     paths, scheduler,
@@ -32,11 +32,7 @@ pub(super) fn run(ctx: &mut Ctx, yes: bool) -> Result<i32> {
     }
     writeln!(ctx.out, "{}\n", screen::title(ctx.style, m::UNINSTALL_WHAT))?;
     if !yes {
-        write!(ctx.out, "{}", m::UNINSTALL_ASK)?;
-        ctx.out.flush()?;
-        let mut answer = String::new();
-        ctx.input.read_line(&mut answer)?;
-        if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+        if !confirm(ctx, m::UNINSTALL_ASK)? {
             writeln!(ctx.out, "{}", m::UNINSTALL_CANCELLED)?;
             return Ok(1);
         }
