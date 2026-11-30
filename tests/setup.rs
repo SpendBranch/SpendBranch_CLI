@@ -90,7 +90,11 @@ fn running_setup_again_changes_nothing() {
 
     let out = rig.run(&["setup"]);
     assert_eq!(out.code, 0, "{}", out.text);
-    assert!(out.text.contains("Already connected to"), "{}", out.text);
+    assert!(
+        out.text.contains("Already connected to \"Acme Inc.\". Use"),
+        "{}",
+        out.text
+    );
     assert!(out.text.contains("is already installed"), "{}", out.text);
     assert_eq!(
         rig.store().meta_get("device_id").unwrap(),

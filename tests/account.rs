@@ -50,7 +50,14 @@ fn login_status_and_logout_work_end_to_end() {
         login.text
     );
     assert!(login.text.contains("Code: BCDF-GHJK"));
-    assert!(login.text.contains(&messages::ready("Acme Inc.")));
+    // The name in quotes: one ending in a period does not end the sentence twice.
+    assert!(
+        login
+            .text
+            .contains("Ready: this device collects for \"Acme Inc.\"."),
+        "{}",
+        login.text
+    );
     assert!(
         login.text.contains(messages::KEY_IN_FILE),
         "the key is in a file here"
