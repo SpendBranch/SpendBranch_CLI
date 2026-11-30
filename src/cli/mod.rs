@@ -9,7 +9,7 @@ use crate::commands::{self, Ctx};
 use crate::env::Env;
 use crate::infra::system::System;
 use args::Parsed;
-use screen::Style;
+use screen::{Colors, Style};
 use std::{
     io::{BufRead, Write},
     time::Duration,
@@ -25,19 +25,32 @@ pub struct Io<'a> {
     pub sleep: &'a dyn Fn(Duration),
     pub open_url: &'a dyn Fn(&str),
     pub interactive: bool,
+    /// The terminal's width, when it says.
+    pub columns: Option<u16>,
     pub system: &'a dyn System,
 }
 
 /// Exit codes: 0 success, 1 failure, 2 wrong usage.
-/// The one place that decides color: only where the terminal says it shows truecolor
-/// (`COLORTERM`, or Windows Terminal's `WT_SESSION`), never
-/// with `NO_COLOR` or `TERM=dumb`.
-pub fn truecolor(env: Env) -> bool {
-    env("NO_COLOR").is_none_or(|v| v.is_empty())
-        && env("TERM").as_deref() != Some("dumb")
-        && (matches!(env("COLORTERM").as_deref(), Some("truecolor" | "24bit"))
-            // Windows Terminal shows truecolor but sets no COLORTERM.
-            || env("WT_SESSION").is_some_and(|v| !v.is_empty()))
+/// The one place that decides color, from what the terminal says it shows: truecolor
+/// (`COLORTERM`, or Windows Terminal's `WT_SESSION`), 256 colors (`TERM=*-256color`), or the 16
+/// standard ones (any other `TERM`). None with `NO_COLOR`, `TERM=dumb`, or no `TERM` at all
+/// (the old Windows console shows escape codes as text).
+pub fn colors(env: Env) -> Colors {
+    let term = env("TERM").unwrap_or_default();
+    if env("NO_COLOR").is_some_and(|v| !v.is_empty()) || term == "dumb" {
+        Colors::None
+    } else if matches!(env("COLORTERM").as_deref(), Some("truecolor" | "24bit"))
+        // Windows Terminal shows truecolor but sets no COLORTERM.
+        || env("WT_SESSION").is_some_and(|v| !v.is_empty())
+    {
+        Colors::True
+    } else if term.contains("256color") {
+        Colors::Ansi256
+    } else if !term.is_empty() {
+        Colors::Basic
+    } else {
+        Colors::None
+    }
 }
 
 pub fn run_with(args: &[String], env: Env, io: &mut Io) -> i32 {
@@ -65,10 +78,15 @@ fn ctx<'b>(env: Env<'b>, io: &'b mut Io, style: Style) -> Ctx<'b> {
 }
 
 fn dispatch(args: &[String], env: Env, io: &mut Io) -> Result<i32, Box<dyn std::error::Error>> {
-    // Borders and the owl only on a terminal; color only where truecolor is known to work.
+    // Borders, the owl and spinners only on a terminal at least as wide as the screens (a
+    // narrower one would break them across lines); color as far as the terminal says it goes.
     let st = Style {
-        color: io.interactive && truecolor(env),
-        tty: io.interactive,
+        colors: if io.interactive {
+            colors(env)
+        } else {
+            Colors::None
+        },
+        tty: io.interactive && io.columns.is_none_or(|c| usize::from(c) >= screen::WIDTH),
     };
     let command = match args::parse(args) {
         Ok(c) => c,
@@ -79,7 +97,8 @@ fn dispatch(args: &[String], env: Env, io: &mut Io) -> Result<i32, Box<dyn std::
     };
     let text = match command {
         Parsed::Version => VERSION.to_owned(),
-        Parsed::Home if io.interactive => screen::home(st, &commands::home(&ctx(env, io, st))),
+        // The start screen is a box with the owl: only where boxes are drawn.
+        Parsed::Home if st.tty => screen::home(st, &commands::home(&ctx(env, io, st))),
         Parsed::Home | Parsed::Help => screen::help(st),
         Parsed::CommandHelp(name) => match messages::command_help(name) {
             Some(h) => screen::command_help(st, h),

@@ -1,12 +1,12 @@
 //! `login`: pair this device with the person's organization.
-use super::super::{Ctx, Result, say};
+use super::super::{Ctx, Result, captured, confirm, redraw, say, wipe};
 use super::status::local_status;
 use super::{Account, Connection, failure, fetch_status, now, open, raw_status, revoke};
 use crate::api::{
     ApiFailure, PairingStarted, PollOutcome, PollToken, Polled, ServerUrl, StartPairing,
 };
 use crate::auth::{DeviceId, DeviceKey};
-use crate::cli::{VERSION, messages as m, render};
+use crate::cli::{VERSION, messages as m, render, screen};
 use crate::infra::{
     http::Client,
     keys::{self, Backend, Slot},
@@ -119,14 +119,7 @@ fn confirmed(ctx: &mut Ctx, organization: &str, member: Option<&str>) -> Result<
         Some(member) => writeln!(ctx.out, "Member: {member}")?,
         None => writeln!(ctx.out, "{}", m::MEMBER_UNKNOWN)?,
     }
-    write!(ctx.out, "{}", m::confirm_organization(organization))?;
-    ctx.out.flush()?;
-    let mut answer = String::new();
-    ctx.input.read_line(&mut answer)?;
-    Ok(matches!(
-        answer.trim().to_ascii_lowercase().as_str(),
-        "y" | "yes"
-    ))
+    confirm(ctx, &m::confirm_organization(organization))
 }
 
 fn wait_for_lock(ctx: &mut Ctx, dir: &std::path::Path) -> Result<Option<lock::SyncLock>> {
@@ -253,26 +246,62 @@ fn pair(
     };
     writeln!(
         ctx.out,
-        "Open this address in your browser to approve this device:\n  {}\nCode: {}\nIt expires in {} minutes.",
-        started.verification_uri_complete,
-        started.user_code,
-        started.expires_in / 60
+        "{}",
+        screen::pairing(
+            ctx.style,
+            &started.verification_uri_complete,
+            &started.user_code,
+            started.expires_in / 60
+        )
     )?;
     if ctx.interactive && (ctx.env)("SPENDBRANCH_NO_BROWSER").is_none() {
         (ctx.open_url)(&started.verification_uri_complete);
     }
     let (mut interval, mut waited, mut trouble) = (started.interval, 0u64, 0u32);
+    let mut turn = Turn::default();
     loop {
         // Do not wait for a poll that would come after the code is dead.
         if waited + interval > started.expires_in {
+            wipe(ctx.out, &mut turn.shown)?;
             return Ok(Paired::Stopped(say(ctx, m::LOGIN_EXPIRED, 1)?));
         }
-        (ctx.sleep)(Duration::from_secs(interval));
+        turn.wait(ctx, interval, started.expires_in - waited)?;
         waited += interval;
-        match poll(ctx, &client, &started, &mut interval, &mut trouble)? {
-            Step::Again => {}
-            Step::Done(paired) => return Ok(paired),
+        // What a poll says waits until the turning line is gone.
+        let (step, said) = captured(ctx, |ctx| {
+            poll(ctx, &client, &started, &mut interval, &mut trouble)
+        })?;
+        if let Step::Done(paired) = step {
+            wipe(ctx.out, &mut turn.shown)?;
+            ctx.out.write_all(said.as_bytes())?;
+            return Ok(paired);
         }
+        ctx.out.write_all(said.as_bytes())?;
+    }
+}
+
+/// The line that turns on a terminal while the approval is awaited.
+#[derive(Default)]
+struct Turn {
+    tick: usize,
+    shown: usize,
+}
+
+impl Turn {
+    /// Waits `secs` before the next poll: one sleep off a terminal, a turning line with the
+    /// code's time left (`left` at the start) on one.
+    fn wait(&mut self, ctx: &mut Ctx, secs: u64, left: u64) -> Result<()> {
+        if !ctx.style.tty {
+            (ctx.sleep)(Duration::from_secs(secs));
+            return Ok(());
+        }
+        for i in 0..secs * 10 {
+            let line = screen::awaiting(ctx.style, self.tick, left - i / 10);
+            redraw(ctx.out, &line, &mut self.shown)?;
+            (ctx.sleep)(Duration::from_millis(100));
+            self.tick += 1;
+        }
+        Ok(())
     }
 }
 

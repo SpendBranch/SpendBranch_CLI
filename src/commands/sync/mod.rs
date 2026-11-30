@@ -1,7 +1,7 @@
 //! `sync`: read what is new from the sources that are on, then send the buffer in batches.
 //! Nothing leaves the buffer until the server answered for it, so a crash loses nothing.
 use super::account::{self, Loaded, now, open};
-use super::{Ctx, Result, say};
+use super::{Ctx, Result, captured, say, show_step};
 use crate::cli::messages as m;
 use crate::contract::Source;
 use crate::infra::{clock, hook_log, lock};
@@ -22,6 +22,21 @@ pub(super) struct Tally {
     pub(super) held: BTreeMap<&'static str, u64>,
     /// Items the server kept failing on even alone: kept, at the end of the queue.
     pub(super) stuck: u64,
+    /// Each source that is on, and what reading it gave.
+    pub(super) read: Vec<(Source, Read)>,
+    /// Batches sent so far, for the line that turns while one goes.
+    pub(super) batches: u64,
+}
+
+/// What reading a source gave.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Read {
+    /// Observations saved to the buffer.
+    New(u64),
+    /// The buffer had no room: nothing was saved.
+    Full,
+    /// The agent's folder is not on this machine.
+    NoFolder,
 }
 
 impl Tally {
@@ -60,6 +75,9 @@ pub fn run(ctx: &mut Ctx) -> Result<i32> {
         Loaded::Ready(c) => c,
     };
     let mut tally = Tally::default();
+    if ctx.style.tty {
+        return steps(ctx, &mut account.store, &connection, &mut tally);
+    }
     collect(ctx, &mut account.store, &mut tally)?;
     // `Some` is a run that ended early: what to say is already on the screen.
     if let Some(code) = upload(ctx, &mut account.store, &connection, &mut tally)? {
@@ -70,10 +88,32 @@ pub fn run(ctx: &mut Ctx) -> Result<i32> {
     Ok(0)
 }
 
+/// The same run on a terminal, as two steps: each one's line says how it ended, and what it
+/// printed goes nested under it. Off a terminal (the schedule, the hooks) the lines stay as
+/// they were, for logs and grep.
+fn steps(
+    ctx: &mut Ctx,
+    store: &mut crate::infra::store::Store,
+    connection: &account::Connection,
+    tally: &mut Tally,
+) -> Result<i32> {
+    let ((), said) = captured(ctx, |ctx| collect(ctx, store, tally))?;
+    let (mark, detail) = read_step(tally);
+    show_step(ctx, mark, "Read", &detail, &said, true)?;
+    let (code, said) = captured(ctx, |ctx| upload(ctx, store, connection, tally))?;
+    if code.is_none() {
+        store.sync_set("lastSyncAt", &now().to_string())?;
+    }
+    let (mark, detail, more) = upload_step(tally, code);
+    let said = more.iter().fold(said, |all, l| all + l + "\n");
+    show_step(ctx, mark, "Upload", &detail, &said, false)?;
+    Ok(code.unwrap_or(0))
+}
+
 mod collect;
 mod report;
 mod send;
 
 use collect::collect;
-use report::summary;
+use report::{read_step, summary, upload_step};
 use send::upload;

@@ -190,7 +190,7 @@ fn agent_lines(
     let (name, arg) = (agent_name(s.source), s.source.arg());
     let reading = s.facts.enabled_since.is_some();
     let off = || {
-        if st.color {
+        if st.color() {
             st.dim("–")
         } else {
             "[-]".into()

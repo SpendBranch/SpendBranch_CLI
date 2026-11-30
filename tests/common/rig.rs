@@ -191,6 +191,7 @@ impl Rig {
                 sleep: &|d| sleeps.borrow_mut().push(d.as_secs()),
                 open_url: &|u| opened.borrow_mut().push(u.to_owned()),
                 interactive: tty,
+                columns: None,
                 system: &self.system,
             },
         );
@@ -358,4 +359,12 @@ pub fn record(name: &str, attributes: serde_json::Value) -> serde_json::Value {
 pub fn payload(records: Vec<serde_json::Value>) -> serde_json::Value {
     json!({"resourceLogs": [{"resource": {"attributes": [{"key": "user.email", "value": {"stringValue": "a@b.c"}}]},
                              "scopeLogs": [{"logRecords": records}]}]})
+}
+
+/// What a terminal shows at the end: each line from its last `\r` on (a redrawn line is gone).
+pub fn on_screen(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|l| l.rsplit('\r').next().unwrap_or("").trim_end().to_owned())
+        .filter(|l| !l.is_empty())
+        .collect()
 }

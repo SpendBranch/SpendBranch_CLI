@@ -1,6 +1,6 @@
 //! The sending half of `sync`: batches, answers, retries and what each answer does to the buffer.
 use super::super::account::{Connection, now, status_of};
-use super::super::{Ctx, Result, say};
+use super::super::{Ctx, Result, pause, say, spinning};
 use super::report::{dropped_item, summary};
 use super::{BOTH, INGEST, MAX_PASSES, Tally, ms, random};
 use crate::api::{ApiFailure, IngestResults, SourceState, StatusView};
@@ -25,16 +25,18 @@ enum Final {
 }
 
 /// `strike` is told of each server error (5xx) and says whether the batch should be narrowed
-/// now instead of waited for.
-fn with_retries<T>(
+/// now instead of waited for. On a terminal a spinner turns while the call goes (`what`), and
+/// counts down a wait before the next try.
+fn with_retries<T: Send>(
     ctx: &mut Ctx,
     store: &Store,
-    mut call: impl FnMut() -> std::result::Result<T, ApiFailure>,
+    what: &str,
+    call: &(dyn Fn() -> std::result::Result<T, ApiFailure> + Sync),
     strike: &mut dyn FnMut(&ApiFailure) -> Result<bool>,
 ) -> Result<std::result::Result<T, Final>> {
     let mut tries = 0;
     loop {
-        match call() {
+        match spinning(ctx, "Upload", what, call)? {
             Ok(value) => {
                 // The server answered: whatever failed before is over, and the backoff starts again.
                 if store.sync_get("failures")?.is_some() {
@@ -55,7 +57,7 @@ fn with_retries<T>(
                 }
                 let wait = rules::wait_after(failures, &f, random());
                 if wait <= rules::MAX_SLEEP && tries < TRIES_PER_RUN {
-                    (ctx.sleep)(wait);
+                    pause(ctx, "Upload", "trying again", wait)?;
                     continue;
                 }
                 let next = Iso::from_millis(ms() + wait.as_millis() as i64).unwrap_or(Iso::EPOCH);
@@ -133,7 +135,13 @@ fn ask(
     c: &Connection,
     tally: &mut Tally,
 ) -> Result<std::result::Result<Granted, Option<i32>>> {
-    let view = match with_retries(ctx, store, || status_of(c), &mut |_| Ok(false))? {
+    let view = match with_retries(
+        ctx,
+        store,
+        "asking what the company authorizes",
+        &|| status_of(c),
+        &mut |_| Ok(false),
+    )? {
         Ok(v) => v,
         Err(Final::Deferred) => return Ok(Err(Some(1))),
         Err(Final::Failure(f) | Final::Narrow(f)) => return Ok(Err(stop(ctx, store, &f)?)),
@@ -586,10 +594,16 @@ fn pass(
         .first()
         .map(|i| i.id)
         .filter(|_| packed.items > 0);
+    tally.batches += 1;
+    let what = match tally.batches {
+        1 => "sending".to_owned(),
+        n => format!("batch {n} · {} accepted", tally.accepted),
+    };
     let answer = with_retries(
         ctx,
         store,
-        || {
+        &what,
+        &|| {
             run.client
                 .post_json_gzip::<IngestResults>(INGEST, &packed.json, Some(&run.signer))
         },

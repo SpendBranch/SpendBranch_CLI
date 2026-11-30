@@ -40,6 +40,10 @@ cargo deny check
 - `schema/ingest-v1.json`: JSON Schema of the upload contract (`ingest/v1`).
 - `tests/fixtures/`: synthetic fixture corpus; see its README.
 - `cargo test --release --test perf -- --ignored --nocapture --test-threads=1`: performance budget.
+- `cargo test --locked -- --ignored`: also runs the tests that touch the real system keychain and install a real user timer; run
+  them only on a machine where that is fine.
+- `cargo run --example screens`: every screen, drawn in your terminal from made-up data (no server, nothing
+  written). `-- --all` draws them again in every color level and layout; `-- --help` lists the options.
 
 ## Release
 

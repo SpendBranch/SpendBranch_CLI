@@ -1,6 +1,6 @@
 //! What `sync` says about the run.
-use super::super::{Ctx, Result};
-use super::Tally;
+use super::super::{Ctx, Mark, Result};
+use super::{BOTH, Read, Tally};
 use crate::cli::{messages as m, render};
 use crate::contract::Source;
 use crate::infra::store::Store;
@@ -24,24 +24,8 @@ pub(super) fn dropped_item(ctx: &mut Ctx, store: &Store) -> Result<()> {
 }
 
 pub(super) fn summary(ctx: &mut Ctx, tally: &Tally) -> Result<()> {
-    for (code, n) in &tally.rejected {
-        if *n > 0 {
-            writeln!(ctx.out, "{}", m::rejected_line(code, *n))?;
-        }
-    }
-    for (name, n) in &tally.held {
-        let agent = render::agent_name(if *name == "codex" {
-            Source::Codex
-        } else {
-            Source::ClaudeCode
-        });
-        writeln!(
-            ctx.out,
-            "{n} {agent} items stay in the buffer: the company has not authorized {agent} collection."
-        )?;
-    }
-    if tally.stuck > 0 {
-        writeln!(ctx.out, "{}", m::stuck_line(tally.stuck))?;
+    for line in warnings(tally) {
+        writeln!(ctx.out, "{line}")?;
     }
     let line = if tally.accepted > 0 {
         format!("Uploaded {} usage events.", tally.accepted)
@@ -52,4 +36,79 @@ pub(super) fn summary(ctx: &mut Ctx, tally: &Tally) -> Result<()> {
     };
     writeln!(ctx.out, "{line}")?;
     Ok(())
+}
+
+/// What did not go: refused, held back for want of authorization, or stuck on the server.
+fn warnings(tally: &Tally) -> Vec<String> {
+    let mut out = Vec::new();
+    for (code, n) in &tally.rejected {
+        if *n > 0 {
+            out.push(m::rejected_line(code, *n));
+        }
+    }
+    for (name, n) in &tally.held {
+        let agent = render::agent_name(if *name == "codex" {
+            Source::Codex
+        } else {
+            Source::ClaudeCode
+        });
+        out.push(format!(
+            "{n} {agent} items stay in the buffer: the company has not authorized {agent} collection."
+        ));
+    }
+    if tally.stuck > 0 {
+        out.push(m::stuck_line(tally.stuck));
+    }
+    out
+}
+
+/// The reading step on a terminal: "Claude Code 120 new · Codex off".
+pub(super) fn read_step(tally: &Tally) -> (Mark, String) {
+    if tally.read.is_empty() {
+        return (Mark::Warn, "no agent is on".into());
+    }
+    let mut mark = Mark::Ok;
+    let parts: Vec<String> = BOTH
+        .iter()
+        .map(|&source| {
+            let name = render::agent_name(source);
+            match tally.read.iter().find(|(s, _)| *s == source).map(|r| r.1) {
+                Some(Read::New(n)) => format!("{name} {n} new"),
+                Some(Read::Full) => {
+                    mark = Mark::Warn;
+                    format!("{name} buffer full")
+                }
+                Some(Read::NoFolder) => {
+                    mark = Mark::Warn;
+                    format!("{name} not found")
+                }
+                None => format!("{name} off"),
+            }
+        })
+        .collect();
+    (mark, parts.join(" · "))
+}
+
+/// The upload step on a terminal: how it ended, its line, and the warnings to nest under it.
+/// `code` is that of a run that ended early (`Some(0)`: deferred to later).
+pub(super) fn upload_step(tally: &Tally, code: Option<i32>) -> (Mark, String, Vec<String>) {
+    match code {
+        Some(0) => return (Mark::Warn, "deferred".into(), Vec::new()),
+        Some(_) => return (Mark::Bad, "stopped".into(), Vec::new()),
+        None => {}
+    }
+    let warnings = warnings(tally);
+    let (mark, detail) = match tally.accepted {
+        1 => (Mark::Ok, "1 event accepted".to_owned()),
+        n if n > 0 => (Mark::Ok, format!("{n} events accepted")),
+        _ if tally.sent_any => (Mark::Warn, "no events accepted".to_owned()),
+        _ if !warnings.is_empty() => (Mark::Warn, "nothing sent".to_owned()),
+        _ => (Mark::Ok, "nothing new".to_owned()),
+    };
+    let mark = if warnings.is_empty() {
+        mark
+    } else {
+        Mark::Warn
+    };
+    (mark, detail, warnings)
 }

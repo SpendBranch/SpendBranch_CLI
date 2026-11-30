@@ -41,6 +41,16 @@ impl System for Inert {
 
 /// Runs the command line with only these variables set; `tty` says whether it is a terminal.
 fn run_env(args: &[&str], vars: &[(&str, &str)], tty: bool) -> (i32, String) {
+    run_sized(args, vars, tty, None)
+}
+
+/// The same, on a terminal `columns` wide (`None`: it does not say).
+fn run_sized(
+    args: &[&str],
+    vars: &[(&str, &str)],
+    tty: bool,
+    columns: Option<u16>,
+) -> (i32, String) {
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
     let vars: Vec<(String, String)> = vars
         .iter()
@@ -57,6 +67,7 @@ fn run_env(args: &[&str], vars: &[(&str, &str)], tty: bool) -> (i32, String) {
             sleep: &|_| {},
             open_url: &|_| {},
             interactive: tty,
+            columns,
             system: &Inert,
         },
     );
@@ -78,22 +89,67 @@ fn home_screen(vars: &[(&str, &str)]) -> String {
 }
 
 #[test]
-fn the_owl_on_a_terminal_is_colored_only_where_truecolor_is_known_to_work() {
-    let escapes = |vars: &[(&str, &str)]| home_screen(vars).contains('\x1b');
-    assert!(escapes(&[("COLORTERM", "truecolor")]));
-    assert!(escapes(&[
+fn color_goes_as_far_as_the_terminal_says_it_shows() {
+    let screen = |vars: &[(&str, &str)]| home_screen(vars);
+    let truecolor = |vars: &[(&str, &str)]| screen(vars).contains("\x1b[38;2;");
+    assert!(truecolor(&[("COLORTERM", "truecolor")]));
+    assert!(truecolor(&[
         ("COLORTERM", "24bit"),
         ("TERM", "xterm-256color")
     ]));
-    assert!(!escapes(&[]), "no COLORTERM: no promise of truecolor");
-    assert!(escapes(&[("WT_SESSION", "0c1d2e3f")]), "Windows Terminal");
-    assert!(!escapes(&[("COLORTERM", "truecolor"), ("TERM", "dumb")]));
-    assert!(!escapes(&[("COLORTERM", "truecolor"), ("NO_COLOR", "1")]));
+    assert!(truecolor(&[("WT_SESSION", "0c1d2e3f")]), "Windows Terminal");
+    // macOS Terminal: 256 colors, no COLORTERM. The owl and the amber in the nearest of them.
+    let near = screen(&[("TERM", "xterm-256color")]);
+    assert!(near.contains("\x1b[38;5;") && !near.contains("\x1b[38;2;"));
+    // Any other terminal: the 16 standard colors, and the owl without them.
+    let basic = screen(&[("TERM", "xterm")]);
+    assert!(basic.contains("\x1b[1;33m") && !basic.contains("\x1b[38;"));
+    assert!(
+        basic.contains("( @ )") && basic.contains('✗'),
+        "glyphs, not [x] marks"
+    );
+    // No TERM (the old Windows console), `dumb` or `NO_COLOR`: no escape at all.
+    for vars in [
+        &[][..],
+        &[("COLORTERM", "truecolor"), ("TERM", "dumb")],
+        &[("COLORTERM", "truecolor"), ("NO_COLOR", "1")],
+        &[("TERM", "xterm-256color"), ("NO_COLOR", "1")],
+    ] {
+        assert!(!screen(vars).contains('\x1b'), "{vars:?}");
+    }
     let plain = home_screen(&[]);
     assert!(
         plain.contains("( @ )"),
         "the owl keeps its shape without color"
     );
+}
+
+#[test]
+fn a_terminal_narrower_than_the_screens_gets_them_without_borders_but_with_color() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().to_str().unwrap();
+    let vars = [("SPENDBRANCH_HOME", home), ("TERM", "xterm")];
+    let screen = |columns| run_sized(&[], &vars, true, columns).1;
+    for wide in [None, Some(80), Some(200)] {
+        assert!(screen(wide).contains('╭'), "{wide:?}: the box");
+    }
+    for narrow in [Some(79), Some(40)] {
+        let text = screen(narrow);
+        assert!(
+            !text.contains('╭') && !text.contains('│'),
+            "{narrow:?}: {text}"
+        );
+        assert!(
+            !text.contains("( @ )"),
+            "{narrow:?}: no owl, the help instead"
+        );
+        assert!(
+            text.contains("[1;33mspendbranch"),
+            "{narrow:?}: color stays"
+        );
+    }
+    let (_, help) = run_sized(&["--help"], &vars, true, Some(60));
+    assert!(!help.contains("──"), "no rules: {help}");
 }
 
 #[test]

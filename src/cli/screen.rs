@@ -7,59 +7,128 @@ pub const WIDTH: usize = 80;
 /// A line that becomes a rule joined to the box's sides.
 pub const DIVIDER: &str = "---";
 
+/// How many colors the terminal shows. Decided once, in `cli::colors`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Colors {
+    /// No escape codes: not a terminal, `NO_COLOR`, `TERM=dumb`, or nothing says it has color.
+    None,
+    /// The 16 standard colors (any `TERM`).
+    Basic,
+    /// The 256-color palette (`TERM=*-256color`).
+    Ansi256,
+    /// 24-bit color (`COLORTERM=truecolor`, Windows Terminal).
+    True,
+}
+
+impl Colors {
+    /// The code for a foreground color: exact in truecolor, the nearest of the 6x6x6 cube in
+    /// 256 colors, and `basic` (one of the 16) everywhere else.
+    pub fn rgb(self, [r, g, b]: [u8; 3], basic: &str) -> String {
+        match self {
+            Self::True => format!("38;2;{r};{g};{b}"),
+            Self::Ansi256 => format!("38;5;{}", cube(r, g, b)),
+            Self::Basic | Self::None => basic.to_owned(),
+        }
+    }
+}
+
+/// The nearest color of the 256-color cube (16 to 231).
+pub fn cube(r: u8, g: u8, b: u8) -> u8 {
+    const STEPS: [u8; 6] = [0, 95, 135, 175, 215, 255];
+    let near = |v: u8| {
+        (0..6u8)
+            .min_by_key(|&i| STEPS[usize::from(i)].abs_diff(v))
+            .unwrap_or(0)
+    };
+    16 + 36 * near(r) + 6 * near(g) + near(b)
+}
+
+/// The owl's amber: commands, titles and the running mark.
+const AMBER: [u8; 3] = [240, 176, 32];
+/// The owl's brown: borders and rules.
+const BROWN: [u8; 3] = [156, 112, 68];
+
+/// The colors a screen uses, by what they mean. Each one has its 16-color stand-in.
+#[derive(Clone, Copy)]
+pub enum Tone {
+    Accent,
+    Line,
+    Dim,
+    Bold,
+    Ok,
+    Warn,
+    Bad,
+}
+
 #[derive(Clone, Copy)]
 pub struct Style {
-    /// Escape codes (truecolor terminal, no `NO_COLOR`).
-    pub color: bool,
+    /// Escape codes, and how many colors they may use.
+    pub colors: Colors,
     /// A terminal: borders, rules and the owl.
     pub tty: bool,
 }
 
 impl Style {
-    fn paint(self, code: &str, s: &str) -> String {
-        if self.color {
-            format!("\x1b[{code}m{s}\x1b[0m")
+    /// Any color at all: also the glyphs (`✓ ! ✗`, the braille spinner) instead of `[ok]`.
+    pub fn color(self) -> bool {
+        self.colors != Colors::None
+    }
+    fn code(self, tone: Tone) -> String {
+        match tone {
+            Tone::Accent => format!("1;{}", self.colors.rgb(AMBER, "33")),
+            Tone::Line => self.colors.rgb(BROWN, "33"),
+            Tone::Dim => "2".into(),
+            Tone::Bold => "1".into(),
+            Tone::Ok => "32".into(),
+            Tone::Warn => "33".into(),
+            Tone::Bad => "31".into(),
+        }
+    }
+    pub fn paint(self, tone: Tone, s: &str) -> String {
+        if self.color() {
+            format!("\x1b[{}m{s}\x1b[0m", self.code(tone))
         } else {
             s.to_owned()
         }
     }
     /// The owl's amber: commands and titles.
     pub fn accent(self, s: &str) -> String {
-        self.paint("1;38;2;240;176;32", s)
+        self.paint(Tone::Accent, s)
     }
     /// The owl's brown: borders and rules.
-    fn line(self, s: &str) -> String {
-        self.paint("38;2;156;112;68", s)
+    pub fn line(self, s: &str) -> String {
+        self.paint(Tone::Line, s)
     }
     pub fn dim(self, s: &str) -> String {
-        self.paint("2", s)
+        self.paint(Tone::Dim, s)
     }
     pub fn bold(self, s: &str) -> String {
-        self.paint("1", s)
+        self.paint(Tone::Bold, s)
     }
     /// A command to type: amber in color, in backticks without.
     pub fn cmd(self, s: &str) -> String {
-        if self.color {
+        if self.color() {
             self.accent(s)
         } else {
             format!("`{s}`")
         }
     }
-    pub fn mark(self, code: &str, glyph: &str, plain: &str) -> String {
-        if self.color {
-            self.paint(code, glyph)
+    /// `glyph` in `tone` with color, `plain` without.
+    pub fn mark(self, tone: Tone, glyph: &str, plain: &str) -> String {
+        if self.color() {
+            self.paint(tone, glyph)
         } else {
             plain.to_owned()
         }
     }
     pub fn ok(self) -> String {
-        self.mark("32", "✓", "[ok]")
+        self.mark(Tone::Ok, "✓", "[ok]")
     }
     pub fn warn(self) -> String {
-        self.mark("33", "!", "[!]")
+        self.mark(Tone::Warn, "!", "[!]")
     }
     pub fn bad(self) -> String {
-        self.mark("31", "✗", "[x]")
+        self.mark(Tone::Bad, "✗", "[x]")
     }
 }
 
@@ -176,7 +245,7 @@ pub fn boxed(st: Style, title: &str, lines: &[String]) -> String {
 fn panel(st: Style, title: &str, right: &[String]) -> String {
     const LEFT: usize = 40;
     let rw = WIDTH - 3 - LEFT;
-    let owl: Vec<String> = mascot::owl_lines(st.color)
+    let owl: Vec<String> = mascot::owl_lines(st.colors)
         .into_iter()
         .map(|l| format!("  {l}"))
         .collect();
@@ -264,9 +333,9 @@ fn home_right(st: Style, home: &Home) -> Vec<String> {
             r.push(st.bold("Agents"));
             for a in agents {
                 let (dot, state) = match (a.reading, a.hooked) {
-                    (true, true) => (st.mark("32", "●", "[ok]"), "reading · hook"),
-                    (true, false) => (st.mark("33", "●", "[!]"), "reading · no hook"),
-                    (false, _) => (st.mark("2", "○", "[-]"), "off"),
+                    (true, true) => (st.mark(Tone::Ok, "●", "[ok]"), "reading · hook"),
+                    (true, false) => (st.mark(Tone::Warn, "●", "[!]"), "reading · no hook"),
+                    (false, _) => (st.mark(Tone::Dim, "○", "[-]"), "off"),
                 };
                 r.push(format!("{dot} {}{}", pad(a.name, 13), st.dim(state)));
             }
@@ -375,11 +444,7 @@ pub fn command_help(st: Style, h: &m::CommandHelp) -> String {
 
 /// A step starting, before what it prints as it goes.
 pub fn step_start(st: Style, label: &str) -> String {
-    format!(
-        "{} {}",
-        st.mark("1;38;2;240;176;32", "●", "*"),
-        st.bold(label)
-    )
+    format!("{} {}", st.mark(Tone::Accent, "●", "*"), st.bold(label))
 }
 
 /// How a step ended: its mark, its name and one line of detail.
@@ -395,14 +460,14 @@ pub fn step(st: Style, mark: &str, label: &str, detail: &str) -> String {
 pub fn spinner(st: Style, tick: usize, label: &str, detail: &str) -> String {
     const DOTS: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
     const BARS: [&str; 4] = ["|", "/", "-", "\\"];
-    let frame = if st.color {
+    let frame = if st.color() {
         DOTS[tick % DOTS.len()]
     } else {
         BARS[tick % BARS.len()]
     };
     step(
         st,
-        &st.mark("1;38;2;240;176;32", frame, frame),
+        &st.mark(Tone::Accent, frame, frame),
         label,
         &st.dim(detail),
     )
@@ -431,9 +496,72 @@ pub fn joint(st: Style) -> Option<String> {
     st.tty.then(|| st.line("│"))
 }
 
+// --- questions ------------------------------------------------------------------------
+
+/// A yes/no question as `messages` writes it (what it is about, then the question line ending
+/// in `[y/N] `). On a terminal the question line gets an amber `?`, bold text and a dim choice;
+/// elsewhere the text as it is.
+pub fn question(st: Style, text: &str) -> String {
+    if !st.tty {
+        return text.to_owned();
+    }
+    let (about, ask) = text.rsplit_once('\n').unwrap_or(("", text));
+    let ask = ask.trim_end();
+    let (words, choice) = ask.rsplit_once(' ').unwrap_or((ask, ""));
+    let line = format!("{} {} {} ", st.accent("?"), st.bold(words), st.dim(choice));
+    if about.is_empty() {
+        line
+    } else {
+        format!("{about}\n{line}")
+    }
+}
+
+/// Said under a question whose answer was neither yes nor no.
+pub fn answer_hint(st: Style) -> String {
+    format!("  {}", st.dim("Answer y or n (Enter is no)."))
+}
+
+// --- login ----------------------------------------------------------------------------
+
+/// Where to approve this device, and the code to check there. Off a terminal the same three
+/// lines as always (scripts read the address and `Code: XXXX-XXXX` from them).
+pub fn pairing(st: Style, url: &str, code: &str, minutes: u64) -> String {
+    if !st.tty {
+        return format!(
+            "Open this address in your browser to approve this device:\n  {url}\nCode: {code}\nIt expires in {minutes} minutes."
+        );
+    }
+    [
+        st.bold("Open this address in your browser to approve this device:"),
+        format!("  {}", st.accent(url)),
+        String::new(),
+        format!(
+            "  Code  {}  {}",
+            st.accent(code),
+            st.dim(&format!("· type it on the page · expires in {minutes} min"))
+        ),
+        String::new(),
+    ]
+    .join("\n")
+}
+
+/// The line that turns while the browser approval is awaited, with the code's time left.
+pub fn awaiting(st: Style, tick: usize, left_secs: u64) -> String {
+    spinner(
+        st,
+        tick,
+        "Waiting",
+        &format!(
+            "for the approval · {}:{:02} left",
+            left_secs / 60,
+            left_secs % 60
+        ),
+    )
+}
+
 /// A usage error: what was wrong, a guess when there is one, and where the help is.
 pub fn usage_error(st: Style, what: &str, guess: Option<&str>) -> String {
-    let mut out = vec![format!("{} {what}", st.mark("31", "error:", "error:"))];
+    let mut out = vec![format!("{} {what}", st.mark(Tone::Bad, "error:", "error:"))];
     if let Some(g) = guess {
         let joint = if st.tty {
             st.line("╰─") + " d"
@@ -457,17 +585,25 @@ pub fn usage_error(st: Style, what: &str, guess: Option<&str>) -> String {
 mod tests {
     use super::*;
 
-    const STYLES: [Style; 3] = [
+    const STYLES: [Style; 5] = [
         Style {
-            color: true,
+            colors: Colors::True,
             tty: true,
         },
         Style {
-            color: false,
+            colors: Colors::Ansi256,
             tty: true,
         },
         Style {
-            color: false,
+            colors: Colors::Basic,
+            tty: true,
+        },
+        Style {
+            colors: Colors::None,
+            tty: true,
+        },
+        Style {
+            colors: Colors::None,
             tty: false,
         },
     ];
@@ -522,7 +658,7 @@ mod tests {
     #[test]
     fn off_a_terminal_there_are_no_escapes_borders_or_owl() {
         let st = Style {
-            color: false,
+            colors: Colors::None,
             tty: false,
         };
         for screen in every_screen(st) {
@@ -547,7 +683,7 @@ mod tests {
     #[test]
     fn the_next_step_follows_the_agents() {
         let st = Style {
-            color: false,
+            colors: Colors::None,
             tty: true,
         };
         let next = |agents| {

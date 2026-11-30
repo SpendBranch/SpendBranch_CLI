@@ -10,6 +10,7 @@ fn main() {
         .collect();
     let mut stdout = std::io::stdout();
     let interactive = stdout.is_terminal();
+    let columns = terminal_size::terminal_size().map(|(width, _)| width.0);
     // The hook reads the agent's stdin itself, with a timeout: it must not be locked here.
     let mut keyboard: Box<dyn std::io::BufRead> = if args.first().is_some_and(|a| a == "hook") {
         Box::new(std::io::empty())
@@ -22,6 +23,7 @@ fn main() {
         sleep: &std::thread::sleep,
         open_url: &spendbranch::infra::browser::open,
         interactive,
+        columns,
         system: &spendbranch::infra::system::Real,
     };
     let code = spendbranch::cli::run_with(&args, &|k| std::env::var(k).ok(), &mut io);

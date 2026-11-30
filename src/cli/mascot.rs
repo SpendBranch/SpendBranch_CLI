@@ -2,6 +2,7 @@
 //!
 //! Each art line has an ink line of the same length: one palette letter per character
 //! (a space means no color). Drawn with halftone dots and ASCII details.
+use super::screen::Colors;
 
 const OWL: [&str; 18] = [
     "        ::                 ::",
@@ -73,10 +74,11 @@ const PALETTE: [(char, [u8; 3]); 27] = [
     ('{', [76, 170, 72]),
 ];
 
-/// The owl, one string per row; truecolor when `color`, plain characters otherwise. A color
-/// code goes out only where the color changes, and one reset ends each colored run.
-pub fn owl_lines(color: bool) -> Vec<String> {
-    use std::fmt::Write;
+/// The owl, one string per row: in truecolor, in the nearest of the 256 colors, or plain
+/// characters (16 colors cannot draw it). A color code goes out only where the color changes,
+/// and one reset ends each colored run.
+pub fn owl_lines(colors: Colors) -> Vec<String> {
+    let color = matches!(colors, Colors::True | Colors::Ansi256);
     let mut lines = Vec::new();
     for (art, ink) in OWL.iter().zip(OWL_INK) {
         let mut out = String::new();
@@ -90,7 +92,7 @@ pub fn owl_lines(color: bool) -> Vec<String> {
             };
             if want != current {
                 match want {
-                    Some([r, g, b]) => _ = write!(out, "\x1b[38;2;{r};{g};{b}m"),
+                    Some(rgb) => out.push_str(&format!("\x1b[{}m", colors.rgb(*rgb, ""))),
                     None => out.push_str("\x1b[0m"),
                 }
                 current = want;
@@ -126,16 +128,24 @@ mod tests {
 
     #[test]
     fn plain_owl_has_no_escape_codes() {
-        let plain = owl_lines(false).concat();
-        assert!(!plain.contains('\x1b'));
-        assert!(plain.contains("( @ )"));
-        assert_eq!(owl_lines(false), OWL.map(str::to_owned));
+        for colors in [Colors::None, Colors::Basic] {
+            let plain = owl_lines(colors).concat();
+            assert!(!plain.contains('\x1b'));
+            assert!(plain.contains("( @ )"));
+            assert_eq!(owl_lines(colors), OWL.map(str::to_owned));
+        }
     }
 
     #[test]
     fn the_colored_owl_sends_a_color_only_when_it_changes() {
-        let colored = owl_lines(true).concat();
+        let colored = owl_lines(Colors::True).concat();
         let codes = colored.matches("\x1b[38;2;").count();
+        let near = owl_lines(Colors::Ansi256).concat();
+        assert_eq!(
+            near.matches("\x1b[38;5;").count(),
+            codes,
+            "the same runs, nearer colors"
+        );
         let inked: usize = OWL
             .iter()
             .map(|l| l.chars().filter(|c| *c != ' ').count())

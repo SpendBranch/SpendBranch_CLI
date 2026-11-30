@@ -274,7 +274,7 @@ pub const NOT_AUTHORIZED_PREFIX: &str = "The company has not authorized";
 pub const INVALID_SERVER: &str = "Invalid server address";
 
 pub fn ready(organization: &str) -> String {
-    format!("Ready: this device collects for {organization}.")
+    format!("Ready: this device collects for \"{organization}\".")
 }
 
 pub fn confirm_organization(organization: &str) -> String {
@@ -371,7 +371,7 @@ pub fn setup_server_differs(saved: &str, wanted: &str) -> String {
 }
 
 pub fn setup_already(organization: &str) -> String {
-    format!("Already connected to {organization}. Use --relogin to switch.")
+    format!("Already connected to \"{organization}\". Use --relogin to switch.")
 }
 
 /// The fields on one line: how many, and where the whole list is.

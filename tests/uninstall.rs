@@ -308,6 +308,24 @@ fn on_a_terminal_it_asks_first_and_anything_but_yes_cancels() {
 }
 
 #[test]
+fn on_a_terminal_an_answer_that_is_neither_yes_nor_no_is_asked_again_three_times_at_most() {
+    let rig = Rig::new();
+    let (data, _) = home(&rig);
+    fs::create_dir_all(&data).unwrap();
+    let out = run(&rig, &["uninstall"], "sim\nmaybe\nwhat\ny\n", true);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert_eq!(out.text.matches("Answer y or n").count(), 3, "{}", out.text);
+    assert_eq!(out.text.matches("? Continue? [y/N]").count(), 3);
+    assert!(out.text.contains(m::UNINSTALL_CANCELLED) && data.exists());
+    // The paragraph about what goes is said once; the question line alone is asked again.
+    assert_eq!(out.text.matches("removes SpendBranch").count(), 1);
+
+    let out = run(&rig, &["uninstall"], "sim\nyes\n", true);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(!data.exists());
+}
+
+#[test]
 fn a_data_folder_that_is_not_named_spendbranch_is_left_alone() {
     let rig = Rig::new();
     // The rig's default: SPENDBRANCH_HOME is the test folder itself, the HOME of this test.
