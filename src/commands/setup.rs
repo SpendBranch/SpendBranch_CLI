@@ -2,9 +2,9 @@
 //! Running it again changes nothing that is already right. Each step shows how it ended, with
 //! what it said nested under it.
 use super::{
-    Ctx, Result,
+    Ctx, Mark, Result,
     account::{self, Loaded},
-    hooks, say,
+    captured as quiet, hooks, say, show_step,
 };
 use crate::api::ServerUrl;
 use crate::cli::{messages as m, render, screen};
@@ -14,25 +14,6 @@ use crate::infra::scheduler;
 use std::io::{self, Write};
 
 const AGENTS: [Source; 2] = [Source::ClaudeCode, Source::Codex];
-
-/// How a step ended.
-#[derive(Clone, Copy, PartialEq)]
-enum Mark {
-    Ok,
-    Warn,
-    Bad,
-}
-
-impl Mark {
-    /// All of `done` out of `total`.
-    fn of(done: usize, total: usize) -> Self {
-        match done {
-            0 => Self::Bad,
-            d if d == total => Self::Ok,
-            _ => Self::Warn,
-        }
-    }
-}
 
 pub(super) fn run(
     ctx: &mut Ctx,
@@ -172,33 +153,10 @@ fn names(done: &[Source], all: &[Source]) -> String {
     parts.join(" · ")
 }
 
-/// A step's line, then what it said nested under it (wrapped to the screen), then the joint
-/// to the next step.
+/// A step's line, what it said nested under it, and the joint to the next step (the schedule
+/// is the last).
 fn step(ctx: &mut Ctx, mark: Mark, label: &str, detail: &str, said: &str) -> Result<()> {
-    let st = ctx.style;
-    let mark = match mark {
-        Mark::Ok => st.ok(),
-        Mark::Warn => st.warn(),
-        Mark::Bad => st.bad(),
-    };
-    writeln!(ctx.out, "{}", screen::step(st, &mark, label, detail))?;
-    let nest = screen::nest(st);
-    for line in said.lines() {
-        let parts = if st.tty {
-            screen::wrap(line, screen::WIDTH - 4)
-        } else {
-            vec![line.to_owned()]
-        };
-        for part in parts {
-            writeln!(ctx.out, "{nest}{part}")?;
-        }
-    }
-    if label != "Schedule"
-        && let Some(joint) = screen::joint(st)
-    {
-        writeln!(ctx.out, "{joint}")?;
-    }
-    Ok(())
+    show_step(ctx, mark, label, detail, said, label != "Schedule")
 }
 
 /// Runs `f` with its output nested as it is written.
@@ -220,27 +178,6 @@ fn live<T>(ctx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> Result<T>) -> Result<T> {
         system: ctx.system,
         style: ctx.style,
     })
-}
-
-/// Runs `f` and hands back what it printed, to show after the step's line.
-fn quiet<T>(ctx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> Result<T>) -> Result<(T, String)> {
-    let mut buffer = Vec::new();
-    let value = f(&mut with_out(ctx.env, &mut buffer, ctx))?;
-    Ok((value, String::from_utf8_lossy(&buffer).into_owned()))
-}
-
-/// The same context, writing to `out`.
-fn with_out<'b>(env: crate::env::Env<'b>, out: &'b mut dyn Write, ctx: &'b mut Ctx) -> Ctx<'b> {
-    Ctx {
-        env,
-        out,
-        input: &mut *ctx.input,
-        sleep: ctx.sleep,
-        open_url: ctx.open_url,
-        interactive: ctx.interactive,
-        system: ctx.system,
-        style: ctx.style,
-    }
 }
 
 /// Puts `prefix` before every line written through it; a prompt without its line end still

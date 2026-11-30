@@ -1288,3 +1288,81 @@ fn turning_a_source_on_or_off_or_signing_in_or_out_forgets_the_answer() {
         assert!(!kept(&rig), "{step:?}");
     }
 }
+
+/// What a terminal shows at the end: each line from its last `\r` on (a redrawn line is gone).
+fn on_screen(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|l| l.rsplit('\r').next().unwrap_or("").trim_end().to_owned())
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+#[test]
+fn on_a_terminal_a_sync_shows_how_each_step_ended_and_no_spinner_is_left() {
+    let rig = Rig::ready();
+    rig.buffer(now_ms(), events(3));
+    let out = rig.run_with(&["sync"], "", true, &[]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(
+        out.text.contains("Upload      sending"),
+        "the spinner turned"
+    );
+    assert_eq!(
+        on_screen(&out.text),
+        [
+            "[ok] Read        Claude Code 0 new · Codex 0 new",
+            "│",
+            "[ok] Upload      3 events accepted",
+        ]
+    );
+    assert!(rig.sync_state("lastSyncAt").is_some());
+
+    // What did not go is nested under the step, and the step says so.
+    let rig = Rig::ready();
+    rig.buffer(now_ms(), events(2));
+    rig.server.configure(|s| {
+        for source in &mut s.sources {
+            source["state"] = json!("revoked");
+            source["windowStart"] = json!(null);
+        }
+    });
+    let out = rig.run_with(&["sync"], "", true, &[]);
+    let screen = on_screen(&out.text);
+    assert_eq!(screen[2], "[!] Upload      nothing sent", "{screen:#?}");
+    assert!(screen[3].starts_with("│   2 Codex items stay in the buffer"));
+
+    // A run that stops: the reason under a failed step, and the same exit code.
+    let rig = Rig::ready();
+    rig.buffer(now_ms(), events(2));
+    rig.server.configure(|s| {
+        s.ingest.fail_next = VecDeque::from(vec![(401, "UNAUTHENTICATED".into(), None)]);
+    });
+    let out = rig.run_with(&["sync"], "", true, &[]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    let screen = on_screen(&out.text);
+    assert_eq!(screen[2], "[x] Upload      stopped", "{screen:#?}");
+    let reason = messages::failure_message("UNAUTHENTICATED");
+    assert!(screen[3..].join(" ").contains(&reason[..30]), "{screen:#?}");
+}
+
+#[test]
+fn on_a_terminal_the_wait_before_another_try_counts_down() {
+    let rig = Rig::ready();
+    rig.buffer(now_ms(), events(2));
+    rig.server.configure(|s| {
+        s.ingest.fail_next = VecDeque::from(vec![(503, "UNAVAILABLE".into(), None)]);
+    });
+    let out = rig.run_with(&["sync"], "", true, &[]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(
+        out.text.contains("Upload      trying again in "),
+        "{}",
+        out.text
+    );
+    assert_eq!(
+        on_screen(&out.text).last().map(String::as_str),
+        Some("[ok] Upload      2 events accepted")
+    );
+    // The wait is slept in ticks, and adds up to one wait off a terminal (at most 8 s).
+    assert!(out.sleeps.iter().all(|s| *s == 0) && !out.sleeps.is_empty());
+}

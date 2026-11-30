@@ -1,7 +1,8 @@
 //! The reading half of `sync`: the sources that are on, into the buffer.
 use super::super::account::now;
 use super::super::{Ctx, Result};
-use super::{BOTH, Tally};
+use super::super::{redraw, wipe};
+use super::{BOTH, Read, Tally};
 use crate::cli::{messages as m, render};
 use crate::contract::{Iso, Source};
 use crate::infra::store::{Commit, SpoolLimits, Store};
@@ -11,12 +12,23 @@ use crate::sync::{self as rules};
 pub(super) fn collect(ctx: &mut Ctx, store: &mut Store, tally: &mut Tally) -> Result<()> {
     let at = now();
     let mut any_on = false;
+    // On a terminal, which agent is being read (reading cannot leave this thread to spin).
+    let mut shown = 0;
     for source in BOTH {
         let facts = store.source_facts(source)?;
         if facts.enabled_since.is_none() {
             continue;
         }
         any_on = true;
+        if ctx.style.tty {
+            let line = crate::cli::screen::spinner(
+                ctx.style,
+                0,
+                "Read",
+                &format!("{}…", render::agent_name(source)),
+            );
+            redraw(ctx.out, &line, &mut shown)?;
+        }
         let outcome = {
             let state = store.reader_state(source)?;
             match source {
@@ -27,10 +39,18 @@ pub(super) fn collect(ctx: &mut Ctx, store: &mut Store, tally: &mut Tally) -> Re
                 }
             }
         };
-        let Some(outcome) = outcome else { continue };
+        let Some(outcome) = outcome else {
+            tally.read.push((source, Read::NoFolder));
+            continue;
+        };
         match store.commit_read(&outcome, SpoolLimits::default())? {
-            Commit::Stored => tally.collected += outcome.observations.len() as u64,
+            Commit::Stored => {
+                let n = outcome.observations.len() as u64;
+                tally.collected += n;
+                tally.read.push((source, Read::New(n)));
+            }
             Commit::Full => {
+                tally.read.push((source, Read::Full));
                 // Nothing was saved, so the same data is read again once there is room. The
                 // time it covers is a gap, not zero spending.
                 let last = facts.last_read_at.as_deref().and_then(Iso::parse);
@@ -44,6 +64,7 @@ pub(super) fn collect(ctx: &mut Ctx, store: &mut Store, tally: &mut Tally) -> Re
             }
         }
     }
+    wipe(ctx.out, &mut shown)?;
     if !any_on {
         writeln!(ctx.out, "{}", m::NO_SOURCE_ON)?;
     }
