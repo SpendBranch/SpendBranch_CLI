@@ -86,7 +86,7 @@ impl Style {
     }
     pub fn paint(self, tone: Tone, s: &str) -> String {
         if self.color() {
-            format!("[{}m{s}[0m", self.code(tone))
+            format!("\x1b[{}m{s}\x1b[0m", self.code(tone))
         } else {
             s.to_owned()
         }
@@ -494,6 +494,44 @@ pub fn nest(st: Style) -> String {
 /// The line between two steps; nothing off a terminal.
 pub fn joint(st: Style) -> Option<String> {
     st.tty.then(|| st.line("│"))
+}
+
+// --- login ----------------------------------------------------------------------------
+
+/// Where to approve this device, and the code to check there. Off a terminal the same three
+/// lines as always (scripts read the address and `Code: XXXX-XXXX` from them).
+pub fn pairing(st: Style, url: &str, code: &str, minutes: u64) -> String {
+    if !st.tty {
+        return format!(
+            "Open this address in your browser to approve this device:\n  {url}\nCode: {code}\nIt expires in {minutes} minutes."
+        );
+    }
+    [
+        st.bold("Open this address in your browser to approve this device:"),
+        format!("  {}", st.accent(url)),
+        String::new(),
+        format!(
+            "  Code  {}  {}",
+            st.accent(code),
+            st.dim(&format!("· type it on the page · expires in {minutes} min"))
+        ),
+        String::new(),
+    ]
+    .join("\n")
+}
+
+/// The line that turns while the browser approval is awaited, with the code's time left.
+pub fn awaiting(st: Style, tick: usize, left_secs: u64) -> String {
+    spinner(
+        st,
+        tick,
+        "Waiting",
+        &format!(
+            "for the approval · {}:{:02} left",
+            left_secs / 60,
+            left_secs % 60
+        ),
+    )
 }
 
 /// A usage error: what was wrong, a guess when there is one, and where the help is.

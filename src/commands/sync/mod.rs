@@ -105,11 +105,7 @@ fn steps(
         store.sync_set("lastSyncAt", &now().to_string())?;
     }
     let (mark, detail, more) = upload_step(tally, code);
-    let said = more.iter().fold(said, |all, l| {
-        all + l
-            + "
-"
-    });
+    let said = more.iter().fold(said, |all, l| all + l + "\n");
     show_step(ctx, mark, "Upload", &detail, &said, false)?;
     Ok(code.unwrap_or(0))
 }

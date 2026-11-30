@@ -351,11 +351,27 @@ fn on_a_terminal_setup_and_status_fit_80_columns_and_the_box_closes() {
         setup.text
     );
     // The answer to [y/N] is not echoed here, so what follows the question shares its line.
+    // A line drawn over itself counts once: every frame of it is measured.
     let lines = setup.text.lines().chain(status.text.lines());
     for line in lines.filter(|l| !l.contains("[y/N]")) {
-        assert!(columns(line) <= 80, "{} columns: {line}", columns(line));
+        for frame in line.split('\r') {
+            assert!(columns(frame) <= 80, "{} columns: {frame}", columns(frame));
+        }
     }
     for line in status.text.lines().filter(|l| l.contains('│')) {
         assert_eq!(columns(line), 80, "a box line ends short: {line}");
     }
+    // The login's turning line, nested under Connect, is drawn again after its border.
+    let redrawn: Vec<&str> = setup
+        .text
+        .split('\r')
+        .skip(1)
+        .filter(|s| !s.trim().is_empty())
+        .collect();
+    assert!(
+        redrawn.iter().any(|s| s.contains("Waiting")),
+        "{}",
+        setup.text
+    );
+    assert!(redrawn.iter().all(|s| s.contains('│')), "{redrawn:?}");
 }

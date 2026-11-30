@@ -191,11 +191,21 @@ struct Nested<'a> {
 impl Write for Nested<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         for line in buf.split_inclusive(|b| *b == b'\n') {
+            // A line drawn over itself (a spinner) goes back to the start: the prefix again.
+            let line = match line.strip_prefix(b"\r") {
+                Some(rest) => {
+                    self.out.write_all(b"\r")?;
+                    self.fresh = true;
+                    rest
+                }
+                None => line,
+            };
             if self.fresh {
                 self.out.write_all(self.prefix.as_bytes())?;
             }
             self.out.write_all(line)?;
-            self.fresh = line.ends_with(b"\n");
+            // A line wiped back to its start (ends in `\r`) is written again from the prefix.
+            self.fresh = line.ends_with(b"\n") || line.ends_with(b"\r");
         }
         Ok(buf.len())
     }

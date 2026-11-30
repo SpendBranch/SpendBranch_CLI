@@ -2,7 +2,7 @@
 //! it does when the server is away, strict or unhappy.
 use crate::rig;
 
-use rig::{Rig, authorize, now_ms, observation};
+use rig::{Rig, authorize, now_ms, observation, on_screen};
 use serde_json::json;
 use spendbranch::cli::messages;
 use spendbranch::contract::{ExternalId, Iso};
@@ -1287,14 +1287,6 @@ fn turning_a_source_on_or_off_or_signing_in_or_out_forgets_the_answer() {
         rig.run(step);
         assert!(!kept(&rig), "{step:?}");
     }
-}
-
-/// What a terminal shows at the end: each line from its last `\r` on (a redrawn line is gone).
-fn on_screen(text: &str) -> Vec<String> {
-    text.lines()
-        .map(|l| l.rsplit('\r').next().unwrap_or("").trim_end().to_owned())
-        .filter(|l| !l.is_empty())
-        .collect()
 }
 
 #[test]

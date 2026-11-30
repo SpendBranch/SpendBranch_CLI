@@ -4,7 +4,7 @@ use crate::fake_server;
 
 use crate::rig;
 
-use rig::{Rig, authorize};
+use rig::{Rig, authorize, on_screen};
 use serde_json::{Value, json};
 use spendbranch::cli::{self, messages};
 use spendbranch::contract::{Iso, Source};
@@ -347,6 +347,27 @@ fn a_server_that_cannot_be_reached_is_one_clear_message() {
         out.text,
         format!("{}\n", messages::failure_message("NETWORK"))
     );
+}
+
+#[test]
+fn on_a_terminal_login_shows_the_code_and_turns_until_the_approval() {
+    let rig = Rig::new();
+    authorize(&rig);
+    let out = rig.run_with(&["login"], "y\n", true, &[("SPENDBRANCH_NO_BROWSER", "1")]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    let screen = on_screen(&out.text);
+    let code = "  Code  BCDF-GHJK  · type it on the page · expires in 10 min";
+    assert!(screen.iter().any(|l| l == code), "{screen:#?}");
+    // The code's time counts down across both waits, then the line is gone.
+    for left in ["10:00 left", "9:56 left", "9:51 left"] {
+        let line = format!("Waiting     for the approval · {left}");
+        assert!(out.text.contains(&line), "{left}");
+    }
+    assert!(
+        screen.iter().any(|l| l == "Organization: Acme Inc."),
+        "{screen:#?}"
+    );
+    assert!(!screen.iter().any(|l| l.contains("Waiting")), "{screen:#?}");
 }
 
 #[test]
