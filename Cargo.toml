@@ -35,7 +35,7 @@ name = "perf"
 path = "tests/perf.rs"
 
 [dev-dependencies]
-jsonschema = { version = "0.62", default-features = false }
+jsonschema = { version = "0.63", default-features = false }
 # The reference zstd encoder, so the tests read archives made the way Codex makes them.
 zstd = "0.14.3"
 tempfile = "3.27.0"
