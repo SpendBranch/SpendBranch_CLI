@@ -20,12 +20,6 @@ These are the properties worth trying to break:
   (`host/owner/name`) and a branch. Never prompts, responses, code, local paths, e-mail
   addresses or account names. The set of fields is fixed in the code and in
   `schema/ingest-v1.json`.
-- **The check-in carries no data.** After a `sync` that read what it tried to read and has
-  nothing left that it can send, the CLI may send `POST /api/cli/v1/checkin` with an empty JSON
-  object (`{}`) as its body: no usage data, path, folder or name. It is signed with the device key
-  like the other requests of a paired device, so it identifies the device and, through the user
-  agent, the CLI version. It goes at once after a `sync` that uploaded something; a `sync` that
-  uploaded nothing sends it at most once every 3 hours, counting tries that failed.
 - **Nothing is trusted from the transcripts.** They are read as untrusted text: every field
   is validated against the contract before it is kept, and everything else is skipped without
   being stored.

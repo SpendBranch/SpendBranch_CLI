@@ -14,8 +14,6 @@ mod api;
 mod architecture;
 #[path = "auth.rs"]
 mod auth;
-#[path = "checkin.rs"]
-mod checkin;
 #[path = "cli.rs"]
 mod cli;
 #[path = "contract.rs"]

@@ -139,20 +139,6 @@ impl Client {
         self.send("POST", path, None, signer).map(|_| ())
     }
 
-    /// `POST` with a JSON body, sent as it is. Only a `204` takes it.
-    pub fn post_expecting_no_content<B: Serialize>(
-        &self,
-        path: &str,
-        body: &B,
-        signer: Option<&Signer>,
-    ) -> Result<(), ApiFailure> {
-        let bytes = serde_json::to_vec(body).map_err(|_| ApiFailure::plain(0, "INTERNAL"))?;
-        match self.send("POST", path, Some(bytes), signer)? {
-            (204, _) => Ok(()),
-            (status, _) => Err(ApiFailure::bad_response(status)),
-        }
-    }
-
     fn json<R: DeserializeOwned>(&self, (status, body): (u16, Vec<u8>)) -> Result<R, ApiFailure> {
         serde_json::from_slice(&body).map_err(|_| ApiFailure::bad_response(status))
     }

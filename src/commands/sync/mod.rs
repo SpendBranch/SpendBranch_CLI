@@ -26,10 +26,6 @@ pub(super) struct Tally {
     pub(super) read: Vec<(Source, Read)>,
     /// Batches sent so far, for the line that turns while one goes.
     pub(super) batches: u64,
-    /// Something a source that is on should have given could not be read or saved.
-    pub(super) read_failed: bool,
-    /// The upload ended with nothing left that could be sent.
-    pub(super) drained: bool,
 }
 
 /// What reading a source gave.
@@ -84,7 +80,7 @@ pub fn run(ctx: &mut Ctx) -> Result<i32> {
     }
     collect(ctx, &mut account.store, &mut tally)?;
     // `Some` is a run that ended early: what to say is already on the screen.
-    if let Some(code) = send_and_check_in(ctx, &mut account.store, &connection, &mut tally)? {
+    if let Some(code) = upload(ctx, &mut account.store, &connection, &mut tally)? {
         return Ok(code);
     }
     account.store.sync_set("lastSyncAt", &now().to_string())?;
@@ -104,7 +100,7 @@ fn steps(
     let ((), said) = captured(ctx, |ctx| collect(ctx, store, tally))?;
     let (mark, detail) = read_step(tally);
     show_step(ctx, mark, "Read", &detail, &said, true)?;
-    let (code, said) = captured(ctx, |ctx| send_and_check_in(ctx, store, connection, tally))?;
+    let (code, said) = captured(ctx, |ctx| upload(ctx, store, connection, tally))?;
     if code.is_none() {
         store.sync_set("lastSyncAt", &now().to_string())?;
     }
@@ -114,26 +110,10 @@ fn steps(
     Ok(code.unwrap_or(0))
 }
 
-/// The upload and, after one that got to the end, the check-in. `Some` is a run that ends here
-/// with that exit code.
-fn send_and_check_in(
-    ctx: &mut Ctx,
-    store: &mut crate::infra::store::Store,
-    connection: &account::Connection,
-    tally: &mut Tally,
-) -> Result<Option<i32>> {
-    match upload(ctx, store, connection, tally)? {
-        None => check_in(ctx, store, connection, tally),
-        early => Ok(early),
-    }
-}
-
-mod checkin;
 mod collect;
 mod report;
 mod send;
 
-use checkin::check_in;
 use collect::collect;
 use report::{read_step, summary, upload_step};
 use send::upload;

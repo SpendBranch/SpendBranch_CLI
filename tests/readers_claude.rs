@@ -352,12 +352,10 @@ fn an_unreadable_file_is_one_gap_not_a_gap_every_time_and_is_read_once_fixed() {
         return; // running as root: permissions do not apply
     }
     assert_eq!(gaps(&rig.collect()), [GapReason::AdapterError]);
-    let again = rig.collect();
     assert!(
-        gaps(&again).is_empty(),
+        gaps(&rig.collect()).is_empty(),
         "no repeated gap while it stays unreadable"
     );
-    assert!(again.read_failed, "tried again, and failed again");
     assert_eq!(
         rig.store
             .reader_state(Source::ClaudeCode)
@@ -469,13 +467,12 @@ fn a_file_in_an_unknown_format_is_one_gap_then_stays_quiet() {
     );
     let first = rig.collect();
     assert_eq!(gaps(&first), [GapReason::UnsupportedFormat]);
-    assert!(first.observations.is_empty() && first.read_failed);
+    assert!(first.observations.is_empty());
     let second = rig.collect();
     assert!(
         gaps(&second).is_empty(),
         "same unchanged file: no repeated gap"
     );
-    assert!(!second.read_failed, "not read again: nothing failed");
     assert_eq!(
         second.unsupported_files.len(),
         1,
@@ -494,7 +491,6 @@ fn many_strange_lines_make_a_gap_but_the_good_ones_are_still_sent() {
     let out = rig.collect();
     assert_eq!(out.observations.len(), 10);
     assert_eq!(gaps(&out), [GapReason::UnsupportedFormat]);
-    assert!(out.read_failed);
 }
 
 #[test]

@@ -438,25 +438,6 @@ pub fn spare_grant_refusals(items: &[Item], results: &[ItemOutcome], applied: &m
     }
 }
 
-/// With nothing sent, how long after a check-in, taken by the server or not, before another
-/// one goes.
-pub const CHECKIN_EVERY_MS: i64 = 3 * 60 * 60 * 1000;
-
-/// Whether a check-in goes at `now_ms`. A run that `sent` something does not wait. Otherwise
-/// both `accepted_ms`, the last one the server took, and `tried_ms`, the last one sent, must be
-/// old enough; a time saved in the future (the clock went back) holds nothing back.
-pub fn checkin_due(
-    sent: bool,
-    accepted_ms: Option<i64>,
-    tried_ms: Option<i64>,
-    now_ms: i64,
-) -> bool {
-    sent || [accepted_ms, tried_ms]
-        .into_iter()
-        .flatten()
-        .all(|at| !(0..CHECKIN_EVERY_MS).contains(&(now_ms - at)))
-}
-
 /// An item from before the start of the authorized window is not sent: the server would only
 /// refuse it.
 pub fn before_window(item: &Item, window_start: Iso) -> bool {

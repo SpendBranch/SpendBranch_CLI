@@ -311,7 +311,6 @@ impl<'a> Scan<'a> {
             Ok(Some(f)) => f,
             Ok(None) => return,
             Err(_) => {
-                self.out.read_failed = true;
                 if !self.state.unsupported_files.contains(&key) {
                     self.out.coverage.push(failure_now(
                         Source::ClaudeCode,
@@ -333,7 +332,6 @@ impl<'a> Scan<'a> {
             || too_many_unsupported(result.unsupported_lines.len(), file.non_empty)
         {
             self.unsupported.push(key);
-            self.out.read_failed = true;
             self.gap(&result.observations);
         }
         let repository = file

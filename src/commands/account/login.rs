@@ -188,7 +188,6 @@ fn save(
     store.meta_set("org_name", &approval.organization_name)?;
     store.meta_set("expires_at", &approval.expires_at.to_string())?;
     store.forget_grants()?;
-    store.forget_checkins()?;
     if account.keys.backend() == Backend::File {
         say(ctx, m::KEY_IN_FILE, 0)?;
     }

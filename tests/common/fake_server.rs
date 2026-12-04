@@ -66,7 +66,6 @@ pub struct State {
     /// How `POST /api/ingest/v1/events` behaves, and what it was given.
     pub ingest: Ingest,
     pub otlp: Otlp,
-    pub checkin: Checkin,
     /// Every observation accepted, once per identity: what the API would have stored.
     pub stored: Vec<serde_json::Value>,
     pub stored_coverage: Vec<serde_json::Value>,
@@ -98,14 +97,6 @@ pub struct Otlp {
 
 /// The route's own ceiling, apart from the `sync`'s.
 const OTLP_PER_MINUTE: u32 = 60;
-
-/// `POST /api/cli/v1/checkin`: how the route answers, and the devices that got a `204`.
-#[derive(Default)]
-pub struct Checkin {
-    /// Failures served first, one per request, after the signature is checked: (status, code).
-    pub fail_next: VecDeque<(u16, String)>,
-    pub accepted: Vec<String>,
-}
 
 #[derive(Default)]
 pub struct Ingest {
@@ -360,10 +351,6 @@ fn route(s: &mut State, req: Seen) -> Reply {
             }
             Err(reply) => reply,
         },
-        ("POST", "/api/cli/v1/checkin") => match authenticate(s, &req) {
-            Ok(id) => checkin(s, &req, id),
-            Err(reply) => reply,
-        },
         ("POST", "/api/ingest/v1/events") => match authenticate(s, &req) {
             Ok(id) => ingest(s, &req, &id),
             Err(reply) => reply,
@@ -387,22 +374,6 @@ fn route(s: &mut State, req: Seen) -> Reply {
         ("GET", "/huge") => (200, vec![], vec![b'x'; 2 * 1024 * 1024]),
         _ => error(404, "NOT_FOUND"),
     }
-}
-
-/// Exactly an empty JSON object, sent as it is, and answered with nothing.
-fn checkin(s: &mut State, req: &Seen, device: String) -> Reply {
-    if let Some((status, code)) = s.checkin.fail_next.pop_front() {
-        return error(status, &code);
-    }
-    let header = |n: &str| req.headers.get(n).map(String::as_str);
-    if header("content-type") != Some("application/json") || header("content-encoding").is_some() {
-        return error(415, "UNSUPPORTED_MEDIA_TYPE");
-    }
-    if req.body != b"{}" {
-        return error(400, "VALIDATION_FAILED");
-    }
-    s.checkin.accepted.push(device);
-    (204, vec![], vec![])
 }
 
 fn start_pairing(s: &mut State, body: &[u8]) -> Reply {

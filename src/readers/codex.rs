@@ -378,7 +378,6 @@ impl<'a> Scan<'a> {
     }
 
     fn failed(&mut self, archived: bool, key: String, path: String, stat: &Stat) {
-        self.out.read_failed = true;
         if !self.state.unsupported_files.contains(&path) {
             self.out.coverage.push(failure_now(
                 Source::Codex,
@@ -419,7 +418,6 @@ impl<'a> Scan<'a> {
         };
         let hard = result.format == Format::UnsupportedFormat;
         if hard || too_many_unsupported(result.unsupported_lines.len(), non_empty) {
-            self.out.read_failed = true;
             self.out.coverage.push(failure_now(
                 Source::Codex,
                 self.now,

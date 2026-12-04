@@ -54,9 +54,6 @@ pub struct ReadOutcome {
     /// The complete set after this read.
     pub unsupported_files: Vec<String>,
     pub untested_version: Option<String>,
-    /// Something this read tried could not be opened or understood. A file that failed before
-    /// and was not tried again does not count.
-    pub read_failed: bool,
 }
 
 impl ReadOutcome {
@@ -71,7 +68,6 @@ impl ReadOutcome {
             cursor_remove: vec![],
             unsupported_files: vec![],
             untested_version: None,
-            read_failed: false,
         }
     }
 }

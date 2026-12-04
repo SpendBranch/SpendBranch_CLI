@@ -163,16 +163,6 @@ Codex runs a new hook only after you trust it: open Codex and review it under `/
   fault is alone; only that item is dropped, and `status` counts it.
 - A batch that keeps getting server errors is split the same way. An item that keeps failing on its
   own is never dropped: it stays in the buffer, is tried again on later uploads, and `status` says so.
-- A `sync` that has nothing left to send may end with a check-in: a signed request with an empty
-  body, which tells the server that the collector ran even when there was nothing new. After a run
-  that uploaded something it goes at once. After a run that uploaded nothing it goes only if the last
-  one the server accepted is more than 3 hours old (or there is none), and a try that failed also
-  makes such runs wait 3 hours. A failed check-in does not fail the `sync`, except that a device the
-  server revoked is told so, as with any other request.
-- No check-in goes while an upload is deferred or after one that stopped, while something that can be
-  sent is still buffered, or after a run that could not read something: a session file it could not
-  open or understand, or a full buffer. What stays buffered because the company has not authorized its
-  source does not hold the check-in back.
 
 ## Uninstall
 

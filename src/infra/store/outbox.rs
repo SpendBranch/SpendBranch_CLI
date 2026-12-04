@@ -36,18 +36,7 @@ pub struct Change {
 /// few minutes by `sync`.
 pub const GRANTS: &str = "grantsView";
 
-/// The `sync_state` keys of the check-in: when the server last took one, and when one was
-/// last sent.
-pub const CHECKIN_ACCEPTED: &str = "lastCheckinAt";
-pub const CHECKIN_TRIED: &str = "lastCheckinTryAt";
-
 impl Store {
-    /// A new pairing is a new device to the server, and a signed out one has none: the next
-    /// check-in does not wait for the old times.
-    pub fn forget_checkins(&self) -> Result<()> {
-        self.sync_delete(&[CHECKIN_ACCEPTED, CHECKIN_TRIED])
-    }
-
     /// Forgets the saved authorization answer: the next `sync` asks the server.
     pub fn forget_grants(&self) -> Result<()> {
         self.sync_delete(&[GRANTS])

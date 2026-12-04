@@ -2,12 +2,6 @@
 
 Collects only company-authorized metadata (IDs, model, token counts, normalized repository and branch) from local AI coding agent sessions and uploads it to SpendBranch. Prompts, responses, code and local paths never leave the device.
 
-A `sync` that leaves nothing to send may also post an empty, signed check-in, so the server knows the collector is still
-running: at once when it uploaded something, otherwise at most every 3 hours. It carries no usage data; see
-[how uploads behave](docs/INSTALL.md#how-uploads-behave).
-
-Your company can see the name given to this computer when it was paired, and when it last synced.
-
 Status: pre-release.
 
 ## Install

@@ -12,7 +12,6 @@ use crate::infra::{
 };
 use std::path::PathBuf;
 
-const CHECKIN: &str = "/api/cli/v1/checkin";
 const LOGOUT: &str = "/api/cli/v1/logout";
 const STATUS: &str = "/api/cli/v1/status";
 
@@ -112,20 +111,6 @@ pub(super) fn fetch_status(c: &Connection) -> std::result::Result<StatusView, St
             m::failure_text(&f, clock::now_ms())
         }
     })
-}
-
-/// Tells the server the collector is running: signed like `status`, with an empty object and
-/// nothing else.
-pub(super) fn check_in(c: &Connection) -> std::result::Result<(), ApiFailure> {
-    let signer = Signer {
-        device: &c.device,
-        key: &c.key,
-    };
-    Client::new(c.server.clone(), VERSION).post_expecting_no_content(
-        CHECKIN,
-        &serde_json::json!({}),
-        Some(&signer),
-    )
 }
 
 pub(super) fn revoke(c: &Connection) -> std::result::Result<(), ApiFailure> {
