@@ -434,3 +434,35 @@ fn observed_ranges_that_touch_go_as_one_and_nothing_else_is_joined() {
     let v: serde_json::Value = serde_json::from_slice(&p.json).unwrap();
     assert_eq!(v["coverage"].as_array().unwrap().len(), 5);
 }
+
+#[test]
+fn a_check_in_goes_after_an_upload_or_when_the_last_is_three_hours_old() {
+    const NOW: i64 = 1_800_000_000_000;
+    let every = sync::CHECKIN_EVERY_MS;
+    assert_eq!(every, 3 * 60 * 60 * 1000);
+    let ago = |ms: i64| Some(NOW - ms);
+    for (accepted, tried, due) in [
+        (None, None, true),
+        (ago(0), ago(0), false),
+        (ago(every - 1), ago(every - 1), false),
+        (ago(every), ago(every), true),
+        // an attempt nobody accepted spaces the next one just the same
+        (None, ago(1), false),
+        (ago(10 * every), ago(1), false),
+        (ago(1), ago(10 * every), false),
+        (ago(1), None, false),
+        // saved under a clock that ran ahead
+        (ago(-1), ago(-1), true),
+    ] {
+        assert_eq!(
+            sync::checkin_due(false, accepted, tried, NOW),
+            due,
+            "{accepted:?} {tried:?}"
+        );
+        // A run that sent something does not wait.
+        assert!(
+            sync::checkin_due(true, accepted, tried, NOW),
+            "{accepted:?} {tried:?}"
+        );
+    }
+}

@@ -50,7 +50,7 @@ fn a_sync_sends_the_buffer_gzipped_and_deletes_only_what_the_server_took() {
         "the bytes on the wire are gzip"
     );
     assert!(rig.sync_state("lastSentAt").is_some() && rig.sync_state("lastSyncAt").is_some());
-    // nothing waiting: no call at all
+    // nothing waiting, and the check-in of the run above is recent: no call at all
     let before = rig.paths_seen().len();
     let out = rig.run(&["sync"]);
     assert!(
@@ -61,7 +61,7 @@ fn a_sync_sends_the_buffer_gzipped_and_deletes_only_what_the_server_took() {
     assert_eq!(
         rig.paths_seen().len(),
         before,
-        "an empty buffer costs no request"
+        "an empty buffer costs no request until a check-in is due"
     );
 }
 

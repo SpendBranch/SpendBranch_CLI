@@ -351,7 +351,9 @@ fn an_archive_that_expands_too_much_is_a_gap_not_a_crash() {
     let out = rig.collect();
     assert!(out.observations.is_empty());
     assert_eq!(gaps(&out), [GapReason::AdapterError]);
-    assert!(gaps(&rig.collect()).is_empty(), "reported once");
+    let again = rig.collect();
+    assert!(gaps(&again).is_empty(), "reported once");
+    assert!(!again.read_failed, "an archive is not tried again");
 }
 
 #[test]
@@ -394,13 +396,14 @@ fn an_unreadable_format_is_one_gap_then_stays_quiet() {
     text = text.replace("\"output_tokens\":20", "\"output_tokens\":21"); // breaks the running total
     write(&rig.session("rollout-a.jsonl"), &text);
     let first = rig.collect();
-    assert!(first.observations.is_empty());
+    assert!(first.observations.is_empty() && first.read_failed);
     assert_eq!(gaps(&first), [GapReason::UnsupportedFormat]);
     let second = rig.collect();
     assert!(
         gaps(&second).is_empty(),
         "same unchanged file: no repeated gap"
     );
+    assert!(!second.read_failed, "not read again: nothing failed");
     assert_eq!(
         second.unsupported_files.len(),
         1,
@@ -420,7 +423,9 @@ fn an_unreadable_rollout_is_one_gap_and_is_read_once_it_opens_again() {
         return; // running as root
     }
     assert_eq!(gaps(&rig.collect()), [GapReason::AdapterError]);
-    assert!(gaps(&rig.collect()).is_empty(), "reported once");
+    let again = rig.collect();
+    assert!(gaps(&again).is_empty(), "reported once");
+    assert!(again.read_failed, "tried again, and failed again");
     // a failure may be passing: the file is tried again, not given up on
     fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(ids(&rig.collect()).len(), 2);

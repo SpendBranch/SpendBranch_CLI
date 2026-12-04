@@ -79,7 +79,7 @@ fn with_retries<T: Send>(
 }
 
 /// The run stops here, the buffer stays, and the reason is kept for `status`.
-fn stop(ctx: &mut Ctx, store: &Store, f: &ApiFailure) -> Result<Option<i32>> {
+pub(super) fn stop(ctx: &mut Ctx, store: &Store, f: &ApiFailure) -> Result<Option<i32>> {
     // Whatever stopped it may be a change in what the company authorized: the next run asks.
     store.forget_grants()?;
     if crate::api::is_plain_code(&f.code) {
@@ -505,6 +505,7 @@ pub(super) fn upload(
     let (waiting, coverage) = store.pending_counts()?;
     if waiting + coverage == 0 {
         store.sync_delete(&[STUCK, STRIKES])?;
+        tally.drained = true;
         return Ok(None);
     }
     let Some(installation) = uuid::Uuid::parse_str(&store.installation_id()?)
@@ -538,10 +539,20 @@ pub(super) fn upload(
     for _ in 0..MAX_PASSES {
         match pass(ctx, store, tally, &mut run, &mut max_items)? {
             Pass::Next => {}
-            Pass::Done(code) => return Ok(code),
+            Pass::Done(code) => {
+                tally.drained = code.is_none() && drained(store, &run.granted)?;
+                return Ok(code);
+            }
         }
     }
     Ok(None)
+}
+
+/// Whether nothing the company authorizes is still waiting, items put back during this run
+/// included. What a source that is not authorized holds cannot be sent, so it does not count.
+fn drained(store: &Store, granted: &Granted) -> Result<bool> {
+    Ok(store.queued(&granted.active, i64::MAX, 1)?.is_empty()
+        && store.queued_coverage(&granted.active, 1)?.is_empty())
 }
 
 /// One batch: pack it, send it, and apply what the server said.

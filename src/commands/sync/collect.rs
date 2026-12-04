@@ -41,8 +41,10 @@ pub(super) fn collect(ctx: &mut Ctx, store: &mut Store, tally: &mut Tally) -> Re
         };
         let Some(outcome) = outcome else {
             tally.read.push((source, Read::NoFolder));
+            tally.read_failed = true;
             continue;
         };
+        tally.read_failed |= outcome.read_failed;
         match store.commit_read(&outcome, SpoolLimits::default())? {
             Commit::Stored => {
                 let n = outcome.observations.len() as u64;
@@ -51,6 +53,7 @@ pub(super) fn collect(ctx: &mut Ctx, store: &mut Store, tally: &mut Tally) -> Re
             }
             Commit::Full => {
                 tally.read.push((source, Read::Full));
+                tally.read_failed = true;
                 // Nothing was saved, so the same data is read again once there is room. The
                 // time it covers is a gap, not zero spending.
                 let last = facts.last_read_at.as_deref().and_then(Iso::parse);
