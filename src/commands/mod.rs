@@ -84,6 +84,17 @@ pub(super) fn spinning<T: Send>(
     detail: &str,
     work: &(dyn Fn() -> T + Sync),
 ) -> Result<T> {
+    spinning_with(ctx, label, "", detail, work)
+}
+
+/// [`spinning`] with a bar before the detail (`bar` as `screen::bar` draws it; empty for none).
+pub(super) fn spinning_with<T: Send>(
+    ctx: &mut Ctx,
+    label: &str,
+    bar: &str,
+    detail: &str,
+    work: &(dyn Fn() -> T + Sync),
+) -> Result<T> {
     if !ctx.style.tty {
         return Ok(work());
     }
@@ -92,7 +103,11 @@ pub(super) fn spinning<T: Send>(
         let mut tick = 0;
         let mut shown = 0;
         while !running.is_finished() {
-            let line = screen::spinner(ctx.style, tick, label, detail);
+            let line = if bar.is_empty() {
+                screen::spinner(ctx.style, tick, label, detail)
+            } else {
+                screen::spinner_bar(ctx.style, tick, label, bar, detail)
+            };
             redraw(ctx.out, &line, &mut shown)?;
             (ctx.sleep)(TICK);
             tick += 1;

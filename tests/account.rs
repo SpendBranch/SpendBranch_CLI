@@ -363,11 +363,18 @@ fn on_a_terminal_login_shows_the_code_and_turns_until_the_approval() {
     let out = rig.run_with(&["login"], "y\n", true, &[("SPENDBRANCH_NO_BROWSER", "1")]);
     assert_eq!(out.code, 0, "{}", out.text);
     let screen = on_screen(&out.text);
-    let code = "  Code  BCDF-GHJK  · type it on the page · expires in 10 min";
-    assert!(screen.iter().any(|l| l == code), "{screen:#?}");
-    // The code's time counts down across both waits, then the line is gone.
+    // The code in its rounded pill.
+    for line in [
+        "  ╭───────────╮",
+        "  │ BCDF-GHJK │  type it on the page · expires in 10 min",
+        "  ╰───────────╯",
+    ] {
+        assert!(screen.iter().any(|l| l == line), "{line}\n{screen:#?}");
+    }
+    // The code's time counts down across both waits, a bar draining with it (still full this
+    // early), then the line is gone.
     for left in ["10:00 left", "9:56 left", "9:51 left"] {
-        let line = format!("Waiting     for the approval · {left}");
+        let line = format!("Waiting     ########## for the approval · {left}");
         assert!(out.text.contains(&line), "{left}");
     }
     assert!(

@@ -126,15 +126,13 @@ pub(super) fn run(
     };
     let all = hooked.len() == found.len() && scheduled.is_ok();
     writeln!(ctx.out)?;
-    say(
-        ctx,
-        if all {
-            m::SETUP_READY
-        } else {
-            m::SETUP_PROBLEMS
-        },
-        i32::from(!all),
-    )
+    let st = ctx.style;
+    let (mark, text) = if all {
+        (st.ok(), m::SETUP_READY)
+    } else {
+        (st.warn(), m::SETUP_PROBLEMS)
+    };
+    say(ctx, &screen::card(st, &mark, text), i32::from(!all))
 }
 
 /// "Claude Code · Codex off": the agents a step got to, and the ones it did not.

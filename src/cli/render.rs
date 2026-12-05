@@ -1,6 +1,6 @@
 //! The text of `status`: pure functions from facts to lines.
 use super::messages as m;
-use super::screen::{DIVIDER, Style, WIDTH, boxed, fit, width, wrap};
+use super::screen::{DIVIDER, Style, WIDTH, boxed, fit, section, width, wrap};
 use crate::api::{SourceState, StatusView};
 use crate::contract::{Iso, Source};
 use crate::sources::outcome::SourceFacts;
@@ -83,7 +83,7 @@ pub fn status(st: Style, remote: Option<&Remote>, local: &Local, now: Iso) -> St
     let mut warnings = Vec::new();
     if let Some(r) = remote {
         lines.extend(device_lines(st, r, now, &mut warnings));
-        lines.push(DIVIDER.into());
+        lines.push(section("Agents"));
     }
     for s in &local.sources {
         lines.extend(agent_lines(
@@ -97,7 +97,7 @@ pub fn status(st: Style, remote: Option<&Remote>, local: &Local, now: Iso) -> St
     lines.push(DIVIDER.into());
     lines.extend(upload_lines(st, local, &mut warnings));
     if !warnings.is_empty() {
-        lines.push(DIVIDER.into());
+        lines.push(section("To fix"));
         for w in &warnings {
             // Off a terminal a warning stays on one line, for grep.
             let parts = if st.tty {

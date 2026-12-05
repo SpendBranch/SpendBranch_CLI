@@ -1295,8 +1295,9 @@ fn on_a_terminal_a_sync_shows_how_each_step_ended_and_no_spinner_is_left() {
     rig.buffer(now_ms(), events(3));
     let out = rig.run_with(&["sync"], "", true, &[]);
     assert_eq!(out.code, 0, "{}", out.text);
+    // The first batch: an empty bar (nothing has left the buffer yet), then what it does.
     assert!(
-        out.text.contains("Upload      sending"),
+        out.text.contains("Upload      ------------ sending"),
         "the spinner turned"
     );
     assert_eq!(

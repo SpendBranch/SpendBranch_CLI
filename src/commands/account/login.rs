@@ -258,7 +258,10 @@ fn pair(
         (ctx.open_url)(&started.verification_uri_complete);
     }
     let (mut interval, mut waited, mut trouble) = (started.interval, 0u64, 0u32);
-    let mut turn = Turn::default();
+    let mut turn = Turn {
+        total: started.expires_in,
+        ..Turn::default()
+    };
     loop {
         // Do not wait for a poll that would come after the code is dead.
         if waited + interval > started.expires_in {
@@ -285,6 +288,8 @@ fn pair(
 struct Turn {
     tick: usize,
     shown: usize,
+    /// The code's whole life, in seconds: the bar drains against it.
+    total: u64,
 }
 
 impl Turn {
@@ -296,7 +301,7 @@ impl Turn {
             return Ok(());
         }
         for i in 0..secs * 10 {
-            let line = screen::awaiting(ctx.style, self.tick, left - i / 10);
+            let line = screen::awaiting(ctx.style, self.tick, left - i / 10, self.total);
             redraw(ctx.out, &line, &mut self.shown)?;
             (ctx.sleep)(Duration::from_millis(100));
             self.tick += 1;

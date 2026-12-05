@@ -439,6 +439,12 @@ fn status(st: Style) {
 
 /// Draws `frames` lines over each other, 100 ms apart, then wipes them: on a terminal, as the
 /// commands do. Without animation (or off a terminal) one frame stays on its own line.
+/// The code's seconds left on `tick` of the gallery: a minute goes by per second here, so the
+/// bar is seen draining (the real line loses one second per second).
+fn drained(tick: usize) -> u64 {
+    600u64.saturating_sub(tick as u64 * 6)
+}
+
 fn turn(st: Style, o: &Options, frames: usize, line: impl Fn(usize) -> String) {
     if o.still || !st.tty {
         println!("{}  {}", line(0), st.dim("(spinner, one frame)"));
@@ -522,7 +528,7 @@ fn setup(st: Style, o: &Options) {
         format!(
             "{}{}",
             screen::nest(st),
-            screen::awaiting(st, tick, 600 - tick as u64 / 10)
+            screen::awaiting(st, tick, drained(tick), 600)
         )
     });
     nested(st, &["Organization: Acme Inc.", "Member: Jane Doe"]);
@@ -565,7 +571,14 @@ fn setup(st: Style, o: &Options) {
             &m::schedule_every("Task Scheduler")
         )
     );
-    println!("\n{}", m::SETUP_PROBLEMS);
+    println!("\n{}", screen::card(st, &st.warn(), m::SETUP_PROBLEMS));
+    if st.tty {
+        println!(
+            "{}",
+            st.dim("· and when every step went well (the CLI prints only one of the two)")
+        );
+        println!("{}", screen::card(st, &st.ok(), m::SETUP_READY));
+    }
 }
 
 // --- 7. sync -------------------------------------------------------------------------------
@@ -589,9 +602,14 @@ fn sync(st: Style, o: &Options) {
         screen::step(st, &st.ok(), "Read", "Claude Code 120 new · Codex 14 new")
     );
     joint(st);
-    turn(st, o, 12, |t| screen::spinner(st, t, "Upload", "sending"));
-    turn(st, o, 12, |t| {
-        screen::spinner(st, t, "Upload", "batch 2 · 500 accepted")
+    // The bar fills as the buffer empties: 634 waiting, batches of 500.
+    turn(st, o, 30, |t| {
+        let (done, what) = if t < 15 {
+            (t as u64 * 33, "sending")
+        } else {
+            (500 + (t as u64 - 15) * 9, "batch 2 · 500 accepted")
+        };
+        screen::spinner_bar(st, t, "Upload", &screen::bar(st, done, 634, 12), what)
     });
     turn(st, o, 30, |t| {
         screen::spinner(
@@ -653,7 +671,7 @@ fn login(st: Style, o: &Options) {
         )
     );
     turn(st, o, 40, |tick| {
-        screen::awaiting(st, tick, 600 - tick as u64 / 10)
+        screen::awaiting(st, tick, drained(tick), 600)
     });
     println!("Organization: Acme Inc.");
     println!("Member: Jane Doe");

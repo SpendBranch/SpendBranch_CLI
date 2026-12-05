@@ -189,10 +189,105 @@ pub fn wrap(text: &str, w: usize) -> Vec<String> {
     lines
 }
 
-/// `╭─── title ───╮`, with a `┬` after `split` inner columns when the box has two panes.
+/// A divider with a label on it: `├─ Agents ───┤` on a terminal, a blank line off one.
+pub fn section(label: &str) -> String {
+    format!("{DIVIDER} {label}")
+}
+
+/// `---` or `--- label`: a line that becomes a rule.
+fn divider(line: &str) -> Option<&str> {
+    match line.strip_prefix(DIVIDER) {
+        Some("") => Some(""),
+        Some(rest) => rest.strip_prefix(' '),
+        None => None,
+    }
+}
+
+/// `├────┤` across `inner` columns, with the label after a short lead when there is one.
+fn rule(st: Style, label: &str, inner: usize) -> String {
+    if label.is_empty() {
+        return st.line(&format!("├{}┤", "─".repeat(inner)));
+    }
+    let rest = inner.saturating_sub(3 + width(label));
+    format!(
+        "{}{}{}",
+        st.line("├─ "),
+        st.accent(label),
+        st.line(&format!(" {}┤", "─".repeat(rest)))
+    )
+}
+
+/// The owl's colors from brown to amber, for a bar's filled cells.
+fn blend(from: [u8; 3], to: [u8; 3], step: usize, steps: usize) -> [u8; 3] {
+    let steps = steps.max(1);
+    let mix = |a: u8, b: u8| {
+        let (a, b) = (i64::from(a), i64::from(b));
+        let v = a + (b - a) * step as i64 / steps as i64;
+        u8::try_from(v.clamp(0, 255)).unwrap_or(u8::MAX)
+    };
+    [
+        mix(from[0], to[0]),
+        mix(from[1], to[1]),
+        mix(from[2], to[2]),
+    ]
+}
+
+/// A bar `w` columns wide, filled by `done` of `total`: `█` cells shading from brown to amber
+/// over a dim `░` track with color, `#` over `-` without.
+pub fn bar(st: Style, done: u64, total: u64, w: usize) -> String {
+    let filled = if total == 0 {
+        0
+    } else {
+        let share = u128::from(done.min(total)) * w as u128 + u128::from(total) / 2;
+        usize::try_from(share / u128::from(total))
+            .unwrap_or(w)
+            .min(w)
+    };
+    if !st.color() {
+        return format!("{}{}", "#".repeat(filled), "-".repeat(w - filled));
+    }
+    let cells: String = (0..filled)
+        .map(|i| {
+            let code = st
+                .colors
+                .rgb(blend(BROWN, AMBER, i, w.saturating_sub(1)), "33");
+            format!("\x1b[{code}m█\x1b[0m")
+        })
+        .collect();
+    format!("{cells}{}", st.dim(&"░".repeat(w - filled)))
+}
+
+/// A rounded card around `text`, led by `mark`, as wide as it needs (at most the screen).
+/// Off a terminal: the text alone, as it always was.
+pub fn card(st: Style, mark: &str, text: &str) -> String {
+    if !st.tty {
+        return text.to_owned();
+    }
+    let lead = width(mark) + 1;
+    let lines = wrap(text, WIDTH - 4 - lead);
+    let inner = lead + lines.iter().map(|l| width(l)).max().unwrap_or(0);
+    let mut out = vec![st.line(&format!("╭{}╮", "─".repeat(inner + 2)))];
+    for (i, l) in lines.iter().enumerate() {
+        let head = if i == 0 {
+            format!("{mark} ")
+        } else {
+            " ".repeat(lead)
+        };
+        out.push(format!(
+            "{} {} {}",
+            side(st),
+            pad(&format!("{head}{l}"), inner),
+            side(st)
+        ));
+    }
+    out.push(st.line(&format!("╰{}╯", "─".repeat(inner + 2))));
+    out.join("\n")
+}
+
+/// `╭─ title ───╮`, with a `┬` after `split` inner columns when the box has two panes.
 fn top(st: Style, title: &str, split: Option<usize>) -> String {
     let inner = WIDTH - 2;
-    let head = 5 + width(title);
+    let head = 3 + width(title);
     let rest = match split {
         Some(left) => format!(
             "{}┬{}",
@@ -203,7 +298,7 @@ fn top(st: Style, title: &str, split: Option<usize>) -> String {
     };
     format!(
         "{} {} {}",
-        st.line("╭───"),
+        st.line("╭─"),
         st.accent(title),
         st.line(&format!("{rest}╮"))
     )
@@ -219,7 +314,7 @@ pub fn boxed(st: Style, title: &str, lines: &[String]) -> String {
         let plain: Vec<&str> = lines
             .iter()
             .map(|l| {
-                if l == DIVIDER {
+                if divider(l).is_some() {
                     ""
                 } else {
                     l.strip_prefix(' ').unwrap_or(l)
@@ -231,10 +326,9 @@ pub fn boxed(st: Style, title: &str, lines: &[String]) -> String {
     let inner = WIDTH - 2;
     let mut out = vec![top(st, title, None)];
     for l in lines {
-        out.push(if l == DIVIDER {
-            st.line(&format!("├{}┤", "─".repeat(inner)))
-        } else {
-            format!("{}{}{}", side(st), pad(l, inner), side(st))
+        out.push(match divider(l) {
+            Some(label) => rule(st, label, inner),
+            None => format!("{}{}{}", side(st), pad(l, inner), side(st)),
         });
     }
     out.push(st.line(&format!("╰{}╯", "─".repeat(inner))));
@@ -252,13 +346,10 @@ fn panel(st: Style, title: &str, right: &[String]) -> String {
     let mut out = vec![top(st, title, Some(LEFT))];
     for i in 0..owl.len().max(right.len()) {
         let left = pad(owl.get(i).map_or("", String::as_str), LEFT);
-        out.push(match right.get(i).map(String::as_str) {
-            Some(DIVIDER) => format!(
-                "{}{left}{}",
-                side(st),
-                st.line(&format!("├{}┤", "─".repeat(rw)))
-            ),
-            r => {
+        let r = right.get(i).map(String::as_str);
+        out.push(match r.and_then(divider) {
+            Some(label) => format!("{}{left}{}", side(st), rule(st, label, rw)),
+            None => {
                 let r = r
                     .filter(|r| !r.is_empty())
                     .map_or(String::new(), |r| format!("  {r}"));
@@ -306,9 +397,8 @@ fn home_right(st: Style, home: &Home) -> Vec<String> {
             r.push(st.bold(m::HOME_START));
             r.push(st.accent("spendbranch setup"));
             r.push(st.dim(m::HOME_SETUP_WHAT));
-            r.push(DIVIDER.into());
             let [title, rest @ ..] = m::HOME_PRIVACY;
-            r.push(st.bold(title));
+            r.push(section(title));
             r.extend(rest.iter().map(|l| st.dim(l)));
         }
         Home::Unreadable => {
@@ -329,8 +419,7 @@ fn home_right(st: Style, home: &Home) -> Vec<String> {
                 fit(organization, RIGHT_TEXT - mark)
             ));
             r.push(st.dim(m::HOME_CONNECTED));
-            r.push(DIVIDER.into());
-            r.push(st.bold("Agents"));
+            r.push(section("Agents"));
             for a in agents {
                 let (dot, state) = match (a.reading, a.hooked) {
                     (true, true) => (st.mark(Tone::Ok, "●", "[ok]"), "reading · hook"),
@@ -339,14 +428,12 @@ fn home_right(st: Style, home: &Home) -> Vec<String> {
                 };
                 r.push(format!("{dot} {}{}", pad(a.name, 13), st.dim(state)));
             }
-            r.push(DIVIDER.into());
-            r.push(st.bold("Upload"));
+            r.push(section("Upload"));
             let sent = last_sent
                 .as_deref()
                 .map_or(String::new(), |s| st.dim(&format!(" · sent {s}")));
             r.push(format!("{waiting} waiting{sent}"));
-            r.push(DIVIDER.into());
-            r.push(st.bold("Next"));
+            r.push(section("Next"));
             let next = match agents.iter().find(|a| a.reading && !a.hooked) {
                 Some(a) => format!("spendbranch hooks install {}", a.arg),
                 None if agents.iter().all(|a| !a.reading) => "spendbranch setup".into(),
@@ -430,7 +517,7 @@ pub fn command_help(st: Style, h: &m::CommandHelp) -> String {
     lines.extend(h.about.iter().map(|l| format!(" {l}")));
     lines.push(String::new());
     if !h.options.is_empty() {
-        lines.push(DIVIDER.into());
+        lines.push(section("Options"));
         lines.push(String::new());
         for (flag, what) in h.options {
             lines.push(format!(" {}{}", pad(&st.accent(flag), 18), st.dim(what)));
@@ -458,6 +545,21 @@ pub fn step(st: Style, mark: &str, label: &str, detail: &str) -> String {
 /// A step still running: a turning mark in amber, its name and what it waits for. Braille dots
 /// where the terminal shows color and symbols, `| / - \` everywhere else.
 pub fn spinner(st: Style, tick: usize, label: &str, detail: &str) -> String {
+    step(st, &turning(st, tick), label, &st.dim(detail))
+}
+
+/// A step still running with a bar before what it waits for: `bar` as drawn by [`bar`].
+pub fn spinner_bar(st: Style, tick: usize, label: &str, bar: &str, detail: &str) -> String {
+    step(
+        st,
+        &turning(st, tick),
+        label,
+        &format!("{bar} {}", st.dim(detail)),
+    )
+}
+
+/// The spinner's mark on `tick`.
+fn turning(st: Style, tick: usize) -> String {
     const DOTS: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
     const BARS: [&str; 4] = ["|", "/", "-", "\\"];
     let frame = if st.color() {
@@ -465,12 +567,25 @@ pub fn spinner(st: Style, tick: usize, label: &str, detail: &str) -> String {
     } else {
         BARS[tick % BARS.len()]
     };
-    step(
-        st,
-        &st.mark(Tone::Accent, frame, frame),
-        label,
-        &st.dim(detail),
-    )
+    match st.colors {
+        Colors::True | Colors::Ansi256 => {
+            format!("\x1b[1;{}m{frame}\x1b[0m", st.colors.rgb(glow(tick), "33"))
+        }
+        Colors::Basic | Colors::None => st.mark(Tone::Accent, frame, frame),
+    }
+}
+
+/// A light gold the spinner's amber brightens to.
+const GOLD: [u8; 3] = [255, 222, 120];
+/// Ticks for the spinner's glow to brighten and fade back: two seconds at the usual tick.
+const GLOW_TICKS: usize = 20;
+
+/// The spinner's color on `tick`: amber that brightens to gold and fades back, over and over.
+fn glow(tick: usize) -> [u8; 3] {
+    let half = GLOW_TICKS / 2;
+    let p = tick % GLOW_TICKS;
+    let up = if p <= half { p } else { GLOW_TICKS - p };
+    blend(AMBER, GOLD, up, half)
 }
 
 /// A title above a command's steps: the program, its version and what it does.
@@ -531,26 +646,33 @@ pub fn pairing(st: Style, url: &str, code: &str, minutes: u64) -> String {
             "Open this address in your browser to approve this device:\n  {url}\nCode: {code}\nIt expires in {minutes} minutes."
         );
     }
+    let edge = "─".repeat(width(code) + 2);
     [
         st.bold("Open this address in your browser to approve this device:"),
         format!("  {}", st.accent(url)),
         String::new(),
+        format!("  {}", st.line(&format!("╭{edge}╮"))),
         format!(
-            "  Code  {}  {}",
+            "  {} {} {}  {}",
+            side(st),
             st.accent(code),
-            st.dim(&format!("· type it on the page · expires in {minutes} min"))
+            side(st),
+            st.dim(&format!("type it on the page · expires in {minutes} min"))
         ),
+        format!("  {}", st.line(&format!("╰{edge}╯"))),
         String::new(),
     ]
     .join("\n")
 }
 
-/// The line that turns while the browser approval is awaited, with the code's time left.
-pub fn awaiting(st: Style, tick: usize, left_secs: u64) -> String {
-    spinner(
+/// The line that turns while the browser approval is awaited: a bar that drains with the
+/// code's time left (`left_secs` of `total_secs`), and the minutes and seconds.
+pub fn awaiting(st: Style, tick: usize, left_secs: u64, total_secs: u64) -> String {
+    spinner_bar(
         st,
         tick,
         "Waiting",
+        &bar(st, left_secs, total_secs, 10),
         &format!(
             "for the approval · {}:{:02} left",
             left_secs / 60,
@@ -640,6 +762,34 @@ mod tests {
         out
     }
 
+    /// The pieces narrower than the screen: the code's pill, a card, the turning lines.
+    fn small_pieces(st: Style) -> Vec<String> {
+        vec![
+            pairing(st, "https://x/devices/pair?code=BCDF-GHJK", "BCDF-GHJK", 10),
+            awaiting(st, 3, 412, 600),
+            card(st, &st.warn(), &"word ".repeat(40)),
+            spinner_bar(
+                st,
+                7,
+                "Upload",
+                &bar(st, 3, 9, 12),
+                "batch 2 · 500 accepted",
+            ),
+        ]
+    }
+
+    #[test]
+    fn no_small_piece_is_wider_than_80_columns() {
+        // Off a terminal a card is the message as it always was, one line for grep.
+        for st in STYLES.into_iter().filter(|st| st.tty) {
+            for piece in small_pieces(st) {
+                for line in piece.lines() {
+                    assert!(width(line) <= WIDTH, "{} columns: {line}", width(line));
+                }
+            }
+        }
+    }
+
     #[test]
     fn no_screen_is_wider_than_80_columns_and_boxes_close() {
         for st in STYLES {
@@ -661,8 +811,132 @@ mod tests {
             colors: Colors::None,
             tty: false,
         };
-        for screen in every_screen(st) {
+        for screen in every_screen(st).into_iter().chain(small_pieces(st)) {
             assert!(!screen.contains('\x1b') && !screen.contains('│') && !screen.contains('─'));
+        }
+    }
+
+    fn plain(s: &str) -> String {
+        let mut out = String::new();
+        let mut escape = false;
+        for c in s.chars() {
+            if escape {
+                escape = c != 'm';
+            } else if c == '\x1b' {
+                escape = true;
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_labelled_divider_carries_its_label_on_the_rule() {
+        let lines = vec![" a".to_owned(), section("Agents"), " b".to_owned()];
+        for st in STYLES {
+            let drawn = boxed(st, "T", &lines);
+            if st.tty {
+                let rule = drawn.lines().nth(2).map(plain).unwrap_or_default();
+                assert!(rule.starts_with("├─ Agents ─"), "{rule}");
+                assert!(rule.ends_with('┤') && width(&rule) == WIDTH, "{rule}");
+            } else {
+                // Off a terminal a divider is still a blank line, label or not.
+                assert_eq!(drawn, "a\n\nb");
+            }
+        }
+    }
+
+    #[test]
+    fn a_bar_always_takes_its_width_and_fills_by_share() {
+        for st in STYLES {
+            for (done, total) in [(0, 0), (0, 10), (3, 10), (10, 10), (25, 10)] {
+                assert_eq!(width(&bar(st, done, total, 12)), 12, "{done}/{total}");
+            }
+            let (full, empty) = if st.color() {
+                ('█', '░')
+            } else {
+                ('#', '-')
+            };
+            let half = plain(&bar(st, 5, 10, 10));
+            assert_eq!(
+                half,
+                format!(
+                    "{}{}",
+                    full.to_string().repeat(5),
+                    empty.to_string().repeat(5)
+                )
+            );
+            assert_eq!(plain(&bar(st, 0, 0, 4)), empty.to_string().repeat(4));
+        }
+    }
+
+    #[test]
+    fn the_spinner_glows_in_full_color_and_stays_put_without() {
+        let true_color = Style {
+            colors: Colors::True,
+            tty: true,
+        };
+        let frames: std::collections::HashSet<String> = (0..10)
+            .map(|t| spinner(true_color, t * 10, "Upload", "x"))
+            .collect();
+        assert!(frames.len() > 1, "the same color on every tick");
+        let basic = Style {
+            colors: Colors::Basic,
+            tty: true,
+        };
+        assert_eq!(spinner(basic, 0, "U", "x"), spinner(basic, 10, "U", "x"));
+    }
+
+    #[test]
+    fn the_pairing_code_sits_in_a_rounded_pill_on_a_terminal_only() {
+        for st in STYLES {
+            let p = pairing(st, "https://x/devices/pair?code=BCDF-GHJK", "BCDF-GHJK", 10);
+            if st.tty {
+                assert!(p.contains('╭') && p.contains('╯'), "{p}");
+                assert!(plain(&p).contains("│ BCDF-GHJK │"), "{p}");
+            } else {
+                assert!(p.contains("\nCode: BCDF-GHJK\n"), "scripts read this line");
+                assert!(!p.contains('╭'));
+            }
+        }
+    }
+
+    #[test]
+    fn the_waiting_line_drains_a_bar_as_the_code_runs_out() {
+        let st = Style {
+            colors: Colors::None,
+            tty: true,
+        };
+        let full = plain(&awaiting(st, 0, 600, 600));
+        let half = plain(&awaiting(st, 0, 300, 600));
+        assert!(
+            full.contains("##########") && !full.contains("#-"),
+            "{full}"
+        );
+        assert!(half.contains("#####-----"), "{half}");
+        assert!(half.contains("5:00 left"), "{half}");
+    }
+
+    #[test]
+    fn a_card_is_rounded_on_a_terminal_and_the_bare_text_off_one() {
+        let text = "Ready: Claude Code and Codex send usage. Run `spendbranch status` to check.";
+        for st in STYLES {
+            let c = card(st, &st.ok(), text);
+            if st.tty {
+                let lines: Vec<String> = c.lines().map(plain).collect();
+                assert!(lines[0].starts_with('╭') && lines[0].ends_with('╮'), "{c}");
+                assert!(
+                    lines
+                        .last()
+                        .is_some_and(|l| l.starts_with('╰') && l.ends_with('╯'))
+                );
+                let w = width(&lines[0]);
+                assert!(lines.iter().all(|l| width(l) == w && w <= WIDTH), "{c}");
+            } else {
+                // Scripts get the same last line as before: no mark, no border.
+                assert_eq!(c, text);
+            }
         }
     }
 
