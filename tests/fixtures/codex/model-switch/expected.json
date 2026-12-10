@@ -17,7 +17,7 @@
         "reasoningTokens": 50
       },
       "counterOrigin": "reported_delta",
-      "parserVersion": "codex/v2",
+      "parserVersion": "codex/v3",
       "sourceVersion": "0.160.0"
     },
     {
@@ -35,7 +35,7 @@
         "reasoningTokens": 0
       },
       "counterOrigin": "reported_delta",
-      "parserVersion": "codex/v2",
+      "parserVersion": "codex/v3",
       "sourceVersion": "0.160.0"
     }
   ],

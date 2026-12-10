@@ -1,0 +1,248 @@
+{
+  "threadId": "thread_synth_1",
+  "sessionId": "sess_codex_1",
+  "observations": [
+    {
+      "source": "codex",
+      "externalSessionId": "sess_codex_1",
+      "externalEventId": "resp_1",
+      "occurredAt": "2026-01-01T10:00:03.000Z",
+      "model": "gpt-test-1",
+      "agentRole": "main",
+      "counters": {
+        "inputTokens": 100,
+        "outputTokens": 10,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0
+      },
+      "counterOrigin": "reported_delta",
+      "parserVersion": "codex/v3",
+      "sourceVersion": "0.160.0",
+      "speed": "fast"
+    },
+    {
+      "source": "codex",
+      "externalSessionId": "sess_codex_1",
+      "externalEventId": "resp_2",
+      "occurredAt": "2026-01-01T10:00:05.000Z",
+      "model": "gpt-test-1",
+      "agentRole": "main",
+      "counters": {
+        "inputTokens": 100,
+        "outputTokens": 10,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0
+      },
+      "counterOrigin": "reported_delta",
+      "parserVersion": "codex/v3",
+      "sourceVersion": "0.160.0",
+      "speed": "fast"
+    },
+    {
+      "source": "codex",
+      "externalSessionId": "sess_codex_1",
+      "externalEventId": "resp_3",
+      "occurredAt": "2026-01-01T10:00:07.000Z",
+      "model": "gpt-test-1",
+      "agentRole": "main",
+      "counters": {
+        "inputTokens": 100,
+        "outputTokens": 10,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0
+      },
+      "counterOrigin": "reported_delta",
+      "parserVersion": "codex/v3",
+      "sourceVersion": "0.160.0"
+    },
+    {
+      "source": "codex",
+      "externalSessionId": "sess_codex_1",
+      "externalEventId": "resp_4",
+      "occurredAt": "2026-01-01T10:00:10.000Z",
+      "model": "gpt-test-1",
+      "agentRole": "main",
+      "counters": {
+        "inputTokens": 100,
+        "outputTokens": 10,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0
+      },
+      "counterOrigin": "reported_delta",
+      "parserVersion": "codex/v3",
+      "sourceVersion": "0.160.0",
+      "speed": "fast"
+    },
+    {
+      "source": "codex",
+      "externalSessionId": "sess_codex_1",
+      "externalEventId": "resp_5",
+      "occurredAt": "2026-01-01T10:00:13.000Z",
+      "model": "gpt-test-1",
+      "agentRole": "main",
+      "counters": {
+        "inputTokens": 100,
+        "outputTokens": 10,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0
+      },
+      "counterOrigin": "reported_delta",
+      "parserVersion": "codex/v3",
+      "sourceVersion": "0.160.0",
+      "speed": "ultrafast"
+    },
+    {
+      "source": "codex",
+      "externalSessionId": "sess_codex_1",
+      "externalEventId": "resp_6",
+      "occurredAt": "2026-01-01T10:00:16.000Z",
+      "model": "gpt-test-1",
+      "agentRole": "main",
+      "counters": {
+        "inputTokens": 100,
+        "outputTokens": 10,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0
+      },
+      "counterOrigin": "reported_delta",
+      "parserVersion": "codex/v3",
+      "sourceVersion": "0.160.0"
+    },
+    {
+      "source": "codex",
+      "externalSessionId": "sess_codex_1",
+      "externalEventId": "resp_7",
+      "occurredAt": "2026-01-01T10:00:20.000Z",
+      "model": "gpt-test-1",
+      "agentRole": "main",
+      "counters": {
+        "inputTokens": 100,
+        "outputTokens": 10,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0
+      },
+      "counterOrigin": "reported_delta",
+      "parserVersion": "codex/v3",
+      "sourceVersion": "0.160.0"
+    },
+    {
+      "source": "codex",
+      "externalSessionId": "sess_codex_1",
+      "externalEventId": "resp_8",
+      "occurredAt": "2026-01-01T10:00:24.000Z",
+      "model": "gpt-test-1",
+      "agentRole": "main",
+      "counters": {
+        "inputTokens": 100,
+        "outputTokens": 10,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0
+      },
+      "counterOrigin": "reported_delta",
+      "parserVersion": "codex/v3",
+      "sourceVersion": "0.160.0"
+    },
+    {
+      "source": "codex",
+      "externalSessionId": "sess_codex_1",
+      "externalEventId": "resp_9",
+      "occurredAt": "2026-01-01T10:00:27.000Z",
+      "model": "gpt-test-1",
+      "agentRole": "main",
+      "counters": {
+        "inputTokens": 100,
+        "outputTokens": 10,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0
+      },
+      "counterOrigin": "reported_delta",
+      "parserVersion": "codex/v3",
+      "sourceVersion": "0.160.0"
+    },
+    {
+      "source": "codex",
+      "externalSessionId": "sess_codex_1",
+      "externalEventId": "resp_10",
+      "occurredAt": "2026-01-01T10:00:30.000Z",
+      "model": "gpt-test-1",
+      "agentRole": "main",
+      "counters": {
+        "inputTokens": 100,
+        "outputTokens": 10,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0
+      },
+      "counterOrigin": "reported_delta",
+      "parserVersion": "codex/v3",
+      "sourceVersion": "0.160.0",
+      "speed": "fast"
+    },
+    {
+      "source": "codex",
+      "externalSessionId": "sess_codex_1",
+      "externalEventId": "resp_11",
+      "occurredAt": "2026-01-01T10:00:33.000Z",
+      "model": "gpt-test-1",
+      "agentRole": "main",
+      "counters": {
+        "inputTokens": 100,
+        "outputTokens": 10,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0
+      },
+      "counterOrigin": "reported_delta",
+      "parserVersion": "codex/v3",
+      "sourceVersion": "0.160.0",
+      "speed": "fast"
+    },
+    {
+      "source": "codex",
+      "externalSessionId": "sess_codex_1",
+      "externalEventId": "resp_12",
+      "occurredAt": "2026-01-01T10:00:35.000Z",
+      "model": "gpt-test-1",
+      "agentRole": "main",
+      "counters": {
+        "inputTokens": 100,
+        "outputTokens": 10,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0
+      },
+      "counterOrigin": "reported_delta",
+      "parserVersion": "codex/v3",
+      "sourceVersion": "0.160.0",
+      "speed": "ultrafast"
+    }
+  ],
+  "newKeys": [
+    "resp_1",
+    "resp_2",
+    "resp_3",
+    "resp_4",
+    "resp_5",
+    "resp_6",
+    "resp_7",
+    "resp_8",
+    "resp_9",
+    "resp_10",
+    "resp_11",
+    "resp_12"
+  ],
+  "lastOrdinal": 35,
+  "foreignRecords": 0,
+  "unsupportedLines": [],
+  "untestedVersion": null,
+  "format": "ok"
+}

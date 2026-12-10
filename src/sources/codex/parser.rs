@@ -1,8 +1,11 @@
 //! The incremental parser: feeds on rollout lines and turns the token records into observations.
-use super::raw::{Line, Payload, Record, Usage, is_folder, is_id, is_model, text, usage_of};
+use super::raw::{
+    Line, Payload, Record, ThreadSettings, Usage, is_folder, is_id, is_model, speed_of, text,
+    usage_of,
+};
 use super::{Meta, ReadOptions, ReadResult, Resume, UnsupportedCode, UnsupportedLine, empty};
 use crate::contract::Iso;
-use crate::contract::UsageObservation;
+use crate::contract::{Speed, UsageObservation};
 use crate::sources::{
     Format,
     json::{Leaf, Obj},
@@ -23,6 +26,9 @@ pub struct Parser<'a> {
     turn_models: ByTurn,
     turn_folders: ByTurn,
     current_folder: Option<String>,
+    /// A turn keeps the speed it started with: settings changed while it runs are for the next.
+    turn_speeds: ByTurn<Speed>,
+    current_speed: Option<Speed>,
     records: Vec<Record>,
     by_response: HashMap<String, Usage>,
     meta: Option<Meta>,
@@ -48,6 +54,8 @@ impl<'a> Parser<'a> {
             turn_models: ByTurn::default(),
             turn_folders: ByTurn::default(),
             current_folder: None,
+            turn_speeds: ByTurn::default(),
+            current_speed: None,
             records: Vec::new(),
             by_response: HashMap::new(),
             meta: None,
@@ -71,6 +79,8 @@ impl<'a> Parser<'a> {
         p.turn_models = ByTurn::from_pairs(state.turn_models);
         p.turn_folders = ByTurn::from_pairs(state.turn_folders);
         p.current_folder = state.current_folder;
+        p.turn_speeds = ByTurn::from_pairs(state.turn_speeds);
+        p.current_speed = state.current_speed;
         p.plan_seen = state.plan_seen;
         p.had_record = state.had_record;
         p.last_ordinal = state.last_ordinal;
@@ -161,6 +171,9 @@ impl<'a> Parser<'a> {
     }
 
     fn turn_context(&mut self, p: &Payload) {
+        if let (Some(turn), Some(speed)) = (text(&p.turn_id, is_id), self.current_speed) {
+            self.turn_speeds.insert_first(turn, speed);
+        }
         if let Some(folder) = text(&p.cwd, is_folder) {
             self.current_folder = Some(folder.to_owned());
         }
@@ -178,13 +191,8 @@ impl<'a> Parser<'a> {
     fn event_msg(&mut self, p: &Payload) {
         match p.kind.str() {
             Some("thread_settings_applied") => {
-                if let Some(model) = p
-                    .thread_settings
-                    .0
-                    .as_ref()
-                    .and_then(|t| text(&t.model, is_model))
-                {
-                    self.current_model = Some(model.to_owned());
+                if let Some(settings) = &p.thread_settings.0 {
+                    self.settings_applied(settings);
                 }
             }
             Some("token_count") => {
@@ -197,6 +205,29 @@ impl<'a> Parser<'a> {
             }
             _ => {}
         }
+    }
+
+    /// The settings of the thread as they are now, a whole picture of them.
+    fn settings_applied(&mut self, settings: &ThreadSettings) {
+        if let Some(model) = text(&settings.model, is_model) {
+            self.current_model = Some(model.to_owned());
+        }
+        self.current_speed = Some(speed_of(&settings.service_tier));
+    }
+
+    /// The speed of a response of `turn`. The first turn of a session has its settings written
+    /// after its context, so a turn may only get its speed here.
+    fn speed_for(&mut self, turn: &str) -> Option<Speed> {
+        let speed = self
+            .turn_speeds
+            .map
+            .get(turn)
+            .copied()
+            .or(self.current_speed);
+        if let Some(speed) = speed {
+            self.turn_speeds.insert_first(turn, speed);
+        }
+        speed
     }
 
     fn usage_record(&mut self, n: usize, entry: &Line, p: &Payload, ordinal: Option<i64>) {
@@ -224,6 +255,7 @@ impl<'a> Parser<'a> {
             return;
         }
         self.by_response.insert(response_id.to_owned(), usage);
+        let speed = self.speed_for(turn_id);
         self.records.push(Record {
             line: n,
             ordinal,
@@ -234,6 +266,7 @@ impl<'a> Parser<'a> {
             thread: usage_of(&p.thread_token_usage),
             model_at_time: self.current_model.clone(),
             folder_at_time: self.current_folder.clone(),
+            speed,
             after_broken_line: self.broken_since_last_record,
         });
         self.broken_since_last_record = false;
@@ -264,6 +297,8 @@ impl<'a> Parser<'a> {
             turn_models: self.turn_models.into_pairs(),
             current_folder: self.current_folder.clone(),
             turn_folders: self.turn_folders.into_pairs(),
+            current_speed: self.current_speed,
+            turn_speeds: self.turn_speeds.into_pairs(),
             plan_seen: self.plan_seen,
             had_record: self.had_record || !self.records.is_empty(),
             last_ordinal: self.last_ordinal,

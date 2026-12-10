@@ -14,6 +14,7 @@ turn_context.turn_id
 turn_context.model
 local:turn_context.cwd (only on the device, decides which folders are collected)
 thread_settings_applied.thread_settings.model
+thread_settings_applied.thread_settings.service_tier
 token_count.rate_limits.plan_type
 token_usage_record.thread_id
 token_usage_record.turn_id

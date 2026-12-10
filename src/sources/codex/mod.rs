@@ -1,14 +1,14 @@
-//! `codex/v2`: Codex rollout text to usage observations. Pure and deterministic.
+//! `codex/v3`: Codex rollout text to usage observations. Pure and deterministic.
 //! Counters come from each response's `token_usage_record`, never from differences of
 //! the running total.
 use super::Format;
-use crate::contract::UsageObservation;
+use crate::contract::{Speed, UsageObservation};
 use serde::{Deserialize, Serialize};
 
-pub const PARSER: &str = "codex/v2";
+pub const PARSER: &str = "codex/v3";
 
 /// Exactly what the owner authorizes: see `claude_code::FIELDS`.
-pub const FIELDS: [&str; 27] = [
+pub const FIELDS: [&str; 28] = [
     "timestamp",
     "type",
     "ordinal",
@@ -25,6 +25,7 @@ pub const FIELDS: [&str; 27] = [
     "turn_context.model",
     "local:turn_context.cwd (only on the device, decides which folders are collected)",
     "thread_settings_applied.thread_settings.model",
+    "thread_settings_applied.thread_settings.service_tier",
     "token_count.rate_limits.plan_type",
     "token_usage_record.thread_id",
     "token_usage_record.turn_id",
@@ -145,6 +146,11 @@ pub struct Resume {
     pub current_folder: Option<String>,
     #[serde(default)]
     pub turn_folders: Vec<(String, String)>,
+    /// The speed of the settings in force; `None` until settings are seen.
+    #[serde(default)]
+    pub current_speed: Option<Speed>,
+    #[serde(default)]
+    pub turn_speeds: Vec<(String, Speed)>,
     pub plan_seen: bool,
     pub had_record: bool,
     pub last_ordinal: i64,

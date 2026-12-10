@@ -1,7 +1,7 @@
 //! The shapes of a rollout line, naming only the allowlisted fields, and the small checks on
 //! their text. Nothing else of a line is ever stored.
 use super::super::json::{Leaf, Obj};
-use crate::contract::{ExternalId, Iso, MAX_TOKENS_PER_COUNTER, Model};
+use crate::contract::{ExternalId, Iso, MAX_TOKENS_PER_COUNTER, Model, Speed};
 use serde::Deserialize;
 
 // Only allowlisted fields are named; serde skips the rest unstored. A repeated key in one
@@ -54,6 +54,7 @@ pub(super) struct Git {
 #[serde(default)]
 pub(super) struct ThreadSettings {
     pub(super) model: Leaf,
+    pub(super) service_tier: Leaf,
 }
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -104,7 +105,17 @@ pub(super) struct Record {
     pub(super) thread: Option<Usage>,
     pub(super) model_at_time: Option<String>,
     pub(super) folder_at_time: Option<String>,
+    pub(super) speed: Option<Speed>,
     pub(super) after_broken_line: bool,
+}
+
+/// The speed a service tier is served at; `priority` is another name of fast.
+pub(super) fn speed_of(tier: &Leaf) -> Speed {
+    match tier.str() {
+        Some("fast" | "priority") => Speed::Fast,
+        Some("ultrafast") => Speed::Ultrafast,
+        _ => Speed::Standard,
+    }
 }
 
 pub(super) fn text(leaf: &Leaf, valid: impl Fn(&str) -> bool) -> Option<&str> {

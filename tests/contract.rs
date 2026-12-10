@@ -54,7 +54,7 @@ fn text_types_enforce_their_patterns() {
     assert!(AccountRef::new("org_1:a.b").is_some() && AccountRef::new("a b").is_none());
     for ok in [
         "claude-code/v3",
-        "codex/v2",
+        "codex/v3",
         "claude-code-otlp/v2",
         "a/v9999",
     ] {

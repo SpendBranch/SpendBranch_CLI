@@ -117,7 +117,7 @@ fn allowlists_are_byte_identical_to_the_authorized_lists() {
 #[test]
 fn parser_versions_match_the_contract() {
     assert_eq!(claude_code::PARSER, "claude-code/v3");
-    assert_eq!(codex::PARSER, "codex/v2");
+    assert_eq!(codex::PARSER, "codex/v3");
 }
 
 #[test]
@@ -209,6 +209,7 @@ fn a_rollout_read_in_two_parts_gives_what_one_read_gives() {
         "foreign-record",
         "broken-line-skips-step-check",
         "untested-version",
+        "service-tier",
     ] {
         let text = fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -349,4 +350,25 @@ fn a_zeroed_copy_of_an_answer_never_takes_its_counters_away() {
         );
         assert_eq!(c.web_search_requests.unwrap().get(), Some(2));
     }
+}
+
+#[test]
+fn a_resume_state_saved_before_the_speed_was_kept_still_loads() {
+    use codex::{Parser, ReadOptions, Resume};
+    let opts = ReadOptions::default();
+    let text = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex/service-tier/input.jsonl"),
+    )
+    .unwrap();
+    let mut p = Parser::new(&opts);
+    text.lines().for_each(|l| p.push_line(l));
+    let (_, resume) = p.finish();
+    let mut saved = serde_json::to_value(resume.unwrap()).unwrap();
+    let state = saved.as_object_mut().unwrap();
+    assert!(state.remove("current_speed").is_some() && state.remove("turn_speeds").is_some());
+    let old: Resume = serde_json::from_value(saved).unwrap();
+    let mut again = Parser::resume(&opts, old);
+    again.push_line(r#"{"timestamp":"2026-01-01T10:01:00Z","type":"token_usage_record","ordinal":99,"payload":{"turn_id":"turn_9","response_id":"resp_99","usage":{"input_tokens":1,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":1,"reasoning_output_tokens":0,"total_tokens":2}}}"#);
+    let (result, _) = again.finish();
+    assert_eq!(result.observations[0].speed, None);
 }

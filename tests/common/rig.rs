@@ -241,7 +241,7 @@ pub fn observation(
     at: &str,
 ) -> spendbranch::contract::UsageObservation {
     let parser = if source == "codex" {
-        "codex/v2"
+        "codex/v3"
     } else {
         "claude-code/v3"
     };
