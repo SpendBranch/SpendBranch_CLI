@@ -27,6 +27,10 @@ pub enum Command {
         server: Option<String>,
     },
     Status,
+    Projects {
+        action: Option<String>,
+        folders: Vec<String>,
+    },
     Sync,
     Enable(Option<String>),
     Disable(Option<String>),
@@ -87,6 +91,10 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
             relogin,
         },
         Some("status") => Command::Status,
+        Some("projects") => Command::Projects {
+            action: a1,
+            folders: a2.into_iter().chain(pos).collect(),
+        },
         Some("sync") => Command::Sync,
         Some("enable") => Command::Enable(a1),
         Some("disable") => Command::Disable(a1),
@@ -113,8 +121,9 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
 }
 
 /// The commands a person types (`hook` is the agents' own, so it is left out).
-pub const COMMANDS: [&str; 11] = [
+pub const COMMANDS: [&str; 12] = [
     "setup",
+    "projects",
     "login",
     "status",
     "sync",

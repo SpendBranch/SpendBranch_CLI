@@ -652,7 +652,7 @@ fn what_is_before_the_authorized_window_is_not_sent_and_is_counted() {
     assert_eq!(out.code, 0, "{}", out.text);
     assert!(
         out.text
-            .contains("1 events dropped: they are from before the month"),
+            .contains("1 events dropped: they are from before the collection window"),
         "{}",
         out.text
     );

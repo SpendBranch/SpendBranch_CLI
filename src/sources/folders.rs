@@ -23,6 +23,33 @@ pub struct Folder {
     pub real: Option<String>,
 }
 
+impl Folder {
+    /// Both of its names, ready to compare.
+    fn keys(&self) -> impl Iterator<Item = String> {
+        std::iter::once(&self.path)
+            .chain(&self.real)
+            .map(|path| key(path))
+    }
+
+    /// `other` is this folder or is under it.
+    fn covers(&self, other: &Folder) -> bool {
+        let mine: Vec<String> = self.keys().collect();
+        other
+            .keys()
+            .any(|path| mine.iter().any(|folder| within(&path, folder)))
+    }
+}
+
+/// What asking for a folder to be collected, or left out, did to the rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Done,
+    /// It already was so.
+    Already,
+    /// A listed folder above it decides, so it cannot be said on its own.
+    Under,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
     pub mode: Mode,
@@ -54,11 +81,50 @@ impl Rule {
 
     fn lists(&self, path: &str) -> bool {
         let path = key(path);
-        self.folders.iter().any(|folder| {
-            std::iter::once(&folder.path)
-                .chain(&folder.real)
-                .any(|listed| within(&path, &key(listed)))
-        })
+        self.folders
+            .iter()
+            .any(|folder| folder.keys().any(|listed| within(&path, &listed)))
+    }
+
+    /// Whether asking this puts a folder on the list (and not takes one off).
+    pub fn adds(&self, include: bool) -> bool {
+        include == (self.mode == Mode::Only)
+    }
+
+    /// Collects `folder` (`include`) or leaves it out. `Only` with nothing listed collects
+    /// nothing; `Except` with nothing listed is `All`.
+    pub fn set(&mut self, folder: Folder, include: bool) -> Change {
+        if self.mode == Mode::All {
+            if include {
+                return Change::Already;
+            }
+            self.mode = Mode::Except;
+        }
+        if self.adds(include) {
+            if self.folders.iter().any(|f| f.covers(&folder)) {
+                return Change::Already;
+            }
+            self.folders.retain(|f| !folder.covers(f));
+            self.folders.push(folder);
+            return Change::Done;
+        }
+        if self
+            .folders
+            .iter()
+            .any(|f| f.covers(&folder) && !folder.covers(f))
+        {
+            return Change::Under;
+        }
+        let before = self.folders.len();
+        self.folders.retain(|f| !folder.covers(f));
+        if self.mode == Mode::Except && self.folders.is_empty() {
+            self.mode = Mode::All;
+        }
+        if self.folders.len() == before {
+            Change::Already
+        } else {
+            Change::Done
+        }
     }
 }
 

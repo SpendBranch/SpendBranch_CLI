@@ -10,6 +10,7 @@ pub mod hold;
 pub mod lines;
 
 use crate::sources::folders::Folder;
+use std::path::{Path, PathBuf};
 
 /// A folder as the disk knows it: where it really is, when it is still there. A path that
 /// would make this machine contact another one is left as it is.
@@ -22,6 +23,22 @@ pub fn folder_on_disk(path: &str) -> Folder {
         path: path.to_owned(),
         real,
     }
+}
+
+/// A folder a person named, and whether it is there: `~` is their home, a relative path starts
+/// where they are, and the quotes a dragged folder comes with are dropped.
+pub fn named_folder(typed: &str, home: Option<&Path>) -> (Folder, bool) {
+    let typed = typed.trim().trim_matches(['"', '\'']);
+    let expanded = match (typed.strip_prefix('~'), home) {
+        (Some(""), Some(home)) => home.to_path_buf(),
+        (Some(rest), Some(home)) if rest.starts_with(['/', '\\']) => home.join(&rest[1..]),
+        _ => PathBuf::from(typed),
+    };
+    let full = std::path::absolute(&expanded).unwrap_or(expanded);
+    let text = full.to_string_lossy().into_owned();
+    // Looking at a path on another machine would contact it, so it is taken as typed.
+    let there = git::is_network_path(&text) || full.is_dir();
+    (folder_on_disk(&text), there)
 }
 
 /// The folders met during one read, each looked up once.

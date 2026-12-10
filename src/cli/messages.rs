@@ -1,4 +1,5 @@
 //! Every user-facing text lives here, in English. Pure: no I/O.
+use crate::sources::folders::{Mode, Rule};
 
 pub const NOT_CONNECTED: &str =
     "This device is not connected to an organization. Run `spendbranch login`.";
@@ -36,6 +37,7 @@ pub const HELP_GROUPS: [Group; 4] = [
         "",
         &[
             ("setup", "connect this device, find agents, install hooks"),
+            ("projects", "choose which folders are collected"),
             ("status", "what is connected and what is waiting"),
         ],
     ),
@@ -85,7 +87,7 @@ pub struct CommandHelp {
 
 const AGENT_ARG: (&str, &str) = ("<agent>", "claude-code | codex");
 
-pub const COMMAND_HELP: [CommandHelp; 11] = [
+pub const COMMAND_HELP: [CommandHelp; 12] = [
     CommandHelp {
         name: "setup",
         usage: "[--server URL] [--source AGENT] [--relogin]",
@@ -106,6 +108,21 @@ pub const COMMAND_HELP: [CommandHelp; 11] = [
         ],
     },
     CommandHelp {
+        name: "projects",
+        usage: "[only|except|include|exclude <folder>... | all]",
+        about: &[
+            "Chooses which folders on this computer are collected. A folder covers",
+            "everything inside it. The choice stays here: your organization is not told.",
+        ],
+        options: &[
+            ("only <folder>", "collect only these"),
+            ("except <folder>", "collect everything but these"),
+            ("include <folder>", "start collecting this one"),
+            ("exclude <folder>", "stop collecting this one"),
+            ("all", "collect every folder"),
+        ],
+    },
+    CommandHelp {
         name: "login",
         usage: "[--server URL]",
         about: &[
@@ -121,8 +138,8 @@ pub const COMMAND_HELP: [CommandHelp; 11] = [
         name: "status",
         usage: "",
         about: &[
-            "Shows the organization, this device, each agent and what is waiting",
-            "to upload. The local part shows even when the server is unreachable.",
+            "Shows the organization, this device, each agent, the folders collected",
+            "and what waits to upload. The local part shows even without the server.",
         ],
         options: &[],
     },
@@ -226,7 +243,7 @@ pub fn failure_message(code: &str) -> String {
         "FORBIDDEN" => "Your role does not allow collection. Ask an organization admin for the developer role.".into(),
         "RATE_LIMITED" => "The server requested a pause (rate limit).".into(),
         "CLOCK_SKEW" => "Your computer's clock is out of step with the server's. Fix the date and time, then try again.".into(),
-        "BEFORE_COLLECTION_WINDOW" => "Events precede the month when the company authorized collection.".into(),
+        "BEFORE_COLLECTION_WINDOW" => "Events are from before the collection window.".into(),
         "SESSION_OWNED" => "This session already belongs to another member. Only the person who ran it can send its usage.".into(),
         "INTERNAL" => "The server failed to receive the data.".into(),
         "VALIDATION_FAILED" => "The server refused the data as out of contract. Install the latest spendbranch; if it keeps happening, report it.".into(),
@@ -309,9 +326,9 @@ pub fn rejected_line(code: &str, n: u64) -> String {
         "VALIDATION_FAILED" => {
             format!("{n} events dropped: the server said they were out of contract")
         }
-        "BEFORE_COLLECTION_WINDOW" => format!(
-            "{n} events dropped: they are from before the month the company authorized collection"
-        ),
+        "BEFORE_COLLECTION_WINDOW" => {
+            format!("{n} events dropped: they are from before the collection window")
+        }
         other => format!(
             "{n} events rejected by the server: {}",
             failure_message(other)
@@ -324,6 +341,88 @@ pub fn stuck_line(n: u64) -> String {
     format!(
         "{n} items keep failing on the server: they stay in the buffer and are tried again on the next upload."
     )
+}
+
+// --- folders --------------------------------------------------------------------------
+
+pub const USAGE_PROJECTS: &str =
+    "Usage: spendbranch projects [only|except|include|exclude <folder>... | all]";
+pub const FOLDERS_CHOOSE: &str = "Which folders should SpendBranch collect from?";
+pub const FOLDERS_OPTIONS: [&str; 2] = [
+    "  1  only the folders you list (best if you also do personal work here)",
+    "  2  everything except the folders you list",
+];
+pub const FOLDERS_ASK: &str = "1, 2, or Enter to collect everything: ";
+pub const FOLDERS_TYPE: &str = "One folder per line; an empty line ends.";
+pub const FOLDER_PROMPT: &str = "Folder: ";
+pub const FOLDERS_NEED_ONE: &str = "Name at least one folder.";
+pub const FOLDERS_NOT_ASKED: &str =
+    "Not asked: every folder is collected. Choose with `spendbranch projects`.";
+pub const FOLDERS_CHANGE: &str = "Change it anytime with `spendbranch projects`.";
+
+pub fn no_such_folder(path: &str) -> String {
+    format!("No such folder: {path}")
+}
+
+/// The rule in a few words, without naming any folder.
+pub fn folders_summary(rule: &Rule) -> String {
+    let n = rule.folders.len();
+    let folders = if n == 1 {
+        "1 folder".to_owned()
+    } else {
+        format!("{n} folders")
+    };
+    match rule.mode {
+        Mode::All => "all folders".into(),
+        Mode::Only if n == 0 => "no folder: nothing is collected".into(),
+        Mode::Only => format!("only {folders}"),
+        Mode::Except => format!("all but {folders}"),
+    }
+}
+
+/// `spendbranch projects`: the rule, its folders and how to change it.
+pub fn projects_view(rule: &Rule) -> String {
+    let mut lines = vec![
+        match rule.mode {
+            Mode::All => "Collecting from every folder.",
+            Mode::Only if rule.folders.is_empty() => {
+                "No folder is listed, so nothing is collected."
+            }
+            Mode::Only => "Collecting only from these folders and what is inside them:",
+            Mode::Except => "Collecting from every folder except these and what is inside them:",
+        }
+        .to_owned(),
+    ];
+    lines.extend(rule.folders.iter().map(|f| format!("  {}", f.path)));
+    lines.push(String::new());
+    lines.push(match rule.mode {
+        Mode::All => "Leave one out:      spendbranch projects exclude <folder>\nCollect only some:  spendbranch projects only <folder>...".into(),
+        _ => "Add or remove one:  spendbranch projects include|exclude <folder>\nCollect everything: spendbranch projects all".into(),
+    });
+    lines.push("This stays on this computer: your organization is not told.".into());
+    lines.join("\n")
+}
+
+pub fn already_collected(path: &str) -> String {
+    format!("{path} is already collected.")
+}
+
+pub fn already_left_out(path: &str) -> String {
+    format!("{path} is already left out.")
+}
+
+pub fn folder_under_listed(path: &str) -> String {
+    format!(
+        "{path} is inside a listed folder, which covers everything under it, so nothing changed. Name the whole list again with `spendbranch projects only|except <folder>...`."
+    )
+}
+
+pub fn left_the_buffer(n: u64) -> String {
+    if n == 1 {
+        "1 item that was waiting to upload was discarded.".into()
+    } else {
+        format!("{n} items that were waiting to upload were discarded.")
+    }
 }
 
 // --- hooks, scheduler, setup ----------------------------------------------------------
