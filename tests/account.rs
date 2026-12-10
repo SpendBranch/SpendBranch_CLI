@@ -828,6 +828,36 @@ fn status_says_when_an_agent_that_is_on_was_authorized_for_something_else() {
 }
 
 #[test]
+fn status_does_not_send_to_sync_for_an_agent_it_cannot_read() {
+    let rig = Rig::ready(); // both on, never read
+    let told = || {
+        let text = rig.run(&["status"]).text;
+        ["Claude Code", "Codex"]
+            .map(|agent| text.contains(&format!("{agent} was last read more than 24 hours ago")))
+    };
+    let expire = || {
+        rig.server.configure(|s| {
+            for source in &mut s.sources {
+                source["state"] = json!("expired");
+                source["windowStart"] = json!(null);
+            }
+        });
+    };
+    assert_eq!(told(), [true, true]);
+    rig.server.configure(|s| {
+        s.sources[0]["parserVersion"] = json!("claude-code/v2");
+    });
+    assert_eq!(told(), [false, true]);
+    // No longer active as well: still not read.
+    expire();
+    assert_eq!(told(), [false, true]);
+    // Expired with the current list: it is read into the buffer, so the warning stays.
+    authorize(&rig);
+    expire();
+    assert_eq!(told(), [true, true]);
+}
+
+#[test]
 fn status_never_prints_text_the_server_could_use_to_attack_the_terminal() {
     let rig = Rig::new();
     rig.run(&["login"]);

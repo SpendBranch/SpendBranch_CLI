@@ -211,14 +211,14 @@ fn agent_lines(
         State::Invalid => format!("{} hook file", st.bad()),
     });
     let mut detail = Vec::new();
+    let granted = view.and_then(|v| v.sources.iter().find(|g| g.source == s.source));
+    // For something else than this build reads: `sync` neither reads nor sends it.
+    let outdated = reading
+        && granted.is_some_and(|g| {
+            !s.source
+                .is_authorized_by(g.parser_version.as_str(), &g.fields)
+        });
     if let Some(view) = view {
-        let granted = view.sources.iter().find(|g| g.source == s.source);
-        // For something else than this build reads: `sync` neither reads nor sends it.
-        let outdated = reading
-            && granted.is_some_and(|g| {
-                !s.source
-                    .is_authorized_by(g.parser_version.as_str(), &g.fields)
-            });
         cells.push(match granted.map(|g| g.state) {
             Some(SourceState::Active) if outdated => format!("{} not authorized", st.bad()),
             Some(SourceState::Active) => format!("{} authorized", st.ok()),
@@ -277,7 +277,7 @@ fn agent_lines(
             State::Installed => {}
         }
     }
-    warnings.extend(source_warnings(s, now));
+    warnings.extend(source_warnings(s, now, outdated));
     let mut out = vec![format!(
         " {}{}",
         pad(name, LABEL),
@@ -310,7 +310,8 @@ fn folder_lines(st: Style, rule: &Rule) -> Vec<String> {
 }
 
 /// What this device could not read for an agent.
-fn source_warnings(s: &LocalSource, now: Iso) -> Vec<String> {
+/// `outdated`: `sync` cannot read the source, so nothing sends the person to run it.
+fn source_warnings(s: &LocalSource, now: Iso, outdated: bool) -> Vec<String> {
     let name = agent_name(s.source);
     let mut out = Vec::new();
     if s.facts.unreadable_files > 0 {
@@ -333,7 +334,7 @@ fn source_warnings(s: &LocalSource, now: Iso) -> Vec<String> {
         .as_deref()
         .and_then(Iso::parse)
         .is_none_or(|at| now.millis() - at.millis() > DAY_MS);
-    if s.facts.enabled_since.is_some() && stale {
+    if s.facts.enabled_since.is_some() && stale && !outdated {
         out.push(format!(
             "{name} was last read more than 24 hours ago: run `spendbranch sync`."
         ));
