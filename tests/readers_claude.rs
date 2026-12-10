@@ -661,7 +661,9 @@ fn a_repository_comes_from_the_folder_and_the_folder_never_leaves() {
         "github.com/acme/portal"
     );
     let text = format!("{out:?}");
-    assert!(!text.contains(&cwd) && !text.contains("tok_FIXTURE"));
+    // As printed: backslashes come out doubled, so the plain path would never match on Windows.
+    let printed = format!("{cwd:?}");
+    assert!(!text.contains(printed.trim_matches('"')) && !text.contains("tok_FIXTURE"));
     let row: String = rig
         .store
         .reader_state(Source::ClaudeCode)

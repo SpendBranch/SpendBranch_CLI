@@ -16,11 +16,18 @@ pub enum Mode {
 }
 
 /// A folder as it was named, and where it really is when the disk could say.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Folder {
     pub path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub real: Option<String>,
+}
+
+/// Never prints the path: whatever holds a folder can end up in a log.
+impl std::fmt::Debug for Folder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Folder")
+    }
 }
 
 impl Folder {

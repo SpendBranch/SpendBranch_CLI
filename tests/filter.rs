@@ -6,6 +6,7 @@ use rig::{Rig, now_ms, observation};
 use serde_json::{Value, json};
 use spendbranch::cli::messages as m;
 use spendbranch::contract::{Iso, Source};
+use spendbranch::readers::named_folder;
 use spendbranch::sources::folders::{Folder, Mode, Rule};
 use std::{
     fs::{self, OpenOptions},
@@ -449,12 +450,15 @@ fn a_real_link_on_disk_is_followed() {
             .unwrap();
         assert!(made.status.success(), "{made:?}");
     }
-    choose(
-        &rig,
-        Mode::Except,
-        &[personal.to_str().unwrap()],
-        60 * MINUTE,
-    );
+    // Named as the program names it, with where it really is: a temp folder can itself be
+    // reached by two names (a link on macOS, a short name on Windows).
+    let chosen = Rule {
+        mode: Mode::Except,
+        folders: vec![named_folder(personal.to_str().unwrap(), None).0],
+    };
+    rig.store()
+        .set_folder_rule(&chosen, now_ms() - 60 * MINUTE)
+        .unwrap();
     append(
         &claude_file(&rig, "a"),
         &[claude("claude-link", link.to_str().unwrap(), MINUTE)],
@@ -539,17 +543,14 @@ fn without_a_terminal_setup_collects_everything_says_so_and_asks_later() {
 #[test]
 fn a_wrong_answer_or_a_folder_that_is_not_there_is_asked_again() {
     let rig = fresh();
-    folder(&rig, "play");
+    let play = folder(&rig, "play");
     // `~` is the home, and quotes come with a folder dragged into the window.
     let typed = "y\nnope\n2\n~/not-there\n\"~/play\"\n\n";
     let out = rig.run_with(&["setup"], typed, true, &[]);
     assert_eq!(out.code, 0, "{}", out.text);
     assert!(out.text.contains("all but 1 folder"), "{}", out.text);
-    let (mode, folders) = chosen(&rig).unwrap();
-    assert_eq!(mode, Mode::Except);
-    assert_eq!(folders.len(), 1);
-    assert!(folders[0].ends_with("play"), "{folders:?}");
-    assert!(!folders[0].contains('~'), "{folders:?}");
+    // The full path, not what was typed (it can hold a `~` of its own: a Windows short name).
+    assert_eq!(chosen(&rig), Some((Mode::Except, vec![play])));
 }
 
 fn projects(rig: &Rig, args: &[&str]) -> rig::Out {
