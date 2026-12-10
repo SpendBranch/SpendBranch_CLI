@@ -59,6 +59,8 @@ pub struct State {
     polls: usize,
     /// The reply to `GET /api/cli/v1/status`, apart from the device (that one is computed).
     pub organization_name: String,
+    /// The status route answers 503, while the other routes still work.
+    pub status_down: bool,
     /// The next status answer leaves only after this long (a slow server, once).
     pub delay_next_status: Option<std::time::Duration>,
     pub sources: Vec<serde_json::Value>,
@@ -340,6 +342,7 @@ fn route(s: &mut State, req: Seen) -> Reply {
         ("POST", "/api/cli/v1/device-codes") => start_pairing(s, &req.body),
         ("POST", "/api/cli/v1/tokens") => poll(s, &req.body),
         ("GET", "/api/cli/v1/status") => match authenticate(s, &req) {
+            Ok(_) if s.status_down => error(503, "UNAVAILABLE"),
             Ok(id) => status(s, &id),
             Err(reply) => reply,
         },

@@ -967,7 +967,7 @@ fn an_agent_authorized_for_something_else_is_neither_read_nor_sent() {
         } else {
             "codex-1"
         };
-        // Asked first, then going by the recent answer: the same both times.
+        // The same on every run.
         for _ in 0..2 {
             let out = rig.run(&["sync"]);
             assert_eq!(out.code, 0, "{case}: {}", out.text);
@@ -989,12 +989,99 @@ fn an_agent_authorized_for_something_else_is_neither_read_nor_sent() {
 
         // Renewed: what was left is picked up.
         authorize(&rig);
-        rig.store().forget_grants().unwrap();
         sync(&rig);
         let mut all = vec!["claude-1", "codex-1", "waiting"];
         all.sort_unstable();
         assert_eq!(sent(&rig), all, "{case}");
     }
+}
+
+fn asked(rig: &Rig) -> usize {
+    let status = |p: &&String| *p == "/api/cli/v1/status";
+    rig.paths_seen().iter().filter(status).count()
+}
+
+#[test]
+fn a_renewal_is_seen_by_the_very_next_sync() {
+    let rig = Rig::ready();
+    company_changes(&rig, "claude_code", older_parser);
+    one_of_each(&rig);
+    sync(&rig);
+    authorize(&rig);
+    let before = asked(&rig);
+    let out = rig.run(&["sync"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(
+        !out.text.contains(&m::different_fields("Claude Code")),
+        "{}",
+        out.text
+    );
+    assert_eq!(sent(&rig), ["claude-1", "codex-1"]);
+    assert_eq!(asked(&rig), before + 1);
+    // Current again: the recent answer does, with nothing more asked.
+    rig.buffer(
+        now_ms(),
+        vec![observation("codex", "s1", "later", &at(MINUTE))],
+    );
+    sync(&rig);
+    assert_eq!(asked(&rig), before + 1);
+}
+
+#[test]
+fn an_outdated_authorization_of_an_agent_that_is_off_asks_for_nothing_more() {
+    let rig = Rig::ready();
+    assert_eq!(rig.run(&["disable", "codex"]).code, 0);
+    company_changes(&rig, "codex", |g| g["parserVersion"] = json!("codex/v2"));
+    sync(&rig);
+    let before = asked(&rig);
+    sync(&rig);
+    assert_eq!(asked(&rig), before);
+}
+
+#[test]
+fn an_agent_stays_stopped_when_the_server_cannot_say_whether_it_was_renewed() {
+    let rig = Rig::ready();
+    company_changes(&rig, "claude_code", older_parser);
+    sync(&rig); // the recent answer stops Claude Code
+    one_of_each(&rig);
+    authorize(&rig);
+
+    // Waiting before the next try: nothing is asked.
+    rig.store()
+        .sync_set("nextAttemptAt", &at(-5 * MINUTE))
+        .unwrap();
+    let before = asked(&rig);
+    sync(&rig);
+    assert_eq!(asked(&rig), before);
+    assert_eq!(rig.buffered(), 1, "Codex alone was read");
+    rig.store().sync_delete(&["nextAttemptAt"]).unwrap();
+
+    // The question fails: the recent answer still does for the rest, at once.
+    rig.server.configure(|s| s.status_down = true);
+    let out = rig.run(&["sync"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(out.sleeps.is_empty(), "{}", out.text);
+    assert_eq!(asked(&rig), before + 1);
+    assert_eq!(sent(&rig), ["codex-1"]);
+    assert!(
+        out.text.contains(&m::different_fields("Claude Code")),
+        "{}",
+        out.text
+    );
+
+    // It is still an old answer: nothing is dropped on its word.
+    rig.buffer(
+        now_ms(),
+        vec![observation(
+            "codex",
+            "s1",
+            "october",
+            "2026-10-15T10:00:00.000Z",
+        )],
+    );
+    rig.run(&["sync"]);
+    assert_eq!(rig.buffered(), 1);
+    assert!(rig.store().rejected_counts().unwrap().is_empty());
 }
 
 #[test]
@@ -1125,6 +1212,17 @@ fn after_status_saw_the_renewal_the_next_sync_reads_again() {
     one_of_each(&rig);
     sync(&rig);
     assert_eq!(sent(&rig), ["claude-1", "codex-1"]);
+}
+
+#[test]
+fn after_status_saw_an_outdated_authorization_the_next_sync_stops_reading() {
+    let rig = Rig::ready();
+    sync(&rig); // a current answer, still recent
+    company_changes(&rig, "claude_code", older_parser);
+    assert_eq!(rig.run(&["status"]).code, 0);
+    one_of_each(&rig);
+    sync(&rig);
+    assert_eq!(sent(&rig), ["codex-1"]);
 }
 
 #[test]

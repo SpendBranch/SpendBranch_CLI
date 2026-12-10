@@ -153,23 +153,24 @@ pub(super) struct Known {
     pub(super) asked: Option<bool>,
 }
 
-/// The recent answer, else the server, asked once. Nothing here waits or ends the run
-/// (`upload` does that): when the server cannot be asked, the last answer saved decides what
-/// is read.
+/// The recent answer, else the server, asked once. A recent answer that stops an agent that is
+/// on is asked about again: the company may have renewed since. Nothing here waits or ends the
+/// run (`upload` does that): when the server cannot be asked, the recent answer, or else the
+/// last one saved, decides what is read.
 pub(super) fn known(ctx: &mut Ctx, store: &Store, c: &Connection) -> Result<Known> {
     let recent =
         saved(store, GRANTS)?.filter(|a| a.readers.is_some() && rules::grants_fresh(a.at, ms()));
-    if let Some(answer) = recent {
-        return Ok(Known {
-            answer: Some(answer),
-            asked: Some(false),
-        });
-    }
-    let mut reading = false;
+    let mut on = Vec::new();
     for source in BOTH {
-        reading |= store.source_facts(source)?.enabled_since.is_some();
+        if store.source_facts(source)?.enabled_since.is_some() {
+            on.push(source);
+        }
     }
-    if reading && waiting_until(store)?.is_none() {
+    let ask = match &recent {
+        Some(answer) => on.iter().any(|source| answer.outdated(*source)),
+        None => !on.is_empty(),
+    };
+    if ask && waiting_until(store)?.is_none() {
         let what = "asking what the company authorizes";
         if let Ok(view) = spinning(ctx, "Read", what, &|| status_of(c))? {
             // The server answered: whatever failed before is over.
@@ -180,8 +181,14 @@ pub(super) fn known(ctx: &mut Ctx, store: &Store, c: &Connection) -> Result<Know
             });
         }
     }
-    Ok(Known {
-        answer: saved(store, LAST_GRANTS)?,
-        asked: None,
+    Ok(match recent {
+        Some(answer) => Known {
+            answer: Some(answer),
+            asked: Some(false),
+        },
+        None => Known {
+            answer: saved(store, LAST_GRANTS)?,
+            asked: None,
+        },
     })
 }
