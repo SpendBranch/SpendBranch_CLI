@@ -787,6 +787,47 @@ fn status_warns_about_a_source_that_is_on_here_but_not_authorized() {
 }
 
 #[test]
+fn status_says_when_an_agent_that_is_on_was_authorized_for_something_else() {
+    let rig = Rig::new();
+    authorize(&rig);
+    rig.run(&["login"]);
+    rig.run(&["enable", "claude-code"]);
+    // Both lists change; Codex is off here.
+    rig.server.configure(|s| {
+        for source in &mut s.sources {
+            source["fields"].as_array_mut().unwrap().pop();
+        }
+    });
+    let why = messages::different_fields("Claude Code");
+    let out = rig.run(&["status"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    for line in [
+        "Claude Code    [ok] reading  [!] no hook   [x] not authorized",
+        "Codex          [-] off       [!] no hook   [ok] authorized",
+        &format!("[!] {why}"),
+    ] {
+        assert!(out.text.contains(line), "missing `{line}` in\n{}", out.text);
+    }
+    assert!(!out.text.contains("is on here but"), "{}", out.text);
+    assert!(
+        !out.text.contains(&messages::different_fields("Codex")),
+        "{}",
+        out.text
+    );
+
+    // No longer active as well: that word stays, and the sentence says what to ask for.
+    rig.server.configure(|s| {
+        for source in &mut s.sources {
+            source["state"] = json!("expired");
+            source["windowStart"] = json!(null);
+        }
+    });
+    let out = rig.run(&["status"]);
+    assert!(out.text.contains("[!] expired"), "{}", out.text);
+    assert!(out.text.contains(&why), "{}", out.text);
+}
+
+#[test]
 fn status_never_prints_text_the_server_could_use_to_attack_the_terminal() {
     let rig = Rig::new();
     rig.run(&["login"]);

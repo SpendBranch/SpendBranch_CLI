@@ -213,7 +213,14 @@ fn agent_lines(
     let mut detail = Vec::new();
     if let Some(view) = view {
         let granted = view.sources.iter().find(|g| g.source == s.source);
+        // For something else than this build reads: `sync` neither reads nor sends it.
+        let outdated = reading
+            && granted.is_some_and(|g| {
+                !s.source
+                    .is_authorized_by(g.parser_version.as_str(), &g.fields)
+            });
         cells.push(match granted.map(|g| g.state) {
+            Some(SourceState::Active) if outdated => format!("{} not authorized", st.bad()),
             Some(SourceState::Active) => format!("{} authorized", st.ok()),
             Some(SourceState::Expired) => format!("{} expired", st.warn()),
             Some(SourceState::Revoked) => format!("{} revoked", st.bad()),
@@ -224,6 +231,9 @@ fn agent_lines(
             warnings.push(format!(
                 "{name} is on here but the company has not authorized it; nothing will be accepted."
             ));
+        }
+        if outdated {
+            warnings.push(m::different_fields(name));
         }
         if let Some(c) = view.collection.iter().find(|c| c.source == s.source) {
             let seen = c.last_seen_at.map_or("never".to_owned(), |t| ago(t, now));
