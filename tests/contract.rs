@@ -28,7 +28,7 @@ fn observation() -> UsageObservation {
             web_search_requests: None,
         },
         origin: CounterOrigin::ReportedDelta,
-        parser_version: ParserVersion::new("codex/v1").unwrap(),
+        parser_version: ParserVersion::new("codex/v2").unwrap(),
         source_version: None,
         payer_account_ref: None,
         payer_evidence: None,
@@ -52,7 +52,7 @@ fn text_types_enforce_their_patterns() {
     assert!(AccountRef::new("org_1:a.b").is_some() && AccountRef::new("a b").is_none());
     for ok in [
         "claude-code/v2",
-        "codex/v1",
+        "codex/v2",
         "claude-code-otlp/v1",
         "a/v9999",
     ] {
@@ -62,7 +62,7 @@ fn text_types_enforce_their_patterns() {
         "codex",
         "Codex/v1",
         "codex/v",
-        "codex/v12345",
+        "codex/v22345",
         "codex/1",
         "/v1",
     ] {

@@ -446,7 +446,7 @@ fn observation(id: &str) -> spendbranch::contract::UsageObservation {
         "occurredAt": "2026-06-01T10:00:00.000Z", "model": "m", "agentRole": "main",
         "counters": {"inputTokens": 1, "outputTokens": 1, "cacheReadTokens": 0,
                      "cacheWriteTokens": 0, "reasoningTokens": 0},
-        "counterOrigin": "reported_delta", "parserVersion": "codex/v1"
+        "counterOrigin": "reported_delta", "parserVersion": "codex/v2"
     }))
     .unwrap()
 }

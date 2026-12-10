@@ -53,7 +53,7 @@ fn schema_accepts_a_minimal_batch_and_rejects_bad_ones() {
         "occurredAt": "2026-01-01T00:00:00Z", "model": "m", "agentRole": "main",
         "counters": {"inputTokens": 1, "outputTokens": null, "cacheReadTokens": 0,
                      "cacheWriteTokens": 0, "reasoningTokens": 0},
-        "counterOrigin": "reported_delta", "parserVersion": "codex/v1"
+        "counterOrigin": "reported_delta", "parserVersion": "codex/v2"
     });
     let batch = |o: Value| {
         json!({"contractVersion": "ingest/v1",

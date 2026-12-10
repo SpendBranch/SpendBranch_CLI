@@ -15,6 +15,7 @@ pub struct Parser<'a> {
     recognized: usize,
     payer: Option<String>,
     untested: Option<String>,
+    folders: Vec<String>,
 }
 
 impl<'a> Parser<'a> {
@@ -28,6 +29,7 @@ impl<'a> Parser<'a> {
             recognized: 0,
             payer: None,
             untested: None,
+            folders: Vec::new(),
         }
     }
 
@@ -49,6 +51,13 @@ impl<'a> Parser<'a> {
             self.unsupported.push(n);
             return;
         };
+        if let Some(folder) = line.cwd.str().filter(|f| !f.is_empty())
+            && self.folders.last().is_none_or(|last| last != folder)
+        {
+            // Kept in order of use: the last one is where the session is now.
+            self.folders.retain(|known| known != folder);
+            self.folders.push(folder.to_owned());
+        }
         if line.kind.str() == Some("bridge-session") {
             return self.bridge(&line);
         }
@@ -125,6 +134,8 @@ impl<'a> Parser<'a> {
                 .str()
                 .filter(|b| Branch::new(b).is_some())
                 .map(str::to_owned),
+            // An answer that names none was made where the session last was.
+            folder: self.folders.last().cloned(),
             broken: false,
         };
         self.merge(n, key, pending);
@@ -145,6 +156,7 @@ impl<'a> Parser<'a> {
             Some(known) => {
                 known.at = known.at.min(new.at);
                 known.branch = known.branch.take().or(new.branch);
+                known.folder = known.folder.take().or(new.folder);
                 known.version = known.version.take().or(new.version);
                 for (slot, add) in known.counters.iter_mut().zip(new.counters) {
                     *slot = max(*slot, add);
@@ -156,6 +168,7 @@ impl<'a> Parser<'a> {
     pub fn finish(self) -> ReadResult {
         let mut observations = Vec::new();
         let mut new_keys = Vec::new();
+        let mut folders = Vec::new();
         for key in self.order {
             let m = &self.messages[&key];
             if m.broken || self.options.seen.is_some_and(|seen| seen(key_hash(&key))) {
@@ -166,6 +179,7 @@ impl<'a> Parser<'a> {
             }
             if let Some(observation) = observation_of(&key, m, self.payer.as_deref()) {
                 observations.push(observation);
+                folders.push(m.folder.clone());
                 new_keys.push(key);
             }
         }
@@ -176,6 +190,8 @@ impl<'a> Parser<'a> {
         };
         ReadResult {
             observations,
+            folders,
+            seen_folders: self.folders,
             new_keys,
             unsupported_lines: self.unsupported,
             untested_version: self.untested,

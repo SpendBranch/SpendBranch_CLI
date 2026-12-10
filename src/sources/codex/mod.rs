@@ -1,14 +1,14 @@
-//! `codex/v1`: Codex rollout text to usage observations. Pure and deterministic.
+//! `codex/v2`: Codex rollout text to usage observations. Pure and deterministic.
 //! Counters come from each response's `token_usage_record`, never from differences of
 //! the running total.
 use super::Format;
 use crate::contract::UsageObservation;
 use serde::{Deserialize, Serialize};
 
-pub const PARSER: &str = "codex/v1";
+pub const PARSER: &str = "codex/v2";
 
 /// Exactly what the owner authorizes: see `claude_code::FIELDS`.
-pub const FIELDS: [&str; 25] = [
+pub const FIELDS: [&str; 27] = [
     "timestamp",
     "type",
     "ordinal",
@@ -20,8 +20,10 @@ pub const FIELDS: [&str; 25] = [
     "session_meta.creator_account_id",
     "session_meta.git.repository_url (becomes host/owner/name, without credentials)",
     "session_meta.git.branch",
+    "local:session_meta.cwd (only on the device, decides which folders are collected)",
     "turn_context.turn_id",
     "turn_context.model",
+    "local:turn_context.cwd (only on the device, decides which folders are collected)",
     "thread_settings_applied.thread_settings.model",
     "token_count.rate_limits.plan_type",
     "token_usage_record.thread_id",
@@ -68,6 +70,12 @@ pub struct ReadResult {
     pub thread_id: Option<String>,
     pub session_id: Option<String>,
     pub observations: Vec<UsageObservation>,
+    /// The folder (`cwd`) of each observation, in the same order. Never serialized.
+    #[serde(skip)]
+    pub folders: Vec<Option<String>>,
+    /// The folder in force at the end of what was read. Never serialized.
+    #[serde(skip)]
+    pub folder: Option<String>,
     pub new_keys: Vec<String>,
     pub last_ordinal: i64,
     pub foreign_records: usize,
@@ -89,6 +97,8 @@ fn empty(format: Format, unsupported: Vec<UnsupportedLine>) -> ReadResult {
         thread_id: None,
         session_id: None,
         observations: vec![],
+        folders: vec![],
+        folder: None,
         new_keys: vec![],
         last_ordinal: -1,
         foreign_records: 0,
@@ -120,6 +130,9 @@ pub struct Meta {
     pub account: Option<String>,
     pub repository: Option<String>,
     pub branch: Option<String>,
+    /// Where the session started. Local only.
+    #[serde(default)]
+    pub folder: Option<String>,
 }
 
 /// Everything needed to continue reading a rollout from where a previous read ended.
@@ -128,6 +141,10 @@ pub struct Resume {
     pub meta: Meta,
     pub current_model: Option<String>,
     pub turn_models: Vec<(String, String)>,
+    #[serde(default)]
+    pub current_folder: Option<String>,
+    #[serde(default)]
+    pub turn_folders: Vec<(String, String)>,
     pub plan_seen: bool,
     pub had_record: bool,
     pub last_ordinal: i64,

@@ -59,6 +59,12 @@ pub struct ReadOptions<'a> {
 #[serde(rename_all = "camelCase")]
 pub struct ReadResult {
     pub observations: Vec<UsageObservation>,
+    /// The folder (`cwd`) of each observation, in the same order. Never serialized.
+    #[serde(skip)]
+    pub folders: Vec<Option<String>>,
+    /// Every folder named in what was read. Never serialized.
+    #[serde(skip)]
+    pub seen_folders: Vec<String>,
     pub new_keys: Vec<String>,
     /// 1-based line numbers the parser could not use.
     pub unsupported_lines: Vec<usize>,

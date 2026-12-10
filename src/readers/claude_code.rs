@@ -74,7 +74,6 @@ struct FileRead {
     fed: usize,
     non_empty: usize,
     result: Option<crate::sources::claude_code::ReadResult>,
-    cwd: Option<String>,
 }
 
 /// `"requestId":"<id>"` anywhere in the line: the key of the message the line belongs to.
@@ -82,19 +81,6 @@ fn request_key(line: &str) -> Option<&str> {
     let rest = &line[line.find("\"requestId\":\"")? + 13..];
     let id = &rest[..rest.find('"')?];
     (!id.is_empty()).then_some(id)
-}
-
-/// The session's own `cwd`: the top-level field, never one nested in a message, tool input or
-/// result. It only feeds the repository lookup, then is dropped.
-fn cwd_of(line: &str) -> Option<String> {
-    #[derive(Deserialize)]
-    struct Top {
-        cwd: Option<String>,
-    }
-    if !line.contains("\"cwd\"") {
-        return None; // most lines: no parse
-    }
-    serde_json::from_str::<Top>(line).ok()?.cwd
 }
 
 /// What the file looks like now.
@@ -124,7 +110,6 @@ impl Stat {
             fed: 0,
             non_empty: 0,
             result: None,
-            cwd: None,
         }
     }
 }
@@ -209,7 +194,7 @@ fn stream_new(mut file: File, start: u64, stat: &Stat, pass: &Pass) -> io::Resul
         seen: Some(pass.seen),
     };
     let mut parser = Parser::new(&options);
-    let (mut fed, mut non_empty, mut cwd) = (0usize, 0usize, None::<String>);
+    let (mut fed, mut non_empty) = (0usize, 0usize);
     let mut feed = |bytes: &[u8], too_long: bool| {
         fed += 1;
         if too_long {
@@ -219,9 +204,6 @@ fn stream_new(mut file: File, start: u64, stat: &Stat, pass: &Pass) -> io::Resul
         }
         let line = String::from_utf8_lossy(bytes);
         non_empty += usize::from(!line.is_empty());
-        if cwd.is_none() {
-            cwd = cwd_of(&line);
-        }
         parser.push_line(&line);
     };
     let mut reader = Lines::new(
@@ -254,7 +236,6 @@ fn stream_new(mut file: File, start: u64, stat: &Stat, pass: &Pass) -> io::Resul
         fed,
         non_empty,
         result: Some(parser.finish()),
-        cwd,
     })
 }
 
@@ -331,8 +312,12 @@ impl<'a> Scan<'a> {
         let unreadable = result.format == Format::UnsupportedFormat
             || too_many_unsupported(result.unsupported_lines.len(), file.non_empty);
         // What is left out is remembered as read all the same: a forked session copies it.
-        let mut observations = result.observations;
-        observations.retain(|o| {
+        let mut found: Vec<_> = result
+            .observations
+            .into_iter()
+            .zip(result.folders)
+            .collect();
+        found.retain(|(o, _)| {
             let hash = key_hash(o.external_event_id.as_str());
             self.fresh.insert(hash);
             self.out.seen.push((hash, o.occurred_at));
@@ -340,23 +325,22 @@ impl<'a> Scan<'a> {
         });
         if unreadable {
             self.unsupported.push(key);
-            self.gap(&observations);
+            self.gap(&found.iter().map(|(o, _)| o.occurred_at).collect::<Vec<_>>());
         }
-        let repository = file
-            .cwd
-            .as_deref()
-            .and_then(|cwd| self.repos.resolve(cwd))
-            .and_then(|r| Repository::new(&r));
-        for mut observation in observations {
-            observation.repository = repository.clone();
+        for (mut observation, folder) in found {
+            observation.repository = folder
+                .as_deref()
+                .and_then(|f| self.repos.resolve(f))
+                .and_then(|r| Repository::new(&r));
             with_account(&mut observation, self.local.as_ref());
             self.out.observations.push(observation);
+            self.out.folders.push(folder);
         }
     }
 
     /// A file that could not be understood: the period it covers is unavailable, not zero.
-    fn gap(&mut self, observations: &[UsageObservation]) {
-        let mut times: Vec<Iso> = observations.iter().map(|o| o.occurred_at).collect();
+    fn gap(&mut self, observed: &[Iso]) {
+        let mut times = observed.to_vec();
         times.sort();
         let second_ago = Iso::from_millis((self.now.millis() - 1000).max(0)).unwrap_or(self.now);
         let from = times.first().copied().unwrap_or(second_ago);

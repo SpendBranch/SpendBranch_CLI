@@ -27,6 +27,8 @@ pub(super) struct Payload {
     pub(super) model_provider: Leaf,
     pub(super) creator_account_id: Leaf,
     pub(super) git: Obj<Git>,
+    // session_meta and turn_context; stays on this machine
+    pub(super) cwd: Leaf,
     // turn_context
     pub(super) turn_id: Leaf,
     pub(super) model: Leaf,
@@ -101,6 +103,7 @@ pub(super) struct Record {
     pub(super) usage: Usage,
     pub(super) thread: Option<Usage>,
     pub(super) model_at_time: Option<String>,
+    pub(super) folder_at_time: Option<String>,
     pub(super) after_broken_line: bool,
 }
 
@@ -109,6 +112,9 @@ pub(super) fn text(leaf: &Leaf, valid: impl Fn(&str) -> bool) -> Option<&str> {
 }
 pub(super) fn is_id(s: &str) -> bool {
     ExternalId::new(s).is_some()
+}
+pub(super) fn is_folder(s: &str) -> bool {
+    !s.is_empty()
 }
 pub(super) fn is_model(s: &str) -> bool {
     Model::new(s).is_some()

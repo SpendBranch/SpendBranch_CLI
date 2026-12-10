@@ -436,13 +436,12 @@ impl<'a> Scan<'a> {
         }
         self.cursors.insert(key, cursor_json(&cursor));
         self.untested = result.untested_version.clone().or(self.untested.take());
-        let state = self.state;
-        self.out.observations.extend(
-            result
-                .observations
-                .into_iter()
-                .filter(|o| state.collects(o.occurred_at)),
-        );
+        for (observation, folder) in result.observations.into_iter().zip(result.folders) {
+            if self.state.collects(observation.occurred_at) {
+                self.out.observations.push(observation);
+                self.out.folders.push(folder);
+            }
+        }
         if let Some(thread) = result.thread_id {
             self.advance_thread(thread, result.last_ordinal, path, stat);
         }

@@ -865,3 +865,52 @@ fn enabling_a_source_is_remembered() {
     assert!(rig.store.source_enabled(Source::Codex).unwrap());
     assert!(!rig.store.source_enabled(Source::ClaudeCode).unwrap());
 }
+
+#[test]
+fn each_answer_is_attributed_to_the_folder_it_was_made_in() {
+    let mut rig = Rig::new();
+    let mut folders = Vec::new();
+    for name in ["portal", "billing"] {
+        let project = rig.root.path().join("work").join(name);
+        fs::create_dir_all(&project).unwrap();
+        for args in [
+            vec!["init", "-q"],
+            vec![
+                "remote",
+                "add",
+                "origin",
+                &format!("https://github.com/acme/{name}.git"),
+            ],
+        ] {
+            let done = std::process::Command::new("git")
+                .args(&args)
+                .current_dir(&project)
+                .output();
+            if done.is_err() {
+                return; // no git on this machine
+            }
+        }
+        folders.push(project.to_string_lossy().into_owned());
+    }
+    write(
+        &rig.path("p/s1.jsonl"),
+        &[
+            line_in("s1", "r1", "2026-06-01T10:00:00Z", 5, &folders[0]),
+            line_in("s1", "r2", "2026-06-01T10:01:00Z", 5, &folders[1]),
+        ],
+    );
+    let out = rig.collect();
+    let repositories: Vec<_> = out
+        .observations
+        .iter()
+        .map(|o| o.repository.as_ref().unwrap().as_str())
+        .collect();
+    assert_eq!(
+        repositories,
+        ["github.com/acme/portal", "github.com/acme/billing"]
+    );
+    assert_eq!(
+        out.folders,
+        [Some(folders[0].clone()), Some(folders[1].clone())]
+    );
+}

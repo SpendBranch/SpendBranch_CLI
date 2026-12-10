@@ -20,6 +20,7 @@ pub(super) struct Line {
     pub(super) is_sidechain: Leaf,
     #[serde(rename = "gitBranch")]
     pub(super) git_branch: Leaf,
+    pub(super) cwd: Leaf,
     #[serde(rename = "requestId")]
     pub(super) request_id: Leaf,
     #[serde(rename = "ownerOrganizationUuid")]
@@ -78,6 +79,7 @@ pub(super) struct Pending {
     pub(super) counters: Counters,
     pub(super) version: Option<String>,
     pub(super) branch: Option<String>,
+    pub(super) folder: Option<String>,
     pub(super) broken: bool,
 }
 

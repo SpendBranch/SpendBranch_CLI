@@ -117,7 +117,7 @@ fn allowlists_are_byte_identical_to_the_authorized_lists() {
 #[test]
 fn parser_versions_match_the_contract() {
     assert_eq!(claude_code::PARSER, "claude-code/v2");
-    assert_eq!(codex::PARSER, "codex/v1");
+    assert_eq!(codex::PARSER, "codex/v2");
 }
 
 #[test]

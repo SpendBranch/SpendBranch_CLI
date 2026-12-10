@@ -54,6 +54,9 @@ pub struct ReadOutcome {
     pub source: Source,
     pub read_at: Iso,
     pub observations: Vec<UsageObservation>,
+    /// The folder each observation was made in, in the same order (missing: not known). It
+    /// stays on this machine: it is never part of an observation.
+    pub folders: Vec<Option<String>>,
     pub coverage: Vec<CoverageReport>,
     /// Event keys read now, with their time (kept for 45 days).
     pub seen: Vec<(u64, Iso)>,
@@ -70,6 +73,7 @@ impl ReadOutcome {
             source,
             read_at,
             observations: vec![],
+            folders: vec![],
             coverage: vec![],
             seen: vec![],
             cursor_set: vec![],
