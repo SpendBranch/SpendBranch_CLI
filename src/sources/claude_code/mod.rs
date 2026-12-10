@@ -13,7 +13,7 @@ pub const PARSER: &str = "claude-code/v3";
 
 /// Exactly what the owner authorizes. Compared as plain strings with the authorization:
 /// changing a single character breaks `enable` (`FIELDS_NOT_AUTHORIZED`).
-pub const FIELDS: [&str; 34] = [
+pub const FIELDS: [&str; 35] = [
     "type",
     "sessionId",
     "timestamp",
@@ -46,6 +46,7 @@ pub const FIELDS: [&str; 34] = [
     "otlp:cache_read_tokens",
     "otlp:cache_creation_tokens",
     "otlp:cache_creation_1h_tokens",
+    "otlp:speed",
     "otlp:query_source",
     "otlp:organization.id",
 ];

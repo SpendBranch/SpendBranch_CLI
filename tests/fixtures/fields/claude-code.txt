@@ -30,5 +30,6 @@ otlp:output_tokens
 otlp:cache_read_tokens
 otlp:cache_creation_tokens
 otlp:cache_creation_1h_tokens
+otlp:speed
 otlp:query_source
 otlp:organization.id

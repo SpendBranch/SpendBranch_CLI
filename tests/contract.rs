@@ -55,7 +55,7 @@ fn text_types_enforce_their_patterns() {
     for ok in [
         "claude-code/v3",
         "codex/v2",
-        "claude-code-otlp/v1",
+        "claude-code-otlp/v2",
         "a/v9999",
     ] {
         assert!(ParserVersion::new(ok).is_some(), "{ok}");

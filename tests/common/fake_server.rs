@@ -577,9 +577,9 @@ fn authenticate(s: &mut State, req: &Seen) -> Result<String, Reply> {
 
 /// `POST /api/ingest/otlp/v1/logs`: its own ceiling of 60 batches a minute per device, JSON (plain
 /// or gzip) up to 1 MiB, and the strict filter: a record with an attribute outside the declared
-/// twelve, or with a key given twice, is refused whole.
+/// ones, or with a key given twice, is refused whole.
 fn otlp_logs(s: &mut State, req: &Seen, device: &str) -> Reply {
-    const ALLOWED: [&str; 12] = [
+    const ALLOWED: [&str; 13] = [
         "event.name",
         "event.timestamp",
         "session.id",
@@ -590,6 +590,7 @@ fn otlp_logs(s: &mut State, req: &Seen, device: &str) -> Reply {
         "cache_read_tokens",
         "cache_creation_tokens",
         "cache_creation_1h_tokens",
+        "speed",
         "query_source",
         "organization.id",
     ];
@@ -653,7 +654,7 @@ fn otlp_logs(s: &mut State, req: &Seen, device: &str) -> Reply {
                     .map(|a| a["key"].as_str().unwrap_or(""))
                     .collect();
                 let outside = keys.iter().any(|k| !ALLOWED.contains(k));
-                // A repeated key refuses the record, the same as one outside the twelve.
+                // A repeated key refuses the record, the same as one outside the declared ones.
                 let repeated = keys.iter().enumerate().any(|(i, k)| keys[..i].contains(k));
                 refused += u64::from(outside || repeated);
             }

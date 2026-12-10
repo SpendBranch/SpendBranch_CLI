@@ -16,7 +16,7 @@
         "cacheWrite1hTokens": 5
       },
       "counterOrigin": "reported_delta",
-      "parserVersion": "claude-code-otlp/v1",
+      "parserVersion": "claude-code-otlp/v2",
       "payerAccountRef": "org_synth_1",
       "payerEvidence": "otlp"
     }

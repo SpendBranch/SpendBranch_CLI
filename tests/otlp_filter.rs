@@ -362,3 +362,35 @@ fn walking_the_bytes_gives_exactly_what_walking_the_parsed_body_gives() {
         assert!(otlp::lenient_bytes(bad.as_bytes()).is_none(), "{bad}");
     }
 }
+
+#[test]
+fn the_speed_of_a_request_passes_only_as_one_of_the_two_words_it_can_be() {
+    let with = |value: Value| record("api_request", json!([{"key": "speed", "value": value}]));
+    let f = otlp::lenient(&payload(vec![
+        with(json!({"stringValue": "fast"})),
+        with(json!({"stringValue": "normal"})),
+        with(json!({"stringValue": "SECRET"})),
+        with(json!({"stringValue": "FAST"})),
+        with(json!({"boolValue": true})),
+        with(json!({"intValue": 1})),
+    ]));
+    let kept: Vec<Value> = f.payload["resourceLogs"][0]["scopeLogs"][0]["logRecords"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["attributes"].clone())
+        .collect();
+    let speed = |word: &str| json!([{"key": "speed", "value": {"stringValue": word}}]);
+    assert_eq!(
+        kept,
+        [
+            speed("fast"),
+            speed("normal"),
+            json!([]),
+            json!([]),
+            json!([]),
+            json!([])
+        ]
+    );
+    assert_eq!(f.malformed, 4);
+}

@@ -1,12 +1,12 @@
-//! The lenient filter of Claude Code's OTLP log export (`claude-code-otlp/v1`): what the local
+//! The lenient filter of Claude Code's OTLP log export (`claude-code-otlp/v2`): what the local
 //! relay lets through. Pure. The server filters again, strictly; this one exists so that what
 //! leaves the machine is only what the company authorized, even if the agent exports more.
 //!
 //! Kept: records of an `api_request` event, and of each record only its name, its time and the
-//! twelve declared attributes, each in the shape its key promises (counters as whole numbers
-//! from 0 to 10^12, identifiers in the contract's patterns). Resource attributes, the record body, every other
-//! attribute, free text and any text over 256 characters never pass. Not here: the mapping into
-//! observations, which the server does.
+//! declared attributes (`KEYS`), each in the shape its key promises (counters as whole numbers
+//! from 0 to 10^12, identifiers in the contract's patterns, the speed as one of its two words).
+//! Resource attributes, the record body, every other attribute, free text and any text over 256
+//! characters never pass. Not here: the mapping into observations, which the server does.
 //!
 //! The body is walked as it is parsed (`lenient_bytes`): only the records that pass are ever held,
 //! so a body costs little more than what is kept, never a copy of everything it holds. The same
@@ -21,8 +21,10 @@ pub const MAX_RECORDS: usize = 2000;
 pub const MAX_TEXT: usize = 256;
 
 const EVENTS: [&str; 2] = ["api_request", "claude_code.api_request"];
+/// What the `speed` attribute of a request says.
+const SPEEDS: [&str; 2] = ["fast", "normal"];
 /// The declared attributes: the `otlp:` entries of `claude_code::FIELDS`.
-pub const KEYS: [&str; 12] = [
+pub const KEYS: [&str; 13] = [
     "event.name",
     "event.timestamp",
     "session.id",
@@ -33,6 +35,7 @@ pub const KEYS: [&str; 12] = [
     "cache_read_tokens",
     "cache_creation_tokens",
     "cache_creation_1h_tokens",
+    "speed",
     "query_source",
     "organization.id",
 ];
@@ -144,6 +147,7 @@ fn clean_value(key: &str, value: &Lite) -> Option<Value> {
                     })
             }
             "model" => Model::new(text).is_some(),
+            "speed" => SPEEDS.contains(&text),
             "organization.id" => AccountRef::new(text).is_some(),
             _ => ExternalId::new(text).is_some(), // session.id, request_id, query_source
         };
