@@ -22,6 +22,9 @@ The script checks the SHA-256 of what it downloads and needs no sudo or admin. S
 for the options, how to verify a release and installing by hand. To remove everything:
 `spendbranch uninstall`.
 
+If the computer also holds personal work, [choose which folders are collected](docs/INSTALL.md#choose-what-is-collected):
+`setup` asks, `spendbranch projects` changes it and `spendbranch sync --dry-run` shows what would be uploaded.
+
 ## License
 
 This repository is **source-available for auditing, not open source**. It is public so anyone can see exactly what the CLI does before installing it. You may read the code, and build it unmodified to verify an official binary. Copying or reusing any part of it, commercial use, forks, modification and redistribution are not allowed, and the code may not be used to train or improve any AI or machine learning model. See [LICENSE](LICENSE).
