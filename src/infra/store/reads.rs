@@ -3,8 +3,11 @@
 use super::{Result, Store, account::paused, filter};
 use crate::contract::{CoverageReport, Iso, Source};
 use crate::sources::folders::Folder;
-use crate::sources::outcome::{ReadOutcome, ReaderState};
+use crate::sources::outcome::{ReadOutcome, ReaderState, SeenAccount};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+
+/// The `meta` key of the local Claude account as last seen.
+const CLAUDE_ACCOUNT: &str = "claude_account";
 
 /// How long an event key is remembered.
 const SEEN_KEEP_MS: i64 = 45 * 24 * 60 * 60 * 1000;
@@ -86,6 +89,11 @@ impl Store {
         let mut state = ReaderState::new(cursors, unsupported, untested, is_seen);
         state.skip_before = skip_before.and_then(Iso::from_millis);
         state.filter = self.folder_filter()?;
+        if source == Source::ClaudeCode {
+            state.account = self
+                .meta_get(CLAUDE_ACCOUNT)?
+                .and_then(|j| serde_json::from_str::<SeenAccount>(&j).ok());
+        }
         Ok(state)
     }
 
@@ -102,7 +110,14 @@ impl Store {
     /// Buffer, pending coverage, seen keys and cursors in ONE transaction. Either all of it
     /// is saved or none: a crash before the commit repeats the read (the server drops the
     /// repeat), a crash after it finds the cursor already moved.
+    ///
+    /// A changed local account is saved first and on its own: a read that keeps nothing still saw
+    /// it, and forgetting that would let a switch there and back pass unnoticed. A crash after it
+    /// is harmless, as the same events are read again and judged against it.
     pub fn commit_read(&mut self, outcome: &ReadOutcome, limits: SpoolLimits) -> Result<Commit> {
+        if let Some(account) = &outcome.account {
+            self.meta_set(CLAUDE_ACCOUNT, &serde_json::to_string(account)?)?;
+        }
         // An event more than a day ahead of this clock cannot be right (the server would hold it
         // as CLOCK_SKEW for a day and then we would drop it): it never enters the buffer.
         let latest = outcome.read_at.millis() + crate::sync::CLOCK_SKEW_CAP_MS;

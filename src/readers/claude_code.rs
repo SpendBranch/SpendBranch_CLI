@@ -17,7 +17,7 @@ use crate::sources::{
     claude_code::{Parser, ReadOptions},
     coverage::{failure_now, too_many_unsupported},
     key_hash,
-    outcome::{ReadOutcome, ReaderState},
+    outcome::{ReadOutcome, ReaderState, SeenAccount},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -247,7 +247,8 @@ struct Scan<'a> {
     out: ReadOutcome,
     /// Events found in this very read: a forked session copies history into other files.
     fresh: HashSet<u64>,
-    local: Option<account::LocalAccount>,
+    /// The account logged in now, and what is remembered of it.
+    local: Option<(account::LocalAccount, SeenAccount)>,
     repos: RepoResolver,
     folders: Folders,
     cursors: HashMap<String, String>,
@@ -258,16 +259,26 @@ struct Scan<'a> {
 
 impl<'a> Scan<'a> {
     fn new(config: &'a Config, state: &'a ReaderState<'a>, now: Iso) -> Self {
+        // Logged out, or a file that cannot be read: what is remembered stays as it is.
+        let local = account::read_local_account(&config.account_file).map(|local| {
+            let seen = SeenAccount::noticed(state.account.as_ref(), &local.account, now);
+            (local, seen)
+        });
+        let changed = local
+            .as_ref()
+            .map(|(_, seen)| seen)
+            .filter(|seen| state.account.as_ref() != Some(*seen));
         Self {
             config,
             state,
             now,
             out: ReadOutcome {
                 filter_version: state.filter.version(),
+                account: changed.cloned(),
                 ..ReadOutcome::empty(Source::ClaudeCode, now)
             },
             fresh: HashSet::new(),
-            local: account::read_local_account(&config.account_file),
+            local,
             repos: RepoResolver::new(config.home.clone()),
             folders: Folders::default(),
             cursors: HashMap::new(),
@@ -345,7 +356,11 @@ impl<'a> Scan<'a> {
                 .as_ref()
                 .and_then(|f| self.repos.resolve(&f.path))
                 .and_then(|r| Repository::new(&r));
-            with_account(&mut observation, self.local.as_ref());
+            if let Some((local, seen)) = &self.local
+                && seen.covers(observation.occurred_at)
+            {
+                with_account(&mut observation, local);
+            }
             self.out.observations.push(observation);
             self.out.folders.push(folder);
         }
@@ -415,8 +430,7 @@ pub fn read(config: &Config, state: &ReaderState, now: Iso) -> ReadOutcome {
 }
 
 /// A payer found in the transcript wins; otherwise the device's own account is used.
-fn with_account(o: &mut UsageObservation, local: Option<&account::LocalAccount>) {
-    let Some(local) = local else { return };
+fn with_account(o: &mut UsageObservation, local: &account::LocalAccount) {
     if o.payer_account_ref.is_none() {
         o.payer_account_ref = AccountRef::new(&local.account);
         o.payer_evidence = Some(PayerEvidence::LocalAccount);

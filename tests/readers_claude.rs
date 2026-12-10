@@ -946,3 +946,171 @@ fn a_zeroed_copy_in_another_file_never_takes_the_counters_away() {
         }
     }
 }
+
+// --- the paying account across account switches -------------------------------------------
+
+fn log_in(rig: &Rig, organization: &str) {
+    let account = json!({"oauthAccount": {"organizationUuid": organization,
+        "billingType": "stripe_subscription"}});
+    fs::write(rig.root.path().join(".claude.json"), account.to_string()).unwrap();
+}
+
+/// A file written the day before, so a read at any time of 2026-06-01 finds it settled.
+fn settled(path: &Path, lines: &[String]) {
+    write(path, lines);
+    set_age(path, 24 * 3600);
+}
+
+/// An answer at `time` of 2026-06-01, in its own settled file.
+fn answer_at(rig: &Rig, request: &str, time: &str) {
+    settled(
+        &rig.path(&format!("p/{request}.jsonl")),
+        &[line("s1", request, &format!("2026-06-01T{time}Z"), 5)],
+    );
+}
+
+fn on_day(time: &str) -> Iso {
+    Iso::parse(&format!("2026-06-01T{time}Z")).unwrap()
+}
+
+/// Who pays each answer, and whether it is said to be a subscription.
+fn payers(o: &ReadOutcome) -> Vec<(String, Option<String>, bool)> {
+    let mut all: Vec<_> = o
+        .observations
+        .iter()
+        .map(|x| {
+            let payer = x.payer_account_ref.as_ref().map(|p| p.as_str().to_owned());
+            assert_eq!(x.payer_evidence.is_some(), payer.is_some());
+            (
+                x.external_event_id.as_str().to_owned(),
+                payer,
+                x.billing_mode == Some(BillingMode::Subscription),
+            )
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+fn paid_by(request: &str, organization: &str) -> (String, Option<String>, bool) {
+    (request.into(), Some(organization.into()), true)
+}
+
+fn nobody(request: &str) -> (String, Option<String>, bool) {
+    (request.into(), None, false)
+}
+
+#[test]
+fn another_account_pays_only_from_the_moment_it_was_noticed() {
+    let mut rig = Rig::new();
+    log_in(&rig, "org_a");
+    answer_at(&rig, "r1", "10:00:00");
+    assert_eq!(
+        payers(&rig.collect_at(on_day("11:00:00"))),
+        [paid_by("r1", "org_a")]
+    );
+
+    log_in(&rig, "org_b");
+    answer_at(&rig, "r2", "11:59:59.999");
+    answer_at(&rig, "r3", "12:00:00");
+    answer_at(&rig, "r4", "12:10:00");
+    assert_eq!(
+        payers(&rig.collect_at(on_day("12:00:00"))),
+        [nobody("r2"), paid_by("r3", "org_b"), paid_by("r4", "org_b")]
+    );
+
+    // The moment stays the one it was first noticed at.
+    answer_at(&rig, "r5", "11:30:00");
+    answer_at(&rig, "r6", "12:30:00");
+    assert_eq!(
+        payers(&rig.collect_at(on_day("13:00:00"))),
+        [nobody("r5"), paid_by("r6", "org_b")]
+    );
+
+    // Switching back is a switch like any other.
+    log_in(&rig, "org_a");
+    answer_at(&rig, "r7", "13:30:00");
+    answer_at(&rig, "r8", "14:00:00");
+    assert_eq!(
+        payers(&rig.collect_at(on_day("14:00:00"))),
+        [nobody("r7"), paid_by("r8", "org_a")]
+    );
+}
+
+#[test]
+fn a_payer_in_the_transcript_stays_but_gets_no_billing_type_from_before_the_switch() {
+    let mut rig = Rig::new();
+    log_in(&rig, "org_b");
+    rig.collect_at(on_day("09:00:00"));
+    log_in(&rig, "org_a");
+    let bridge =
+        |org: &str| json!({"type": "bridge-session", "ownerOrganizationUuid": org}).to_string();
+    for (request, org, time) in [
+        ("old", "org_a", "10:00:00"),
+        ("new", "org_a", "11:00:00"),
+        ("other", "org_c", "11:00:00"),
+    ] {
+        settled(
+            &rig.path(&format!("p/{request}.jsonl")),
+            &[
+                bridge(org),
+                line("s1", request, &format!("2026-06-01T{time}Z"), 5),
+            ],
+        );
+    }
+    let out = rig.collect_at(on_day("11:00:00"));
+    assert!(
+        out.observations
+            .iter()
+            .all(|o| o.payer_evidence == Some(PayerEvidence::Transcript))
+    );
+    assert_eq!(
+        payers(&out),
+        [
+            paid_by("new", "org_a"),
+            ("old".into(), Some("org_a".into()), false),
+            ("other".into(), Some("org_c".into()), false),
+        ]
+    );
+}
+
+#[test]
+fn being_logged_out_forgets_nothing() {
+    let mut rig = Rig::new();
+    log_in(&rig, "org_a");
+    rig.collect_at(on_day("11:00:00"));
+
+    fs::remove_file(rig.root.path().join(".claude.json")).unwrap();
+    answer_at(&rig, "r1", "11:10:00");
+    assert_eq!(payers(&rig.collect_at(on_day("11:30:00"))), [nobody("r1")]);
+
+    log_in(&rig, "org_a");
+    answer_at(&rig, "r2", "10:00:00");
+    assert_eq!(
+        payers(&rig.collect_at(on_day("12:00:00"))),
+        [paid_by("r2", "org_a")],
+        "the same account again is not a switch"
+    );
+}
+
+#[test]
+fn a_switch_is_remembered_even_when_nothing_else_of_the_read_is_kept() {
+    let mut rig = Rig::new();
+    log_in(&rig, "org_a");
+    rig.collect_at(on_day("09:00:00"));
+
+    log_in(&rig, "org_b");
+    answer_at(&rig, "r1", "10:30:00");
+    let state = rig.store.reader_state(Source::ClaudeCode).unwrap();
+    let outcome = read(&rig.config(), &state, on_day("11:00:00"));
+    drop(state);
+    let no_room = SpoolLimits { items: 0, bytes: 0 };
+    assert_eq!(
+        rig.store.commit_read(&outcome, no_room).unwrap(),
+        Commit::Full
+    );
+
+    // Back before there is room again: what was done meanwhile is not the first account's.
+    log_in(&rig, "org_a");
+    assert_eq!(payers(&rig.collect_at(on_day("12:00:00"))), [nobody("r1")]);
+}

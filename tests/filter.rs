@@ -824,3 +824,47 @@ fn what_the_hook_starts_keeps_the_same_filter() {
     sync(&rig);
     assert_eq!(sent(&rig), WORK_IDS);
 }
+
+#[test]
+fn a_dry_run_judges_an_account_switch_like_the_real_run_and_remembers_nothing() {
+    let rig = Rig::ready();
+    let log_in = |organization: &str| {
+        let account = json!({"oauthAccount": {"organizationUuid": organization}});
+        fs::write(rig.dir.path().join(".claude.json"), account.to_string()).unwrap();
+    };
+    log_in("org_a");
+    append(
+        &claude_file(&rig, "s"),
+        &[claude("first", WORK, 2 * MINUTE)],
+    );
+    sync(&rig);
+    let remembered = rig.store().meta_get("claude_account").unwrap();
+    assert!(remembered.as_deref().unwrap().contains("org_a"));
+
+    log_in("org_b");
+    append(&claude_file(&rig, "s"), &[claude("second", WORK, MINUTE)]);
+    let out = dry_run(&rig);
+    let preview = bodies(&out.text);
+    assert_eq!(preview[0]["observations"][0]["externalEventId"], "second");
+    assert!(
+        preview[0]["observations"][0]
+            .get("payerAccountRef")
+            .is_none(),
+        "{}",
+        out.text
+    );
+    assert_eq!(rig.store().meta_get("claude_account").unwrap(), remembered);
+
+    sync(&rig);
+    let stored = rig.server.state.lock().unwrap().stored.clone();
+    let payers: Vec<_> = stored
+        .iter()
+        .map(|o| (o["externalEventId"].as_str(), o["payerAccountRef"].as_str()))
+        .collect();
+    assert_eq!(
+        payers,
+        [(Some("first"), Some("org_a")), (Some("second"), None)]
+    );
+    let after = rig.store().meta_get("claude_account").unwrap().unwrap();
+    assert!(after.contains("org_b"), "{after}");
+}
