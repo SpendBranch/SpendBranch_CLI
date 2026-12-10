@@ -47,6 +47,8 @@ pub(super) struct Usage {
     pub(super) output_tokens_details: Obj<Details>,
     pub(super) cache_creation: Obj<CacheCreation>,
     pub(super) server_tool_use: Obj<ServerToolUse>,
+    pub(super) speed: Leaf,
+    pub(super) inference_geo: Leaf,
 }
 
 #[derive(Deserialize, Default)]
@@ -78,6 +80,9 @@ pub(super) struct Pending {
     pub(super) at: i64,
     pub(super) role: AgentRole,
     pub(super) counters: Counters,
+    /// Served at fast speed, and run in the US: what changes the price of the counters.
+    pub(super) fast: bool,
+    pub(super) us: bool,
     pub(super) version: Option<String>,
     pub(super) branch: Option<String>,
     pub(super) folder: Option<Arc<str>>,

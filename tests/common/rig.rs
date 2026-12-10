@@ -243,7 +243,7 @@ pub fn observation(
     let parser = if source == "codex" {
         "codex/v2"
     } else {
-        "claude-code/v2"
+        "claude-code/v3"
     };
     serde_json::from_value(json!({
         "source": source, "externalSessionId": session, "externalEventId": event,

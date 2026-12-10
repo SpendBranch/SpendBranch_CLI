@@ -116,7 +116,7 @@ fn allowlists_are_byte_identical_to_the_authorized_lists() {
 
 #[test]
 fn parser_versions_match_the_contract() {
-    assert_eq!(claude_code::PARSER, "claude-code/v2");
+    assert_eq!(claude_code::PARSER, "claude-code/v3");
     assert_eq!(codex::PARSER, "codex/v2");
 }
 
@@ -314,4 +314,39 @@ fn lines_of_one_request_keep_the_largest_counter_of_each_kind() {
     let c = &result.observations[0].counters;
     assert_eq!(c.output_tokens.get(), Some(20));
     assert_eq!(c.cache_read_tokens.get(), Some(7));
+}
+
+#[test]
+fn a_zeroed_copy_of_an_answer_never_takes_its_counters_away() {
+    // Compaction can write an answer again with every counter at zero.
+    let line = |n: u64, w: u64, hour: u64, searches: u64| {
+        format!(
+            r#"{{"type":"assistant","sessionId":"s1","requestId":"r1","timestamp":"2026-06-01T10:00:00Z","message":{{"id":"m","model":"claude-test-1","usage":{{"input_tokens":{n},"output_tokens":{n},"cache_read_input_tokens":{n},"cache_creation_input_tokens":{w},"output_tokens_details":{{"thinking_tokens":{n}}},"cache_creation":{{"ephemeral_1h_input_tokens":{hour}}},"server_tool_use":{{"web_search_requests":{searches}}}}}}}}}"#
+        )
+    };
+    let (real, zeroed) = (line(5, 40, 40, 2), line(0, 0, 0, 0));
+    for text in [[&real, &zeroed], [&zeroed, &real]] {
+        let text = format!("{}\n{}", text[0], text[1]);
+        let result = claude_code::read(&text, &claude_code::ReadOptions::default());
+        assert_eq!(result.observations.len(), 1, "{text}");
+        let c = &result.observations[0].counters;
+        assert_eq!(
+            (
+                c.input_tokens.get(),
+                c.output_tokens.get(),
+                c.cache_read_tokens.get()
+            ),
+            (Some(5), Some(5), Some(5))
+        );
+        assert_eq!(
+            (c.cache_write_tokens.get(), c.reasoning_tokens.get()),
+            (Some(40), Some(5))
+        );
+        assert_eq!(
+            c.cache_write_1h_tokens.unwrap().get(),
+            Some(40),
+            "never above the writes"
+        );
+        assert_eq!(c.web_search_requests.unwrap().get(), Some(2));
+    }
 }

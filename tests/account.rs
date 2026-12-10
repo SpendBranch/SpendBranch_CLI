@@ -682,7 +682,7 @@ fn enable_refuses_what_the_company_did_not_authorize_in_the_same_form() {
             "expired",
             vec![
                 json!({"source": "claude_code", "state": "expired", "parserVersion": claude_code::PARSER,
-                "fields": claude_code::FIELDS, "windowStart": null}),
+                "fields": &claude_code::FIELDS[..], "windowStart": null}),
             ],
             messages::not_authorized(agent),
         ),
@@ -690,7 +690,7 @@ fn enable_refuses_what_the_company_did_not_authorize_in_the_same_form() {
             "an unknown state is not active",
             vec![
                 json!({"source": "claude_code", "state": "pending", "parserVersion": claude_code::PARSER,
-                "fields": claude_code::FIELDS, "windowStart": null}),
+                "fields": &claude_code::FIELDS[..], "windowStart": null}),
             ],
             messages::not_authorized(agent),
         ),
@@ -722,8 +722,8 @@ fn enable_refuses_what_the_company_did_not_authorize_in_the_same_form() {
         (
             "another parser version",
             vec![
-                json!({"source": "claude_code", "state": "active", "parserVersion": "claude-code/v3",
-                "fields": claude_code::FIELDS, "windowStart": null}),
+                json!({"source": "claude_code", "state": "active", "parserVersion": "claude-code/v2",
+                "fields": &claude_code::FIELDS[..], "windowStart": null}),
             ],
             messages::different_fields(agent),
         ),

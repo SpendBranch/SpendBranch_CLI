@@ -14,6 +14,8 @@ message.usage.cache_creation_input_tokens
 message.usage.cache_creation.ephemeral_1h_input_tokens
 message.usage.output_tokens_details.thinking_tokens
 message.usage.server_tool_use.web_search_requests
+message.usage.speed
+message.usage.inference_geo
 bridge-session.ownerOrganizationUuid
 local:cwd (only on the device, becomes the repository key)
 local:.claude.json oauthAccount.organizationUuid

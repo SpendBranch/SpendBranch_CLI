@@ -17,7 +17,7 @@
         "webSearchRequests": null
       },
       "counterOrigin": "reported_delta",
-      "parserVersion": "claude-code/v2",
+      "parserVersion": "claude-code/v3",
       "sourceVersion": "2.1.300",
       "branch": "feature/with-slash"
     },
@@ -38,7 +38,7 @@
         "webSearchRequests": null
       },
       "counterOrigin": "reported_delta",
-      "parserVersion": "claude-code/v2",
+      "parserVersion": "claude-code/v3",
       "sourceVersion": "2.1.300"
     }
   ],

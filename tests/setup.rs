@@ -47,7 +47,7 @@ fn setup_connects_turns_collection_on_installs_both_hooks_and_the_schedule() {
         "[ok] Agents      Claude Code found · Codex found",
         "[ok] Reading     Claude Code · Codex",
         "    Collection on for Claude Code",
-        "    Reads 32 fields from Claude Code sessions", // the list itself is `enable`'s
+        "    Reads 34 fields from Claude Code sessions", // the list itself is `enable`'s
         "[ok] Hooks       Claude Code · Codex",
         "    Installed the Codex hook",
         "[ok] Schedule    every 30 minutes and at login (systemd user timer)",

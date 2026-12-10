@@ -914,3 +914,35 @@ fn each_answer_is_attributed_to_the_folder_it_was_made_in() {
     let used: Vec<_> = out.folders.iter().flatten().map(|f| &f.path).collect();
     assert_eq!(used, [&folders[0], &folders[1]]);
 }
+
+#[test]
+fn a_zeroed_copy_in_another_file_never_takes_the_counters_away() {
+    let copy = |tokens: u64, hour: u64| {
+        json!({"type": "assistant", "sessionId": "s1", "requestId": "r1",
+            "timestamp": "2026-06-01T10:00:00Z", "version": "2.1.300",
+            "message": {"id": "m_r1", "model": "claude-test-1", "usage": {
+                "input_tokens": tokens, "output_tokens": tokens, "cache_read_input_tokens": tokens,
+                "cache_creation_input_tokens": hour,
+                "cache_creation": {"ephemeral_1h_input_tokens": hour}}}})
+        .to_string()
+    };
+    let (real, zeroed) = (copy(5, 40), copy(0, 0));
+    // The files are read in name order, in one read or in two.
+    for (first, second) in [(&real, &zeroed), (&zeroed, &real)] {
+        for two_reads in [false, true] {
+            let mut rig = Rig::new();
+            write(&rig.path("p/a.jsonl"), std::slice::from_ref(first));
+            let mut observations = Vec::new();
+            if two_reads {
+                observations.extend(rig.collect().observations);
+            }
+            write(&rig.path("p/b.jsonl"), std::slice::from_ref(second));
+            observations.extend(rig.collect().observations);
+            assert_eq!(observations.len(), 1, "two reads: {two_reads}");
+            let c = &observations[0].counters;
+            assert_eq!(c.output_tokens.get(), Some(5));
+            assert_eq!(c.cache_write_tokens.get(), Some(40));
+            assert_eq!(c.cache_write_1h_tokens.unwrap().get(), Some(40));
+        }
+    }
+}

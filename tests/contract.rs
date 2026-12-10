@@ -53,7 +53,7 @@ fn text_types_enforce_their_patterns() {
     assert!(SourceVersion::new("2.1.300+build-1").is_some() && SourceVersion::new("1/2").is_none());
     assert!(AccountRef::new("org_1:a.b").is_some() && AccountRef::new("a b").is_none());
     for ok in [
-        "claude-code/v2",
+        "claude-code/v3",
         "codex/v2",
         "claude-code-otlp/v1",
         "a/v9999",
