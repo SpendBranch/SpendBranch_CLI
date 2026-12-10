@@ -181,8 +181,8 @@ spendbranch sync --dry-run                # what would be uploaded now; sends no
   the buffer until the server has answered for it.
 - The end of a session starts a sync at most every 2 minutes; any other hook event at most every
   10 minutes.
-- During a sync, what the company authorized is asked at most every 10 minutes; `spendbranch status`
-  always asks the server.
+- During a sync, what the company authorized is asked at most every 10 minutes, or on every sync
+  while it keeps an agent from being read; `spendbranch status` always asks the server.
 - A batch the server refuses as out of contract, or as too large, is split until the item at
   fault is alone; only that item is dropped, and `status` counts it.
 - A batch that keeps getting server errors is split the same way. An item that keeps failing on its
