@@ -28,10 +28,12 @@ impl SeenAccount {
         }
     }
 
-    /// Whether what happened at `at` may be laid on this account. Before it was noticed, it may
-    /// have been another one's.
-    pub fn covers(&self, at: Iso) -> bool {
-        self.since.is_none_or(|since| at >= since)
+    /// Whether a session may be laid on this account. One begun before the account was noticed
+    /// may be another one's, and so may one whose beginning is not known: a session has one
+    /// payer, so nothing of it may be. `began` is only asked when there was another account.
+    pub fn covers(&self, began: impl FnOnce() -> Option<Iso>) -> bool {
+        self.since
+            .is_none_or(|since| began().is_some_and(|at| at >= since))
     }
 }
 

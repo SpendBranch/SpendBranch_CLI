@@ -14,7 +14,7 @@ use crate::contract::{
 use crate::env::{Env, agent_dir, user_home};
 use crate::sources::{
     Format,
-    claude_code::{Parser, ReadOptions},
+    claude_code::{Parser, ReadOptions, line_time},
     coverage::{failure_now, too_many_unsupported},
     key_hash,
     outcome::{ReadOutcome, ReaderState, SeenAccount},
@@ -24,7 +24,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
     io::{self, BufReader, Seek, SeekFrom},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 /// A file modified more recently than this may still be growing its last message.
@@ -239,11 +239,40 @@ fn stream_new(mut file: File, start: u64, stat: &Stat, pass: &Pass) -> io::Resul
     })
 }
 
+/// The first time a transcript names, from its top.
+fn first_time(path: &Path, max_line: usize) -> Option<Iso> {
+    let mut lines = Lines::new(BufReader::new(File::open(path).ok()?), 0, max_line);
+    let mut buf = Vec::new();
+    // A line too long to load may be the first of them: nothing after it stands for it.
+    while let Next::Line { too_long: false } = lines.next(&mut buf).ok()? {
+        if let Some(at) = line_time(&String::from_utf8_lossy(&buf)) {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// When a session began: the first time named in its own transcript, `<session id>.jsonl` (the
+/// earliest, when more than one folder holds it). What is being read now does not say: a
+/// resumed session is read from where it stopped, and a subagent's file carries its parent's
+/// session id. `None` when that transcript is not there or says no time.
+fn began(listed: &[(PathBuf, AgentRole)], session: &str, max_line: usize) -> Option<Iso> {
+    let own = listed.iter().filter(|(path, role)| {
+        *role == AgentRole::Main && path.file_stem().is_some_and(|stem| stem == session)
+    });
+    let times: Option<Vec<Iso>> = own.map(|(path, _)| first_time(path, max_line)).collect();
+    times?.into_iter().min()
+}
+
 /// One pass over the transcripts: the cursors being rebuilt, and what was found.
 struct Scan<'a> {
     config: &'a Config,
     state: &'a ReaderState<'a>,
     now: Iso,
+    /// The transcripts there are.
+    listed: &'a [(PathBuf, AgentRole)],
+    /// [`began`], asked once per session.
+    beginnings: HashMap<String, Option<Iso>>,
     out: ReadOutcome,
     /// Events found in this very read: a forked session copies history into other files.
     fresh: HashSet<u64>,
@@ -258,7 +287,12 @@ struct Scan<'a> {
 }
 
 impl<'a> Scan<'a> {
-    fn new(config: &'a Config, state: &'a ReaderState<'a>, now: Iso) -> Self {
+    fn new(
+        config: &'a Config,
+        state: &'a ReaderState<'a>,
+        now: Iso,
+        listed: &'a [(PathBuf, AgentRole)],
+    ) -> Self {
         // Logged out, or a file that cannot be read: what is remembered stays as it is.
         let local = account::read_local_account(&config.account_file).map(|local| {
             let seen = SeenAccount::noticed(state.account.as_ref(), &local.account, now);
@@ -272,6 +306,8 @@ impl<'a> Scan<'a> {
             config,
             state,
             now,
+            listed,
+            beginnings: HashMap::new(),
             out: ReadOutcome {
                 filter_version: state.filter.version(),
                 account: changed.cloned(),
@@ -357,7 +393,14 @@ impl<'a> Scan<'a> {
                 .and_then(|f| self.repos.resolve(&f.path))
                 .and_then(|r| Repository::new(&r));
             if let Some((local, seen)) = &self.local
-                && seen.covers(observation.occurred_at)
+                && seen.covers(|| {
+                    let (listed, max_line) = (self.listed, self.config.max_line);
+                    let session = observation.external_session_id.as_str();
+                    *self
+                        .beginnings
+                        .entry(session.to_owned())
+                        .or_insert_with(|| began(listed, session, max_line))
+                })
             {
                 with_account(&mut observation, local);
             }
@@ -399,8 +442,9 @@ impl<'a> Scan<'a> {
     }
 
     /// A gap already reported for a file that is still there and was not read again stays.
-    fn finish(mut self, listed: &[(std::path::PathBuf, AgentRole)]) -> ReadOutcome {
-        let present: HashSet<String> = listed
+    fn finish(mut self) -> ReadOutcome {
+        let present: HashSet<String> = self
+            .listed
             .iter()
             .map(|(p, _)| p.to_string_lossy().into_owned())
             .collect();
@@ -421,12 +465,12 @@ impl<'a> Scan<'a> {
 
 /// Everything new in the transcripts since `state`, ready for `Store::commit_read`.
 pub fn read(config: &Config, state: &ReaderState, now: Iso) -> ReadOutcome {
-    let mut scan = Scan::new(config, state, now);
     let listed = discover::claude_transcripts(&config.projects_dir);
+    let mut scan = Scan::new(config, state, now, &listed);
     for (path, role) in &listed {
         scan.transcript(path, *role);
     }
-    scan.finish(&listed)
+    scan.finish()
 }
 
 /// A payer found in the transcript wins; otherwise the device's own account is used.

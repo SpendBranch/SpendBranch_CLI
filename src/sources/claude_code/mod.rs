@@ -84,6 +84,12 @@ pub fn read(text: &str, options: &ReadOptions) -> ReadResult {
     parser.finish()
 }
 
+/// The time a transcript line names, if any. Nothing else of the line is looked at.
+pub fn line_time(raw: &str) -> Option<Iso> {
+    let Obj(line) = serde_json::from_str::<Obj<raw::Line>>(raw).ok()?;
+    line?.timestamp.str().and_then(Iso::parse)
+}
+
 mod build;
 mod parser;
 mod raw;

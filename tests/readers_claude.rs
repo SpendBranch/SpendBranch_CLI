@@ -961,12 +961,17 @@ fn settled(path: &Path, lines: &[String]) {
     set_age(path, 24 * 3600);
 }
 
-/// An answer at `time` of 2026-06-01, in its own settled file.
-fn answer_at(rig: &Rig, request: &str, time: &str) {
+/// A settled file with one answer of `session` at `time` of 2026-06-01.
+fn answer_in(rig: &Rig, file: &str, session: &str, request: &str, time: &str) {
     settled(
-        &rig.path(&format!("p/{request}.jsonl")),
-        &[line("s1", request, &format!("2026-06-01T{time}Z"), 5)],
+        &rig.path(file),
+        &[line(session, request, &format!("2026-06-01T{time}Z"), 5)],
     );
+}
+
+/// A session of one answer, begun at `time`: its transcript is named after it.
+fn answer_at(rig: &Rig, request: &str, time: &str) {
+    answer_in(rig, &format!("p/{request}.jsonl"), request, request, time);
 }
 
 fn on_day(time: &str) -> Iso {
@@ -1054,7 +1059,7 @@ fn a_payer_in_the_transcript_stays_but_gets_no_billing_type_from_before_the_swit
             &rig.path(&format!("p/{request}.jsonl")),
             &[
                 bridge(org),
-                line("s1", request, &format!("2026-06-01T{time}Z"), 5),
+                line(request, request, &format!("2026-06-01T{time}Z"), 5),
             ],
         );
     }
@@ -1071,6 +1076,105 @@ fn a_payer_in_the_transcript_stays_but_gets_no_billing_type_from_before_the_swit
             ("old".into(), Some("org_a".into()), false),
             ("other".into(), Some("org_c".into()), false),
         ]
+    );
+}
+
+#[test]
+fn a_session_begun_before_a_switch_never_takes_the_new_account() {
+    let mut rig = Rig::new();
+    log_in(&rig, "org_a");
+    answer_at(&rig, "old", "10:00:00");
+    assert_eq!(
+        payers(&rig.collect_at(on_day("11:00:00"))),
+        [paid_by("old", "org_a")]
+    );
+    log_in(&rig, "org_b");
+    rig.collect_at(on_day("12:00:00")); // noticed
+
+    // Resumed: only the new line is read, and nothing saved says when the session began.
+    let resumed = rig.path("p/old.jsonl");
+    append(&resumed, &[line("old", "r2", "2026-06-01T12:30:00Z", 5)]);
+    set_age(&resumed, 24 * 3600);
+    // A subagent of it, in a file that begins after the switch.
+    answer_in(
+        &rig,
+        "p/old/subagents/agent-1.jsonl",
+        "old",
+        "r3",
+        "12:31:00",
+    );
+    // The same session carried to another folder, from some point on.
+    answer_in(&rig, "q/old.jsonl", "old", "r4", "12:32:00");
+    // A session begun after the switch, and its subagent.
+    answer_at(&rig, "new", "12:40:00");
+    answer_in(
+        &rig,
+        "p/new/subagents/agent-1.jsonl",
+        "new",
+        "r6",
+        "12:41:00",
+    );
+    assert_eq!(
+        payers(&rig.collect_at(on_day("13:00:00"))),
+        [
+            paid_by("new", "org_b"),
+            nobody("r2"),
+            nobody("r3"),
+            nobody("r4"),
+            paid_by("r6", "org_b"),
+        ]
+    );
+}
+
+#[test]
+fn after_a_switch_a_session_of_unknown_beginning_gets_no_local_account() {
+    let mut rig = Rig::new();
+    log_in(&rig, "org_a");
+    // Nothing to tell apart yet: no beginning is needed.
+    answer_in(
+        &rig,
+        "p/lost/subagents/agent-1.jsonl",
+        "lost",
+        "r1",
+        "10:00:00",
+    );
+    assert_eq!(
+        payers(&rig.collect_at(on_day("10:30:00"))),
+        [paid_by("r1", "org_a")]
+    );
+    log_in(&rig, "org_b");
+    rig.collect_at(on_day("11:00:00"));
+
+    // No transcript of its own.
+    answer_in(
+        &rig,
+        "p/gone/subagents/agent-1.jsonl",
+        "gone",
+        "r2",
+        "11:10:00",
+    );
+    // Its transcript opens with a line too long to load, which may be the first one.
+    let huge = json!({"type": "user", "timestamp": "2026-06-01T09:00:00Z",
+        "text": "x".repeat(spendbranch::readers::lines::MAX_LINE)});
+    settled(
+        &rig.path("p/long.jsonl"),
+        &[
+            huge.to_string(),
+            line("long", "r3", "2026-06-01T11:15:00Z", 5),
+        ],
+    );
+    // Lines that name no time come before the first one that does.
+    settled(
+        &rig.path("p/summed.jsonl"),
+        &[
+            json!({"type": "summary", "summary": "synthetic"}).to_string(),
+            "not json".to_owned(),
+            line("summed", "r4", "2026-06-01T11:20:00Z", 5),
+        ],
+    );
+    assert_eq!(
+        payers(&rig.collect_at(on_day("12:00:00"))),
+        [nobody("r2"), nobody("r3"), paid_by("r4", "org_b")]
     );
 }
 

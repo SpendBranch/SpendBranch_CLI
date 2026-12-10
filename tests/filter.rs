@@ -835,7 +835,7 @@ fn a_dry_run_judges_an_account_switch_like_the_real_run_and_remembers_nothing() 
     };
     log_in("org_a");
     append(
-        &claude_file(&rig, "s"),
+        &claude_file(&rig, "sess-1"),
         &[claude("first", WORK, 2 * MINUTE)],
     );
     sync(&rig);
@@ -843,14 +843,26 @@ fn a_dry_run_judges_an_account_switch_like_the_real_run_and_remembers_nothing() 
     assert!(remembered.as_deref().unwrap().contains("org_a"));
 
     log_in("org_b");
-    append(&claude_file(&rig, "s"), &[claude("second", WORK, MINUTE)]);
+    // One session goes on, another begins after the switch (a minute from now: the dry run
+    // notices the switch now, and the sync after it).
+    append(
+        &claude_file(&rig, "sess-1"),
+        &[claude("second", WORK, MINUTE)],
+    );
+    let mut third = claude("third", WORK, -MINUTE);
+    third["sessionId"] = json!("sess-2");
+    append(&claude_file(&rig, "sess-2"), &[third]);
     let out = dry_run(&rig);
     let preview = bodies(&out.text);
-    assert_eq!(preview[0]["observations"][0]["externalEventId"], "second");
-    assert!(
-        preview[0]["observations"][0]
-            .get("payerAccountRef")
-            .is_none(),
+    let would_pay: Vec<_> = preview[0]["observations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| (o["externalEventId"].as_str(), o["payerAccountRef"].as_str()))
+        .collect();
+    assert_eq!(
+        would_pay,
+        [(Some("second"), None), (Some("third"), Some("org_b"))],
         "{}",
         out.text
     );
@@ -864,7 +876,11 @@ fn a_dry_run_judges_an_account_switch_like_the_real_run_and_remembers_nothing() 
         .collect();
     assert_eq!(
         payers,
-        [(Some("first"), Some("org_a")), (Some("second"), None)]
+        [
+            (Some("first"), Some("org_a")),
+            (Some("second"), None),
+            (Some("third"), Some("org_b"))
+        ]
     );
     let after = rig.store().meta_get("claude_account").unwrap().unwrap();
     assert!(after.contains("org_b"), "{after}");
