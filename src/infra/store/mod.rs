@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub use outbox::{Batch, Change, GRANTS, Queued};
+pub use outbox::{Batch, Change, GRANTS, LAST_GRANTS, Queued};
 pub use reads::{Commit, SpoolLimits};
 
 #[derive(Debug)]
@@ -181,6 +181,18 @@ impl Store {
         // and every write here is idempotent.
         conn.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA cache_size = -8192;")?;
         retry_busy(|| migrate(&mut conn))?;
+        Ok(Self { conn })
+    }
+
+    /// A copy of the state, in memory: what is done to it never reaches the disk.
+    pub fn scratch_copy(&self) -> Result<Self> {
+        let mut conn = Connection::open_in_memory()?;
+        conn.execute_batch("PRAGMA trusted_schema = OFF;")?;
+        rusqlite::backup::Backup::new(&self.conn, &mut conn)?.run_to_completion(
+            1024,
+            Duration::from_millis(20),
+            None,
+        )?;
         Ok(Self { conn })
     }
 

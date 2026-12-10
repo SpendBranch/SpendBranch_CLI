@@ -145,12 +145,12 @@ pub const COMMAND_HELP: [CommandHelp; 12] = [
     },
     CommandHelp {
         name: "sync",
-        usage: "",
+        usage: "[--dry-run]",
         about: &[
             "Reads the agents that are turned on and uploads their usage now.",
             "Hooks and the schedule run this for you.",
         ],
-        options: &[],
+        options: &[("--dry-run", "show what would be uploaded, send nothing")],
     },
     CommandHelp {
         name: "enable",
@@ -287,6 +287,8 @@ pub const LOGOUT_NOT_REVOKED: &str =
     "The device could not be revoked on the server. Revoke it in \"My devices\" on the web.";
 pub const LOGOUT_LOCAL_DELETED: &str = "Local credentials deleted.";
 pub const DISABLED: &str = "Collection turned off. What was waiting to upload was discarded; turning it on again starts from that moment.";
+pub const RELAY_FILTERED: &str =
+    "a folder filter is set and OpenTelemetry does not say the folder (`spendbranch projects`)";
 pub const RELAY_STATE_UNREADABLE: &str = "the local state could not be read";
 pub const RELAY_PAUSED: &str =
     "collection of Claude Code is off (`spendbranch enable claude-code`)";
@@ -399,6 +401,7 @@ pub fn projects_view(rule: &Rule) -> String {
         Mode::All => "Leave one out:      spendbranch projects exclude <folder>\nCollect only some:  spendbranch projects only <folder>...".into(),
         _ => "Add or remove one:  spendbranch projects include|exclude <folder>\nCollect everything: spendbranch projects all".into(),
     });
+    lines.push("See what would go:  spendbranch sync --dry-run".into());
     lines.push("This stays on this computer: your organization is not told.".into());
     lines.join("\n")
 }
@@ -422,6 +425,35 @@ pub fn left_the_buffer(n: u64) -> String {
         "1 item that was waiting to upload was discarded.".into()
     } else {
         format!("{n} items that were waiting to upload were discarded.")
+    }
+}
+
+// --- sync --dry-run -------------------------------------------------------------------
+
+pub const DRY_RUN: &str = "Dry run: nothing is sent and nothing is saved. Each line that starts with `{` is the body of one upload, as `sync` would send it now.";
+pub const DRY_RUN_NO_AUTHORIZATION: &str = "What the company authorizes is not saved here yet: shown as if every agent that is on were authorized.";
+
+pub fn dry_run_authorization(age: &str) -> String {
+    format!("What the company authorizes: the server's answer from {age}.")
+}
+
+pub fn dry_run_held(agent: &str, n: u64) -> String {
+    format!("{n} events of {agent} stay here: the company has not authorized it.")
+}
+
+pub fn dry_run_dropped(code: &str, n: u64) -> String {
+    let why = match code {
+        "BEFORE_COLLECTION_WINDOW" => "from before the collection window",
+        _ => "they do not pass the local check",
+    };
+    format!("{n} events would be dropped: {why}.")
+}
+
+pub fn dry_run_end(uploads: usize, events: usize) -> String {
+    if uploads == 0 {
+        "Nothing was sent: there is nothing to send now.".into()
+    } else {
+        format!("Nothing was sent. `sync` would send {events} events in {uploads} upload(s).")
     }
 }
 

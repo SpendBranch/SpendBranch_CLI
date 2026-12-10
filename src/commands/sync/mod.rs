@@ -2,8 +2,8 @@
 //! Nothing leaves the buffer until the server answered for it, so a crash loses nothing.
 use super::account::{self, Loaded, now, open};
 use super::{Ctx, Result, captured, say, show_step};
-use crate::cli::messages as m;
-use crate::contract::Source;
+use crate::cli::{messages as m, render};
+use crate::contract::{Iso, Source};
 use crate::infra::{clock, hook_log, lock};
 use std::collections::BTreeMap;
 
@@ -88,6 +88,45 @@ pub fn run(ctx: &mut Ctx) -> Result<i32> {
     Ok(0)
 }
 
+/// `sync --dry-run`: the same reading and the same batches, over a copy of the state held in
+/// memory, and no request at all.
+pub fn dry_run(ctx: &mut Ctx) -> Result<i32> {
+    let dir = crate::infra::paths::data_dir(ctx.env)?;
+    let mut copy = {
+        let store = crate::infra::store::Store::open(&dir)?;
+        if !store.is_connected()? {
+            return say(ctx, m::NOT_CONNECTED, 1);
+        }
+        store.scratch_copy()?
+    };
+    say(ctx, m::DRY_RUN, 0)?;
+    let mut tally = Tally::default();
+    collect(ctx, &mut copy, &mut tally)?;
+    let Some(preview) = preview(&mut copy, &mut tally)? else {
+        return say(ctx, m::BAD_INSTALLATION_ID, 1);
+    };
+    match preview.authorized_at.and_then(Iso::from_millis) {
+        Some(at) => say(ctx, &m::dry_run_authorization(&render::ago(at, now())), 0)?,
+        None => say(ctx, m::DRY_RUN_NO_AUTHORIZATION, 0)?,
+    };
+    for body in &preview.bodies {
+        say(ctx, &String::from_utf8_lossy(body), 0)?;
+    }
+    for source in BOTH {
+        if let Some(n) = tally.held.get(source.name()) {
+            say(ctx, &m::dry_run_held(render::agent_name(source), *n), 0)?;
+        }
+    }
+    for (code, n) in &tally.rejected {
+        say(ctx, &m::dry_run_dropped(code, *n), 0)?;
+    }
+    say(
+        ctx,
+        &m::dry_run_end(preview.bodies.len(), preview.events),
+        0,
+    )
+}
+
 /// The same run on a terminal, as two steps: each one's line says how it ended, and what it
 /// printed goes nested under it. Off a terminal (the schedule, the hooks) the lines stay as
 /// they were, for logs and grep.
@@ -116,4 +155,5 @@ mod send;
 
 use collect::collect;
 use report::{read_step, summary, upload_step};
-use send::upload;
+pub(in crate::commands) use send::remember_authorization;
+use send::{preview, upload};

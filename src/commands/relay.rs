@@ -14,6 +14,7 @@ use crate::infra::{
     store::Store,
 };
 use crate::relay;
+use crate::sources::folders::Rule;
 use serde_json::Value;
 use std::{
     sync::{
@@ -104,9 +105,15 @@ pub(super) fn run(ctx: &mut Ctx, port: Option<u16>) -> Result<i32> {
 
 /// Why nothing may leave now. A state that cannot be read is a reason too.
 fn kept_here(dir: &std::path::Path) -> Option<&'static str> {
-    match Store::open(dir).and_then(|s| s.is_paused(Source::ClaudeCode)) {
-        Ok(false) => None,
-        Ok(true) => Some(m::RELAY_PAUSED),
+    let state =
+        Store::open(dir).and_then(|s| Ok((s.is_paused(Source::ClaudeCode)?, s.folder_filter()?)));
+    match state {
+        Ok((true, _)) => Some(m::RELAY_PAUSED),
+        // OpenTelemetry carries no folder: with a filter, nothing of it can be told apart.
+        Ok((false, filter)) => filter
+            .current()
+            .is_some_and(Rule::filters)
+            .then_some(m::RELAY_FILTERED),
         Err(_) => Some(m::RELAY_STATE_UNREADABLE),
     }
 }

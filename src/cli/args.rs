@@ -31,7 +31,10 @@ pub enum Command {
         action: Option<String>,
         folders: Vec<String>,
     },
-    Sync,
+    /// `--dry-run`: show what would be uploaded, send nothing.
+    Sync {
+        dry_run: bool,
+    },
     Enable(Option<String>),
     Disable(Option<String>),
     Hooks {
@@ -57,6 +60,7 @@ pub enum Command {
 pub fn parse(args: &[String]) -> Result<Parsed, String> {
     let (mut server, mut source, mut port) = (None, None, None);
     let (mut relogin, mut version, mut help, mut yes) = (false, false, false, false);
+    let mut dry_run = false;
     let mut positionals = Vec::new();
     let mut p = lexopt::Parser::from_args(args);
     let e = |e: lexopt::Error| e.to_string();
@@ -66,6 +70,7 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
             Long("source") => source = Some(p.value().map_err(e)?.string().map_err(e)?),
             Long("port") => port = Some(p.value().map_err(e)?.string().map_err(e)?),
             Long("relogin") => relogin = true,
+            Long("dry-run") => dry_run = true,
             Short('y') | Long("yes") => yes = true,
             Short('v') | Long("version") => version = true,
             Short('h') | Long("help") => help = true,
@@ -83,6 +88,10 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
             .and_then(|c| COMMANDS.into_iter().find(|k| *k == c))
             .map_or(Parsed::Help, Parsed::CommandHelp));
     }
+    // Taken as nothing by another command, it would do for real what was only to be shown.
+    if dry_run && command.as_deref() != Some("sync") {
+        return Err("--dry-run only works with `sync`".into());
+    }
     let run = match command.as_deref() {
         Some("login") => Command::Login { server },
         Some("setup") => Command::Setup {
@@ -95,7 +104,7 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
             action: a1,
             folders: a2.into_iter().chain(pos).collect(),
         },
-        Some("sync") => Command::Sync,
+        Some("sync") => Command::Sync { dry_run },
         Some("enable") => Command::Enable(a1),
         Some("disable") => Command::Disable(a1),
         Some("hooks") => Command::Hooks {

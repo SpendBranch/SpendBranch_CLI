@@ -35,6 +35,9 @@ pub struct Change {
 /// The `sync_state` key of the last answer to "what did the company authorize", reused for a
 /// few minutes by `sync`.
 pub const GRANTS: &str = "grantsView";
+/// The same answer, kept after it is too old to be reused: what `sync --dry-run` goes by,
+/// since it asks nothing.
+pub const LAST_GRANTS: &str = "lastAuthorization";
 
 impl Store {
     /// Forgets the saved authorization answer: the next `sync` asks the server.

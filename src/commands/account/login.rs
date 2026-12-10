@@ -188,6 +188,8 @@ fn save(
     store.meta_set("org_name", &approval.organization_name)?;
     store.meta_set("expires_at", &approval.expires_at.to_string())?;
     store.forget_grants()?;
+    // Of the pairing before: it may be another organization.
+    store.sync_delete(&[crate::infra::store::LAST_GRANTS])?;
     if account.keys.backend() == Backend::File {
         say(ctx, m::KEY_IN_FILE, 0)?;
     }

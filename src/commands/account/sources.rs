@@ -60,6 +60,7 @@ pub(in crate::commands) fn enable_with(ctx: &mut Ctx, source: Source, hint: bool
         writeln!(ctx.out, "{}", m::fields_line(agent, source.arg(), fields))?;
     }
     account.store.forget_grants()?;
+    crate::commands::sync::remember_authorization(&account.store, &view)?;
     // Already on: keep the date it started, or the first days would fall out of the window.
     if account.store.source_facts(source)?.enabled_since.is_none() {
         account.store.enable_source(source, now())?;

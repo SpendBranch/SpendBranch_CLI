@@ -8,7 +8,7 @@ use crate::cli::{VERSION, messages as m};
 use crate::contract::{CoverageReport, Iso};
 use crate::infra::{
     http::{Client, Signer},
-    store::{Change, GRANTS, Queued, Store},
+    store::{Change, GRANTS, LAST_GRANTS, Queued, Store},
 };
 use crate::sync::{self as rules, Failed, Narrow, TRIES_PER_RUN, Unpacked};
 use std::collections::BTreeMap;
@@ -149,12 +149,25 @@ fn ask(
         Err(Final::Failure(f) | Final::Narrow(f)) => return Ok(Err(stop(ctx, store, &f)?)),
     };
     let active = active_of(&view);
-    let saved = serde_json::json!({
-        "at": ms(),
-        "sources": active.iter().map(|(k, w)| (*k, w.map(|w| w.to_string()))).collect::<BTreeMap<_, _>>(),
-    });
-    store.sync_set(GRANTS, &saved.to_string())?;
+    store.sync_set(GRANTS, &remember(store, &active)?)?;
     Ok(Ok(granted(store, &active, true, tally)?))
+}
+
+/// Keeps the answer for `sync --dry-run`, and gives it as text.
+fn remember(store: &Store, active: &BTreeMap<&'static str, Option<Iso>>) -> Result<String> {
+    let sources: BTreeMap<_, _> = active
+        .iter()
+        .map(|(name, window)| (*name, window.map(|w| w.to_string())))
+        .collect();
+    let saved = serde_json::json!({"at": ms(), "sources": sources}).to_string();
+    store.sync_set(LAST_GRANTS, &saved)?;
+    Ok(saved)
+}
+
+/// For a command other than `sync` that was just told what the company authorizes.
+pub(in crate::commands) fn remember_authorization(store: &Store, view: &StatusView) -> Result<()> {
+    remember(store, &active_of(view))?;
+    Ok(())
 }
 
 fn active_of(view: &StatusView) -> BTreeMap<&'static str, Option<Iso>> {
@@ -168,19 +181,18 @@ fn active_of(view: &StatusView) -> BTreeMap<&'static str, Option<Iso>> {
         .collect()
 }
 
-/// The answer kept from a recent run, when there is one young enough.
-fn reused(store: &Store, tally: &mut Tally) -> Result<Option<Granted>> {
+/// A saved answer: when it was given (unix ms), and the sources on with each one's window.
+type Saved = (i64, BTreeMap<&'static str, Option<Iso>>);
+
+fn saved(store: &Store, key: &str) -> Result<Option<Saved>> {
     let Some(saved) = store
-        .sync_get(GRANTS)?
+        .sync_get(key)?
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
     else {
         return Ok(None);
     };
     let at = saved["at"].as_i64().unwrap_or(i64::MIN);
-    let Some(sources) = saved["sources"]
-        .as_object()
-        .filter(|_| rules::grants_fresh(at, ms()))
-    else {
+    let Some(sources) = saved["sources"].as_object() else {
         return Ok(None);
     };
     let mut active = BTreeMap::new();
@@ -197,7 +209,71 @@ fn reused(store: &Store, tally: &mut Tally) -> Result<Option<Granted>> {
         };
         active.insert(source.name(), window);
     }
-    Ok(Some(granted(store, &active, false, tally)?))
+    Ok(Some((at, active)))
+}
+
+/// The answer kept from a recent run, when there is one young enough.
+fn reused(store: &Store, tally: &mut Tally) -> Result<Option<Granted>> {
+    Ok(
+        match saved(store, GRANTS)?.filter(|(at, _)| rules::grants_fresh(*at, ms())) {
+            Some((_, active)) => Some(granted(store, &active, false, tally)?),
+            None => None,
+        },
+    )
+}
+
+/// What `upload` would send now.
+pub(super) struct Preview {
+    /// When the answer it went by was given (unix ms); `None` when none is saved.
+    pub(super) authorized_at: Option<i64>,
+    /// The bodies, byte for byte as they would go.
+    pub(super) bodies: Vec<Vec<u8>>,
+    pub(super) events: usize,
+}
+
+/// The uploads `store` would make, going by the last answer saved. `store` must be a scratch
+/// copy: building one batch after another empties it. `None` when no batch can be built.
+pub(super) fn preview(store: &mut Store, tally: &mut Tally) -> Result<Option<Preview>> {
+    let Some(installation) = uuid::Uuid::parse_str(&store.installation_id()?)
+        .ok()
+        .filter(|id| rules::installation_ok(*id))
+    else {
+        return Ok(None);
+    };
+    let saved = saved(store, LAST_GRANTS)?;
+    let mut preview = Preview {
+        authorized_at: saved.as_ref().map(|(at, _)| *at),
+        bodies: Vec::new(),
+        events: 0,
+    };
+    let active = match saved {
+        Some((_, active)) => active,
+        None => BOTH.into_iter().map(|s| (s.name(), None)).collect(),
+    };
+    let granted = granted(store, &active, true, tally)?;
+    let end = store.queue_end()?;
+    let full = crate::contract::MAX_BATCH_OBSERVATIONS;
+    for _ in 0..MAX_PASSES {
+        let next = next_batch(store, &granted, installation, end, full, None, tally)?;
+        match next.packed {
+            Ok(packed) => {
+                store.apply(&Change {
+                    remove_items: next.items[..packed.items].iter().map(|i| i.id).collect(),
+                    remove_coverage: next.reports[..packed.coverage]
+                        .iter()
+                        .map(|(id, _)| *id)
+                        .collect(),
+                    ..Change::default()
+                })?;
+                preview.events += packed.items;
+                preview.bodies.push(packed.json);
+            }
+            Err(Unpacked::Invalid) => return Ok(None),
+            Err(_) if next.removed => {}
+            Err(_) => break,
+        }
+    }
+    Ok(Some(preview))
 }
 
 /// The next batch, after the housekeeping that needs no answer from the server.
