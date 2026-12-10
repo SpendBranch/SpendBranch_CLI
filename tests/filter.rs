@@ -971,8 +971,9 @@ fn an_agent_authorized_for_something_else_is_neither_read_nor_sent() {
         for _ in 0..2 {
             let out = rig.run(&["sync"]);
             assert_eq!(out.code, 0, "{case}: {}", out.text);
-            assert!(
-                out.text.contains(&m::different_fields(agent)),
+            assert_eq!(
+                out.text.matches(&m::different_fields(agent)).count(),
+                1,
                 "{case}: {}",
                 out.text
             );
