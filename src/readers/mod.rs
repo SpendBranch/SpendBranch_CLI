@@ -9,6 +9,36 @@ pub mod git;
 pub mod hold;
 pub mod lines;
 
+use crate::sources::folders::Folder;
+
+/// A folder as the disk knows it: where it really is, when it is still there. A path that
+/// would make this machine contact another one is left as it is.
+pub fn folder_on_disk(path: &str) -> Folder {
+    let real = (!git::is_network_path(path))
+        .then(|| std::fs::canonicalize(path).ok())
+        .flatten()
+        .map(|p| p.to_string_lossy().into_owned());
+    Folder {
+        path: path.to_owned(),
+        real,
+    }
+}
+
+/// The folders met during one read, each looked up once.
+#[derive(Default)]
+pub(crate) struct Folders(std::collections::HashMap<String, Folder>);
+
+impl Folders {
+    pub(crate) fn of(&mut self, cwd: Option<&str>) -> Option<Folder> {
+        let cwd = cwd?;
+        let found = self
+            .0
+            .entry(cwd.to_owned())
+            .or_insert_with(|| folder_on_disk(cwd));
+        Some(found.clone())
+    }
+}
+
 /// FNV-1a over bytes. Stable on purpose: it is stored in the cursors.
 pub(crate) fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {

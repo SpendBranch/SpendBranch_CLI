@@ -243,7 +243,7 @@ impl<'a> Parser<'a> {
     /// understand the rollout, so the caller must not advance).
     pub fn finish(mut self) -> (ReadResult, Option<Resume>) {
         if self.unknown_format {
-            return (empty(Format::UnsupportedFormat, vec![]), None);
+            return (self.gave_up(vec![]), None);
         }
         let Some(meta) = self.meta.clone() else {
             return (empty(Format::Ok, self.unsupported), None);
@@ -251,7 +251,8 @@ impl<'a> Parser<'a> {
         if (self.token_count_seen && self.records.is_empty() && !self.had_record)
             || !self.totals_agree()
         {
-            return (empty(Format::UnsupportedFormat, self.unsupported), None);
+            let unsupported = std::mem::take(&mut self.unsupported);
+            return (self.gave_up(unsupported), None);
         }
         let mut unsupported = std::mem::take(&mut self.unsupported);
         let (observations, folders, new_keys) = self.observations(&meta, &mut unsupported);
@@ -285,6 +286,14 @@ impl<'a> Parser<'a> {
             format: Format::Ok,
         };
         (result, Some(resume))
+    }
+
+    /// A rollout not understood: no observation, but where it ran is still said.
+    fn gave_up(&self, unsupported: Vec<UnsupportedLine>) -> ReadResult {
+        ReadResult {
+            folder: self.current_folder.clone(),
+            ..empty(Format::UnsupportedFormat, unsupported)
+        }
     }
 
     /// Between two consecutive records with no broken line in between, the step of the running

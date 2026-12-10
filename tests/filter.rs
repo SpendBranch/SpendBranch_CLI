@@ -1,10 +1,11 @@
-//! What a person keeps from leaving this machine: a paused agent. Journeys through the real
-//! readers, with synthetic sessions in the rig's own home.
+//! What a person keeps from leaving this machine: a paused agent and the folder filter.
+//! Journeys through the real readers, with synthetic sessions in the rig's own home.
 use crate::rig;
 
 use rig::{Rig, now_ms, observation};
 use serde_json::{Value, json};
 use spendbranch::contract::{Iso, Source};
+use spendbranch::sources::folders::{Folder, Mode, Rule};
 use std::{
     fs::{self, OpenOptions},
     io::Write,
@@ -194,4 +195,269 @@ fn an_answer_that_arrives_after_a_disable_puts_nothing_back_in_the_buffer() {
     late.observations = vec![observation("codex", "s1", "codex-2", &at(MINUTE))];
     store.commit_read(&late, SpoolLimits::default()).unwrap();
     assert_eq!(store.pending_counts().unwrap(), (0, 0));
+}
+
+// --- the folder filter --------------------------------------------------------------------
+
+const WORK: &str = "/synthetic/work";
+const PERSONAL: &str = "/synthetic/personal";
+
+fn rule(mode: Mode, folders: &[&str]) -> Rule {
+    Rule {
+        mode,
+        folders: folders
+            .iter()
+            .map(|f| Folder {
+                path: f.to_string(),
+                real: None,
+            })
+            .collect(),
+    }
+}
+
+/// Puts the rule in force from `ms_ago` before now.
+fn choose(rig: &Rig, mode: Mode, folders: &[&str], ms_ago: i64) {
+    rig.store()
+        .set_folder_rule(&rule(mode, folders), now_ms() - ms_ago)
+        .unwrap();
+}
+
+/// One answer of each agent in each of: work, a folder under work, personal.
+fn work_and_play(rig: &Rig, ms_ago: i64) {
+    let under = format!("{WORK}/api");
+    let answers = [("w", WORK), ("wsub", under.as_str()), ("p", PERSONAL)];
+    for (i, (name, cwd)) in answers.iter().enumerate() {
+        append(
+            &claude_file(rig, name),
+            &[claude(&format!("claude-{name}"), cwd, ms_ago)],
+        );
+        let thread = format!("thread-{i}");
+        let file = codex_file(rig, &thread);
+        append(&file, &[codex_meta(&thread, cwd)]);
+        append(&file, &codex_turn(&format!("codex-{name}"), 1, ms_ago));
+    }
+}
+
+fn nothing_of(rig: &Rig, banned: &str) {
+    let state = rig.server.state.lock().unwrap();
+    let wire = format!("{:?}{:?}", state.stored, state.stored_coverage);
+    assert!(!wire.contains(banned), "{wire}");
+}
+
+#[test]
+fn only_the_listed_folders_and_what_is_under_them_are_sent() {
+    let rig = Rig::ready();
+    choose(&rig, Mode::Only, &[WORK], 60 * MINUTE);
+    work_and_play(&rig, MINUTE);
+    sync(&rig);
+    assert_eq!(
+        sent(&rig),
+        ["claude-w", "claude-wsub", "codex-w", "codex-wsub"]
+    );
+    assert_eq!(rig.buffered(), 0);
+    nothing_of(&rig, "synthetic/");
+}
+
+#[test]
+fn everything_but_the_listed_folders_is_sent() {
+    let rig = Rig::ready();
+    choose(&rig, Mode::Except, &[PERSONAL], 60 * MINUTE);
+    work_and_play(&rig, MINUTE);
+    sync(&rig);
+    assert_eq!(
+        sent(&rig),
+        ["claude-w", "claude-wsub", "codex-w", "codex-wsub"]
+    );
+}
+
+#[test]
+fn usage_of_no_known_folder_follows_the_mode() {
+    for (mode, expected) in [
+        (Mode::Only, vec![]),
+        (Mode::Except, vec!["claude-nowhere", "codex-nowhere"]),
+    ] {
+        let rig = Rig::ready();
+        choose(&rig, mode, &[WORK], 60 * MINUTE);
+        let mut line = claude("claude-nowhere", "x", MINUTE);
+        line.as_object_mut().unwrap().remove("cwd");
+        append(&claude_file(&rig, "a"), &[line]);
+        let file = codex_file(&rig, "thread-1");
+        let mut meta = codex_meta("thread-1", "x");
+        meta["payload"].as_object_mut().unwrap().remove("cwd");
+        append(&file, &[meta]);
+        append(&file, &codex_turn("codex-nowhere", 1, MINUTE));
+        sync(&rig);
+        assert_eq!(sent(&rig), expected, "{mode:?}");
+    }
+}
+
+#[test]
+fn a_folder_that_is_left_out_leaves_no_trace_in_the_coverage() {
+    let rig = Rig::ready();
+    choose(&rig, Mode::Except, &[PERSONAL], 60 * MINUTE);
+    append(
+        &claude_file(&rig, "p"),
+        &[claude("claude-p", PERSONAL, MINUTE)],
+    );
+    // A file this build cannot read, also in the folder left out: no gap either.
+    let broken: Vec<Value> = (0..3)
+        .map(|_| {
+            let mut line = claude("x", PERSONAL, MINUTE);
+            line["message"]["usage"]["input_tokens"] = json!("not a number");
+            line
+        })
+        .collect();
+    append(&claude_file(&rig, "broken"), &broken);
+    let file = codex_file(&rig, "thread-1");
+    append(&file, &[codex_meta("thread-1", PERSONAL)]);
+    append(&file, &codex_turn("codex-p", 1, MINUTE));
+    sync(&rig);
+    assert!(sent(&rig).is_empty());
+    let coverage = rig.server.state.lock().unwrap().stored_coverage.clone();
+    assert!(coverage.is_empty(), "{coverage:?}");
+    assert_eq!(rig.store().pending_counts().unwrap(), (0, 0));
+}
+
+/// Nothing is authorized for a moment: what is read waits in the buffer.
+fn authorized(rig: &Rig, on: bool) {
+    rig.server.configure(|s| {
+        for source in &mut s.sources {
+            source["state"] = json!(if on { "active" } else { "expired" });
+        }
+    });
+    rig.store().forget_grants().unwrap();
+}
+
+#[test]
+fn leaving_a_folder_out_cleans_the_buffer_and_taking_it_back_does_not_resend() {
+    let rig = Rig::ready();
+    authorized(&rig, false);
+    work_and_play(&rig, MINUTE);
+    sync(&rig);
+    assert_eq!(rig.buffered(), 6);
+
+    choose(&rig, Mode::Except, &[PERSONAL], 0);
+    assert_eq!(rig.buffered(), 4);
+    choose(&rig, Mode::All, &[], 0);
+    authorized(&rig, true);
+    sync(&rig);
+    assert_eq!(
+        sent(&rig),
+        ["claude-w", "claude-wsub", "codex-w", "codex-wsub"]
+    );
+}
+
+#[test]
+fn what_was_done_while_a_folder_was_left_out_is_not_read_when_it_comes_back() {
+    let rig = Rig::ready();
+    choose(&rig, Mode::Except, &[PERSONAL], 60 * MINUTE);
+    // Not read yet when the folder is taken back.
+    work_and_play(&rig, 10 * MINUTE);
+    choose(&rig, Mode::All, &[], 5 * MINUTE);
+    sync(&rig);
+    assert_eq!(
+        sent(&rig),
+        ["claude-w", "claude-wsub", "codex-w", "codex-wsub"]
+    );
+}
+
+#[test]
+fn a_read_that_started_before_the_filter_changed_is_thrown_away_and_done_again() {
+    use spendbranch::infra::store::{Commit, SpoolLimits};
+    use spendbranch::sources::outcome::ReadOutcome;
+    let rig = Rig::ready();
+    let mut store = rig.store();
+    let mut stale = ReadOutcome::empty(Source::Codex, Iso::from_millis(now_ms()).unwrap());
+    stale.observations = vec![observation("codex", "s1", "codex-1", &at(MINUTE))];
+    choose(&rig, Mode::Only, &[WORK], 0);
+    assert_eq!(
+        store.commit_read(&stale, SpoolLimits::default()).unwrap(),
+        Commit::Dropped
+    );
+    assert_eq!(rig.buffered(), 0);
+}
+
+#[test]
+fn folders_are_compared_by_whole_names_the_way_each_system_does() {
+    let takes = |mode, listed: &str, used: &str| {
+        let used = Folder {
+            path: used.into(),
+            real: None,
+        };
+        rule(mode, &[listed]).takes(Some(&used))
+    };
+    let inside = |listed: &str, used: &str| takes(Mode::Only, listed, used);
+    assert!(inside("/home/me/work", "/home/me/work"));
+    assert!(inside("/home/me/work", "/home/me/work/api/src"));
+    assert!(inside("/home/me/work/", "/home/me/work"));
+    assert!(inside("/", "/home/me"));
+    assert!(!inside("/home/me/work", "/home/me/work2"));
+    assert!(!inside("/home/me/work", "/home/me"));
+    assert!(!inside("/home/me/work", "/home/me/work/../play"));
+    // Windows: any case, either slash, the long-path form.
+    assert!(inside(r"C:\Users\Me\Work", r"c:\users\me\work\api"));
+    assert!(inside("C:/Users/Me/Work", r"C:\Users\Me\Work"));
+    assert!(inside(r"C:\Work", r"\\?\C:\Work\api"));
+    assert!(inside(r"C:\", r"C:\Work"));
+    assert!(!inside(r"C:\Work", r"D:\Work"));
+    // WSL: a Windows drive seen from Linux ignores case; both names of the same share.
+    assert!(inside("/mnt/c/Users/Me/Work", "/mnt/c/users/me/work/api"));
+    assert!(inside(
+        r"\\wsl$\Ubuntu\home\me\work",
+        r"\\wsl.localhost\Ubuntu\home\me\work\api"
+    ));
+    if cfg!(not(any(windows, target_os = "macos"))) {
+        assert!(
+            !inside("/home/me/Work", "/home/me/work"),
+            "case matters here"
+        );
+    }
+    // A path that is not absolute is no folder at all: it follows the mode.
+    assert!(takes(Mode::Except, "/home/me", "work"));
+    assert!(!takes(Mode::Only, "/home/me", "work"));
+}
+
+#[test]
+fn a_link_does_not_get_around_the_filter() {
+    let linked = Folder {
+        path: "/home/me/work/shortcut".into(),
+        real: Some("/home/me/personal".into()),
+    };
+    // Only: where it really is decides. Except: either name is enough to leave it out.
+    assert!(!rule(Mode::Only, &["/home/me/work"]).takes(Some(&linked)));
+    assert!(rule(Mode::Only, &["/home/me/personal"]).takes(Some(&linked)));
+    assert!(!rule(Mode::Except, &["/home/me/personal"]).takes(Some(&linked)));
+    assert!(!rule(Mode::Except, &["/home/me/work"]).takes(Some(&linked)));
+}
+
+#[test]
+fn a_real_link_on_disk_is_followed() {
+    let rig = Rig::ready();
+    let home = rig.dir.path();
+    let (personal, link) = (home.join("personal"), home.join("shortcut"));
+    fs::create_dir_all(&personal).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&personal, &link).unwrap();
+    #[cfg(windows)]
+    {
+        // A junction needs no privilege, unlike a symbolic link.
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([&link, &personal])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+    choose(
+        &rig,
+        Mode::Except,
+        &[personal.to_str().unwrap()],
+        60 * MINUTE,
+    );
+    append(
+        &claude_file(&rig, "a"),
+        &[claude("claude-link", link.to_str().unwrap(), MINUTE)],
+    );
+    sync(&rig);
+    assert!(sent(&rig).is_empty());
 }

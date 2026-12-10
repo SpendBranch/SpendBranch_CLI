@@ -2,6 +2,7 @@
 //! This file opens and migrates the database and keeps small facts (`meta`, sources);
 //! what readers leave behind (buffer, cursors, seen keys) is in `reads`.
 mod account;
+mod filter;
 mod outbox;
 mod reads;
 
@@ -137,6 +138,13 @@ const MIGRATIONS: &[&str] = &[
     -- starts from that moment (`skip_before`, unix ms).
     ALTER TABLE source ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE source ADD COLUMN skip_before INTEGER;
+",
+    "
+    -- The folder filter, with every version it had, and the folder each buffered item was made
+    -- in, so a change can clean the buffer. Both stay on this machine: only `payload` is sent.
+    CREATE TABLE folder_rule(id INTEGER PRIMARY KEY, since_ms INTEGER NOT NULL,
+        rule TEXT NOT NULL);
+    ALTER TABLE spool ADD COLUMN folder TEXT;
 ",
 ];
 

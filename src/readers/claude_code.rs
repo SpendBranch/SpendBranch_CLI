@@ -1,6 +1,6 @@
 //! Reads Claude Code transcripts (`<projects>/**/*.jsonl`) incrementally.
 use super::{
-    account, cursor_json, discover,
+    Folders, account, cursor_json, discover,
     git::RepoResolver,
     hold::OpenMessage,
     identity,
@@ -249,6 +249,7 @@ struct Scan<'a> {
     fresh: HashSet<u64>,
     local: Option<account::LocalAccount>,
     repos: RepoResolver,
+    folders: Folders,
     cursors: HashMap<String, String>,
     unsupported: Vec<String>,
     reread: HashSet<String>,
@@ -261,10 +262,14 @@ impl<'a> Scan<'a> {
             config,
             state,
             now,
-            out: ReadOutcome::empty(Source::ClaudeCode, now),
+            out: ReadOutcome {
+                filter_version: state.filter.version(),
+                ..ReadOutcome::empty(Source::ClaudeCode, now)
+            },
             fresh: HashSet::new(),
             local: account::read_local_account(&config.account_file),
             repos: RepoResolver::new(config.home.clone()),
+            folders: Folders::default(),
             cursors: HashMap::new(),
             unsupported: Vec::new(),
             reread: HashSet::new(),
@@ -292,7 +297,10 @@ impl<'a> Scan<'a> {
             Ok(Some(f)) => f,
             Ok(None) => return,
             Err(_) => {
-                if !self.state.unsupported_files.contains(&key) {
+                // Whose it is cannot be told: it follows the mode of the filter.
+                if !self.state.unsupported_files.contains(&key)
+                    && self.state.collects(None, self.now)
+                {
                     self.out.coverage.push(failure_now(
                         Source::ClaudeCode,
                         self.now,
@@ -312,30 +320,46 @@ impl<'a> Scan<'a> {
         let unreadable = result.format == Format::UnsupportedFormat
             || too_many_unsupported(result.unsupported_lines.len(), file.non_empty);
         // What is left out is remembered as read all the same: a forked session copies it.
-        let mut found: Vec<_> = result
-            .observations
-            .into_iter()
-            .zip(result.folders)
-            .collect();
-        found.retain(|(o, _)| {
-            let hash = key_hash(o.external_event_id.as_str());
+        // Left out before anything is made of it: the coverage is worked out from what stays.
+        let mut found = Vec::new();
+        for (observation, cwd) in result.observations.into_iter().zip(result.folders) {
+            let hash = key_hash(observation.external_event_id.as_str());
             self.fresh.insert(hash);
-            self.out.seen.push((hash, o.occurred_at));
-            self.state.collects(o.occurred_at)
-        });
+            self.out.seen.push((hash, observation.occurred_at));
+            let folder = self.folders.of(cwd.as_deref());
+            if self
+                .state
+                .collects(folder.as_ref(), observation.occurred_at)
+            {
+                found.push((observation, folder));
+            }
+        }
         if unreadable {
             self.unsupported.push(key);
-            self.gap(&found.iter().map(|(o, _)| o.occurred_at).collect::<Vec<_>>());
+            if self.takes_any(&result.seen_folders) {
+                self.gap(&found.iter().map(|(o, _)| o.occurred_at).collect::<Vec<_>>());
+            }
         }
         for (mut observation, folder) in found {
             observation.repository = folder
-                .as_deref()
-                .and_then(|f| self.repos.resolve(f))
+                .as_ref()
+                .and_then(|f| self.repos.resolve(&f.path))
                 .and_then(|r| Repository::new(&r));
             with_account(&mut observation, self.local.as_ref());
             self.out.observations.push(observation);
             self.out.folders.push(folder);
         }
+    }
+
+    /// Whether a file that names these folders may be spoken of.
+    fn takes_any(&mut self, cwds: &[String]) -> bool {
+        if cwds.is_empty() {
+            return self.state.collects(None, self.now);
+        }
+        cwds.iter().any(|cwd| {
+            let folder = self.folders.of(Some(cwd));
+            self.state.collects(folder.as_ref(), self.now)
+        })
     }
 
     /// A file that could not be understood: the period it covers is unavailable, not zero.

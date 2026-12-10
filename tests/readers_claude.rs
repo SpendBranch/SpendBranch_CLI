@@ -909,8 +909,6 @@ fn each_answer_is_attributed_to_the_folder_it_was_made_in() {
         repositories,
         ["github.com/acme/portal", "github.com/acme/billing"]
     );
-    assert_eq!(
-        out.folders,
-        [Some(folders[0].clone()), Some(folders[1].clone())]
-    );
+    let used: Vec<_> = out.folders.iter().flatten().map(|f| &f.path).collect();
+    assert_eq!(used, [&folders[0], &folders[1]]);
 }

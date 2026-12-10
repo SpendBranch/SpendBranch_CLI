@@ -117,14 +117,16 @@ impl Store {
             for id in &change.remove_items {
                 delete.execute([id])?;
             }
-            // Put back after the end, in the order they had, keeping how old they are.
-            let mut insert =
-                tx.prepare_cached("INSERT INTO spool(payload, queued_at) VALUES(?1, ?2)")?;
+            // Put back after the end, in the order they had, keeping how old they are and
+            // their folder. One gone already (`disable` or a folder left out while it was on
+            // its way) copies nothing and stays gone.
+            let mut copy = tx.prepare_cached(
+                "INSERT INTO spool(payload, queued_at, folder)
+                 SELECT payload, queued_at, folder FROM spool WHERE id = ?1",
+            )?;
             for item in &change.requeue {
-                // Gone already (`disable` was typed while it was on its way): it stays gone.
-                if delete.execute([item.id])? == 1 {
-                    insert.execute(params![item.payload, item.queued_at])?;
-                }
+                copy.execute([item.id])?;
+                delete.execute([item.id])?;
             }
             let mut delete = tx.prepare_cached("DELETE FROM pending_coverage WHERE id = ?1")?;
             for id in &change.remove_coverage {

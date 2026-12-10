@@ -1,0 +1,79 @@
+//! The folder filter in `state.db`: every version of the rule, and the cleaning of the buffer
+//! when it changes.
+use super::{Result, Store};
+use crate::sources::folders::{Filter, Folder, Rule};
+use rusqlite::{Connection, TransactionBehavior, params};
+
+/// Changes with every change of the rule; 0 while the person never chose.
+pub(super) fn version(conn: &Connection) -> Result<i64> {
+    Ok(
+        conn.query_row("SELECT COALESCE(MAX(id), 0) FROM folder_rule", [], |r| {
+            r.get(0)
+        })?,
+    )
+}
+
+impl Store {
+    pub fn folder_filter(&self) -> Result<Filter> {
+        let mut query = self
+            .conn
+            .prepare_cached("SELECT id, since_ms, rule FROM folder_rule ORDER BY id")?;
+        let rows = query.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        let (mut revisions, mut version) = (Vec::new(), 0);
+        for row in rows {
+            let (id, since, text) = row?;
+            // A rule that cannot be read stops everything: guessing could send what the
+            // person left out.
+            revisions.push((since, serde_json::from_str::<Rule>(&text)?));
+            version = id;
+        }
+        Ok(Filter::new(revisions, version))
+    }
+
+    /// Puts `rule` in force from `since_ms` and, in the same transaction, takes out of the
+    /// buffer what it leaves out. Returns how many observations were dropped.
+    pub fn set_folder_rule(&mut self, rule: &Rule, since_ms: i64) -> Result<u64> {
+        let text = serde_json::to_string(rule)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT INTO folder_rule(since_ms, rule) VALUES(?1, ?2)",
+            params![since_ms, text],
+        )?;
+        let mut dropped = Vec::new();
+        {
+            let mut query = tx.prepare("SELECT id, folder FROM spool")?;
+            let rows = query.query_map([], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?))
+            })?;
+            for row in rows {
+                let (id, folder) = row?;
+                let folder: Option<Folder> = folder.and_then(|f| serde_json::from_str(&f).ok());
+                if !rule.takes(folder.as_ref()) {
+                    dropped.push(id);
+                }
+            }
+        }
+        for id in &dropped {
+            tx.execute("DELETE FROM spool WHERE id = ?1", [id])?;
+        }
+        // A waiting report may carry the hours of what is now left out. A full buffer is
+        // about no folder, so that gap stays.
+        if rule.filters() {
+            tx.execute(
+                "DELETE FROM pending_coverage
+                 WHERE json_extract(payload, '$.reason') IS NOT 'buffer_full'",
+                [],
+            )?;
+        }
+        tx.commit()?;
+        Ok(dropped.len() as u64)
+    }
+}
