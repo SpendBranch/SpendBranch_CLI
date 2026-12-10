@@ -2,7 +2,16 @@
 use super::{Result, Store};
 use crate::contract::Source;
 use crate::sources::outcome::SourceFacts;
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+
+pub(super) fn paused(conn: &Connection, source: &str) -> Result<bool> {
+    let found: Option<bool> = conn
+        .query_row("SELECT paused FROM source WHERE name = ?1", [source], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    Ok(found.unwrap_or(false))
+}
 
 impl Store {
     pub fn meta_delete(&self, key: &str) -> Result<()> {
@@ -11,14 +20,31 @@ impl Store {
         Ok(())
     }
 
-    /// Turns collection off for a source. The cursor stays, so turning it on again does not
-    /// read the same files from the start.
-    pub fn disable_source(&self, source: Source) -> Result<()> {
-        self.conn.execute(
-            "UPDATE source SET enabled_since = NULL WHERE name = ?1",
+    /// Pauses a source, in one transaction: collection goes off and what was waiting to be
+    /// sent is dropped. The cursor stays, so turning it on again does not read the same files
+    /// from the start.
+    pub fn pause_source(&mut self, source: Source) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT INTO source(name, paused) VALUES(?1, 1)
+             ON CONFLICT(name) DO UPDATE SET enabled_since = NULL, paused = 1",
             [source.name()],
         )?;
+        for table in ["spool", "pending_coverage"] {
+            tx.execute(
+                &format!("DELETE FROM {table} WHERE json_extract(payload, '$.source') = ?1"),
+                [source.name()],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
+    }
+
+    /// Whether the person turned this source off, and has not turned it on since.
+    pub fn is_paused(&self, source: Source) -> Result<bool> {
+        paused(&self.conn, source.name())
     }
 
     pub fn disable_all_sources(&self) -> Result<()> {

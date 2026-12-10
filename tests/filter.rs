@@ -1,0 +1,826 @@
+//! What a person keeps from leaving this machine: a paused agent and the folder filter.
+//! Journeys through the real readers, with synthetic sessions in the rig's own home.
+use crate::rig;
+
+use rig::{Rig, now_ms, observation};
+use serde_json::{Value, json};
+use spendbranch::cli::messages as m;
+use spendbranch::contract::{Iso, Source};
+use spendbranch::readers::named_folder;
+use spendbranch::sources::folders::{Folder, Mode, Rule};
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
+
+const MINUTE: i64 = 60_000;
+
+/// The time `ms_ago` before now (negative: after now).
+fn at(ms_ago: i64) -> String {
+    Iso::from_millis(now_ms() - ms_ago).unwrap().to_string()
+}
+
+/// Adds lines to a session file, which then looks settled (written an hour ago).
+fn append(path: &PathBuf, lines: &[Value]) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
+    for line in lines {
+        writeln!(file, "{line}").unwrap();
+    }
+    file.set_modified(SystemTime::now() - Duration::from_secs(3600))
+        .unwrap();
+}
+
+/// One Claude Code answer, made in `cwd`.
+fn claude(request: &str, cwd: &str, ms_ago: i64) -> Value {
+    json!({
+        "type": "assistant", "sessionId": "sess-1", "requestId": request, "timestamp": at(ms_ago),
+        "version": "2.1.300", "cwd": cwd,
+        "message": {"id": format!("m_{request}"), "model": "claude-test-1",
+            "usage": {"input_tokens": 10, "output_tokens": 5,
+                      "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}}
+    })
+}
+
+fn claude_file(rig: &Rig, name: &str) -> PathBuf {
+    rig.dir
+        .path()
+        .join(".claude/projects/p")
+        .join(format!("{name}.jsonl"))
+}
+
+fn codex_file(rig: &Rig, thread: &str) -> PathBuf {
+    rig.dir
+        .path()
+        .join(".codex/sessions/2026")
+        .join(format!("rollout-{thread}.jsonl"))
+}
+
+/// The first line of a Codex rollout, started in `cwd`.
+fn codex_meta(thread: &str, cwd: &str) -> Value {
+    json!({"timestamp": at(60 * MINUTE), "type": "session_meta", "ordinal": 0,
+        "payload": {"id": thread, "cli_version": "0.160.0", "cwd": cwd}})
+}
+
+/// One Codex turn with its answer, at `ordinal` and `ordinal + 1`.
+fn codex_turn(response: &str, ordinal: u64, ms_ago: i64) -> [Value; 2] {
+    let usage = json!({"input_tokens": 100, "cached_input_tokens": 0, "cache_write_input_tokens": 0,
+        "output_tokens": 20, "reasoning_output_tokens": 0, "total_tokens": 120});
+    [
+        json!({"timestamp": at(ms_ago), "type": "turn_context", "ordinal": ordinal,
+            "payload": {"turn_id": format!("turn-{response}"), "model": "gpt-test-1"}}),
+        json!({"timestamp": at(ms_ago), "type": "token_usage_record", "ordinal": ordinal + 1,
+            "payload": {"turn_id": format!("turn-{response}"), "response_id": response, "usage": usage}}),
+    ]
+}
+
+/// The ids of the events the server stored, sorted.
+fn sent(rig: &Rig) -> Vec<String> {
+    let mut ids: Vec<String> = rig
+        .server
+        .state
+        .lock()
+        .unwrap()
+        .stored
+        .iter()
+        .map(|o| o["externalEventId"].as_str().unwrap().to_owned())
+        .collect();
+    ids.sort();
+    ids
+}
+
+fn sync(rig: &Rig) {
+    let out = rig.run(&["sync"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+}
+
+// --- disable is a real pause -------------------------------------------------------------
+
+#[test]
+fn disable_drops_what_was_waiting_so_no_later_sync_sends_it() {
+    let rig = Rig::ready();
+    rig.buffer(
+        now_ms(),
+        vec![
+            observation("codex", "s1", "codex-1", &at(MINUTE)),
+            observation("claude_code", "s2", "claude-1", &at(MINUTE)),
+        ],
+    );
+    let gap = spendbranch::sources::coverage::failure_now(
+        Source::Codex,
+        Iso::from_millis(now_ms()).unwrap(),
+        spendbranch::contract::GapReason::AdapterError,
+    );
+    rig.store().add_pending_coverage(&[gap]).unwrap();
+
+    assert_eq!(rig.run(&["disable", "codex"]).code, 0);
+    assert_eq!(rig.store().pending_counts().unwrap(), (1, 0));
+    sync(&rig);
+    assert_eq!(sent(&rig), ["claude-1"]);
+}
+
+#[test]
+fn turning_an_agent_on_again_never_reads_what_happened_before_that() {
+    let rig = Rig::ready();
+    let codex = codex_file(&rig, "thread-1");
+    append(&codex, &[codex_meta("thread-1", "/synthetic/work")]);
+    // Used before `disable` and never read, then used while off.
+    append(&codex, &codex_turn("codex-before", 1, 30 * MINUTE));
+    append(
+        &claude_file(&rig, "a"),
+        &[claude("claude-before", "/synthetic/work", 30 * MINUTE)],
+    );
+    for agent in ["codex", "claude-code"] {
+        assert_eq!(rig.run(&["disable", agent]).code, 0);
+    }
+    append(&codex, &codex_turn("codex-off", 3, 20 * MINUTE));
+    append(
+        &claude_file(&rig, "a"),
+        &[claude("claude-off", "/synthetic/work", 20 * MINUTE)],
+    );
+    for agent in ["codex", "claude-code"] {
+        assert_eq!(rig.run(&["enable", agent]).code, 0);
+    }
+    append(&codex, &codex_turn("codex-after", 5, 0));
+    append(
+        &claude_file(&rig, "a"),
+        &[claude("claude-after", "/synthetic/work", 0)],
+    );
+    // A forked session copies the history into a new file.
+    append(
+        &claude_file(&rig, "fork"),
+        &[claude("claude-off", "/synthetic/work", 20 * MINUTE)],
+    );
+
+    std::thread::sleep(Duration::from_millis(20)); // the read comes after the events
+    sync(&rig);
+    assert_eq!(sent(&rig), ["claude-after", "codex-after"]);
+    // Coverage never says the paused time was observed.
+    let coverage = rig.server.state.lock().unwrap().stored_coverage.clone();
+    assert!(!coverage.is_empty());
+    let floor = at(MINUTE);
+    for report in coverage {
+        assert!(
+            report["from"].as_str().unwrap() > floor.as_str(),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn an_answer_that_arrives_after_a_disable_puts_nothing_back_in_the_buffer() {
+    use spendbranch::infra::store::{Change, SpoolLimits};
+    use spendbranch::sources::outcome::ReadOutcome;
+    let rig = Rig::ready();
+    rig.buffer(
+        now_ms(),
+        vec![observation("codex", "s1", "codex-1", &at(MINUTE))],
+    );
+    let mut store = rig.store();
+    let held = store.queued(&["codex"], i64::MAX, 10).unwrap();
+    assert_eq!(rig.run(&["disable", "codex"]).code, 0);
+    // The batch in flight is told to try again...
+    store
+        .apply(&Change {
+            requeue: held,
+            ..Change::default()
+        })
+        .unwrap();
+    // ...and a read that was going on when `disable` was typed finishes.
+    let mut late = ReadOutcome::empty(Source::Codex, Iso::from_millis(now_ms()).unwrap());
+    late.observations = vec![observation("codex", "s1", "codex-2", &at(MINUTE))];
+    store.commit_read(&late, SpoolLimits::default()).unwrap();
+    assert_eq!(store.pending_counts().unwrap(), (0, 0));
+}
+
+// --- the folder filter --------------------------------------------------------------------
+
+const WORK: &str = "/synthetic/work";
+const PERSONAL: &str = "/synthetic/personal";
+
+fn rule(mode: Mode, folders: &[&str]) -> Rule {
+    Rule {
+        mode,
+        folders: folders
+            .iter()
+            .map(|f| Folder {
+                path: f.to_string(),
+                real: None,
+            })
+            .collect(),
+    }
+}
+
+/// Puts the rule in force from `ms_ago` before now.
+fn choose(rig: &Rig, mode: Mode, folders: &[&str], ms_ago: i64) {
+    rig.store()
+        .set_folder_rule(&rule(mode, folders), now_ms() - ms_ago)
+        .unwrap();
+}
+
+/// One answer of each agent in each of: work, a folder under work, personal.
+fn work_and_play(rig: &Rig, ms_ago: i64) {
+    let under = format!("{WORK}/api");
+    let answers = [("w", WORK), ("wsub", under.as_str()), ("p", PERSONAL)];
+    for (i, (name, cwd)) in answers.iter().enumerate() {
+        append(
+            &claude_file(rig, name),
+            &[claude(&format!("claude-{name}"), cwd, ms_ago)],
+        );
+        let thread = format!("thread-{i}");
+        let file = codex_file(rig, &thread);
+        append(&file, &[codex_meta(&thread, cwd)]);
+        append(&file, &codex_turn(&format!("codex-{name}"), 1, ms_ago));
+    }
+}
+
+fn nothing_of(rig: &Rig, banned: &str) {
+    let state = rig.server.state.lock().unwrap();
+    let wire = format!("{:?}{:?}", state.stored, state.stored_coverage);
+    assert!(!wire.contains(banned), "{wire}");
+}
+
+#[test]
+fn only_the_listed_folders_and_what_is_under_them_are_sent() {
+    let rig = Rig::ready();
+    choose(&rig, Mode::Only, &[WORK], 60 * MINUTE);
+    work_and_play(&rig, MINUTE);
+    sync(&rig);
+    assert_eq!(
+        sent(&rig),
+        ["claude-w", "claude-wsub", "codex-w", "codex-wsub"]
+    );
+    assert_eq!(rig.buffered(), 0);
+    nothing_of(&rig, "synthetic/");
+}
+
+#[test]
+fn everything_but_the_listed_folders_is_sent() {
+    let rig = Rig::ready();
+    choose(&rig, Mode::Except, &[PERSONAL], 60 * MINUTE);
+    work_and_play(&rig, MINUTE);
+    sync(&rig);
+    assert_eq!(
+        sent(&rig),
+        ["claude-w", "claude-wsub", "codex-w", "codex-wsub"]
+    );
+}
+
+#[test]
+fn usage_of_no_known_folder_follows_the_mode() {
+    for (mode, expected) in [
+        (Mode::Only, vec![]),
+        (Mode::Except, vec!["claude-nowhere", "codex-nowhere"]),
+    ] {
+        let rig = Rig::ready();
+        choose(&rig, mode, &[WORK], 60 * MINUTE);
+        let mut line = claude("claude-nowhere", "x", MINUTE);
+        line.as_object_mut().unwrap().remove("cwd");
+        append(&claude_file(&rig, "a"), &[line]);
+        let file = codex_file(&rig, "thread-1");
+        let mut meta = codex_meta("thread-1", "x");
+        meta["payload"].as_object_mut().unwrap().remove("cwd");
+        append(&file, &[meta]);
+        append(&file, &codex_turn("codex-nowhere", 1, MINUTE));
+        sync(&rig);
+        assert_eq!(sent(&rig), expected, "{mode:?}");
+    }
+}
+
+#[test]
+fn a_folder_that_is_left_out_leaves_no_trace_in_the_coverage() {
+    let rig = Rig::ready();
+    choose(&rig, Mode::Except, &[PERSONAL], 60 * MINUTE);
+    append(
+        &claude_file(&rig, "p"),
+        &[claude("claude-p", PERSONAL, MINUTE)],
+    );
+    // A file this build cannot read, also in the folder left out: no gap either.
+    let broken: Vec<Value> = (0..3)
+        .map(|_| {
+            let mut line = claude("x", PERSONAL, MINUTE);
+            line["message"]["usage"]["input_tokens"] = json!("not a number");
+            line
+        })
+        .collect();
+    append(&claude_file(&rig, "broken"), &broken);
+    let file = codex_file(&rig, "thread-1");
+    append(&file, &[codex_meta("thread-1", PERSONAL)]);
+    append(&file, &codex_turn("codex-p", 1, MINUTE));
+    sync(&rig);
+    assert!(sent(&rig).is_empty());
+    let coverage = rig.server.state.lock().unwrap().stored_coverage.clone();
+    assert!(coverage.is_empty(), "{coverage:?}");
+    assert_eq!(rig.store().pending_counts().unwrap(), (0, 0));
+}
+
+/// Nothing is authorized for a moment: what is read waits in the buffer.
+fn authorized(rig: &Rig, on: bool) {
+    rig.server.configure(|s| {
+        for source in &mut s.sources {
+            source["state"] = json!(if on { "active" } else { "expired" });
+        }
+    });
+    rig.store().forget_grants().unwrap();
+}
+
+#[test]
+fn leaving_a_folder_out_cleans_the_buffer_and_taking_it_back_does_not_resend() {
+    let rig = Rig::ready();
+    authorized(&rig, false);
+    work_and_play(&rig, MINUTE);
+    sync(&rig);
+    assert_eq!(rig.buffered(), 6);
+
+    choose(&rig, Mode::Except, &[PERSONAL], 0);
+    assert_eq!(rig.buffered(), 4);
+    choose(&rig, Mode::All, &[], 0);
+    authorized(&rig, true);
+    sync(&rig);
+    assert_eq!(
+        sent(&rig),
+        ["claude-w", "claude-wsub", "codex-w", "codex-wsub"]
+    );
+}
+
+#[test]
+fn what_was_done_while_a_folder_was_left_out_is_not_read_when_it_comes_back() {
+    let rig = Rig::ready();
+    choose(&rig, Mode::Except, &[PERSONAL], 60 * MINUTE);
+    // Not read yet when the folder is taken back.
+    work_and_play(&rig, 10 * MINUTE);
+    choose(&rig, Mode::All, &[], 5 * MINUTE);
+    sync(&rig);
+    assert_eq!(
+        sent(&rig),
+        ["claude-w", "claude-wsub", "codex-w", "codex-wsub"]
+    );
+}
+
+#[test]
+fn a_read_that_started_before_the_filter_changed_is_thrown_away_and_done_again() {
+    use spendbranch::infra::store::{Commit, SpoolLimits};
+    use spendbranch::sources::outcome::ReadOutcome;
+    let rig = Rig::ready();
+    let mut store = rig.store();
+    let mut stale = ReadOutcome::empty(Source::Codex, Iso::from_millis(now_ms()).unwrap());
+    stale.observations = vec![observation("codex", "s1", "codex-1", &at(MINUTE))];
+    choose(&rig, Mode::Only, &[WORK], 0);
+    assert_eq!(
+        store.commit_read(&stale, SpoolLimits::default()).unwrap(),
+        Commit::Dropped
+    );
+    assert_eq!(rig.buffered(), 0);
+}
+
+#[test]
+fn folders_are_compared_by_whole_names_the_way_each_system_does() {
+    let takes = |mode, listed: &str, used: &str| {
+        let used = Folder {
+            path: used.into(),
+            real: None,
+        };
+        rule(mode, &[listed]).takes(Some(&used))
+    };
+    let inside = |listed: &str, used: &str| takes(Mode::Only, listed, used);
+    assert!(inside("/home/me/work", "/home/me/work"));
+    assert!(inside("/home/me/work", "/home/me/work/api/src"));
+    assert!(inside("/home/me/work/", "/home/me/work"));
+    assert!(inside("/", "/home/me"));
+    assert!(!inside("/home/me/work", "/home/me/work2"));
+    assert!(!inside("/home/me/work", "/home/me"));
+    assert!(!inside("/home/me/work", "/home/me/work/../play"));
+    // Windows: any case, either slash, the long-path form.
+    assert!(inside(r"C:\Users\Me\Work", r"c:\users\me\work\api"));
+    assert!(inside("C:/Users/Me/Work", r"C:\Users\Me\Work"));
+    assert!(inside(r"C:\Work", r"\\?\C:\Work\api"));
+    assert!(inside(r"C:\", r"C:\Work"));
+    assert!(!inside(r"C:\Work", r"D:\Work"));
+    // WSL: a Windows drive seen from Linux ignores case; both names of the same share.
+    assert!(inside("/mnt/c/Users/Me/Work", "/mnt/c/users/me/work/api"));
+    assert!(inside(
+        r"\\wsl$\Ubuntu\home\me\work",
+        r"\\wsl.localhost\Ubuntu\home\me\work\api"
+    ));
+    if cfg!(not(any(windows, target_os = "macos"))) {
+        assert!(
+            !inside("/home/me/Work", "/home/me/work"),
+            "case matters here"
+        );
+    }
+    // A path that is not absolute is no folder at all: it follows the mode.
+    assert!(takes(Mode::Except, "/home/me", "work"));
+    assert!(!takes(Mode::Only, "/home/me", "work"));
+}
+
+#[test]
+fn a_link_does_not_get_around_the_filter() {
+    let linked = Folder {
+        path: "/home/me/work/shortcut".into(),
+        real: Some("/home/me/personal".into()),
+    };
+    // Only: where it really is decides. Except: either name is enough to leave it out.
+    assert!(!rule(Mode::Only, &["/home/me/work"]).takes(Some(&linked)));
+    assert!(rule(Mode::Only, &["/home/me/personal"]).takes(Some(&linked)));
+    assert!(!rule(Mode::Except, &["/home/me/personal"]).takes(Some(&linked)));
+    assert!(!rule(Mode::Except, &["/home/me/work"]).takes(Some(&linked)));
+}
+
+#[test]
+fn a_real_link_on_disk_is_followed() {
+    let rig = Rig::ready();
+    let home = rig.dir.path();
+    let (personal, link) = (home.join("personal"), home.join("shortcut"));
+    fs::create_dir_all(&personal).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&personal, &link).unwrap();
+    #[cfg(windows)]
+    {
+        // A junction needs no privilege, unlike a symbolic link.
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([&link, &personal])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+    // Named as the program names it, with where it really is: a temp folder can itself be
+    // reached by two names (a link on macOS, a short name on Windows).
+    let chosen = Rule {
+        mode: Mode::Except,
+        folders: vec![named_folder(personal.to_str().unwrap(), None).0],
+    };
+    rig.store()
+        .set_folder_rule(&chosen, now_ms() - 60 * MINUTE)
+        .unwrap();
+    append(
+        &claude_file(&rig, "a"),
+        &[claude("claude-link", link.to_str().unwrap(), MINUTE)],
+    );
+    sync(&rig);
+    assert!(sent(&rig).is_empty());
+}
+
+// --- choosing: `setup`, `projects`, `status` -----------------------------------------------
+
+/// A folder in the rig's own home, as the person would type it in full.
+fn folder(rig: &Rig, name: &str) -> String {
+    let path = rig.dir.path().join(name);
+    fs::create_dir_all(&path).unwrap();
+    path.to_str().unwrap().to_owned()
+}
+
+/// The rule in force: its mode and the folders as they were named.
+fn chosen(rig: &Rig) -> Option<(Mode, Vec<String>)> {
+    let filter = rig.store().folder_filter().unwrap();
+    filter
+        .current()
+        .map(|r| (r.mode, r.folders.iter().map(|f| f.path.clone()).collect()))
+}
+
+/// A device not yet set up, with Claude Code installed.
+fn fresh() -> Rig {
+    let rig = Rig::new();
+    rig::authorize(&rig);
+    folder(&rig, ".claude");
+    rig
+}
+
+#[test]
+fn setup_on_a_terminal_asks_which_folders_and_only_those_are_collected() {
+    let rig = fresh();
+    let (work, play) = (folder(&rig, "work"), folder(&rig, "play"));
+    let typed = format!("y\n1\n{work}\n\n");
+    let out = rig.run_with(&["setup"], &typed, true, &[]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(out.text.contains("only 1 folder"), "{}", out.text);
+    assert_eq!(chosen(&rig), Some((Mode::Only, vec![work.clone()])));
+
+    append(&claude_file(&rig, "w"), &[claude("claude-w", &work, 0)]);
+    append(&claude_file(&rig, "p"), &[claude("claude-p", &play, 0)]);
+    std::thread::sleep(Duration::from_millis(20));
+    sync(&rig);
+    assert_eq!(sent(&rig), ["claude-w"]);
+}
+
+#[test]
+fn enter_collects_everything_and_the_question_is_not_asked_again() {
+    let rig = fresh();
+    let out = rig.run_with(&["setup"], "y\n\n", true, &[]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(out.text.contains("all folders"), "{}", out.text);
+    assert_eq!(chosen(&rig), Some((Mode::All, vec![])));
+
+    let again = rig.run_with(&["setup"], "1\n", true, &[]);
+    assert!(!again.text.contains(m::FOLDERS_CHOOSE), "{}", again.text);
+    assert_eq!(chosen(&rig), Some((Mode::All, vec![])));
+}
+
+#[test]
+fn without_a_terminal_setup_collects_everything_says_so_and_asks_later() {
+    let rig = fresh();
+    let out = rig.run(&["setup"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(out.text.contains(m::FOLDERS_NOT_ASKED), "{}", out.text);
+    assert!(!out.text.contains(m::FOLDERS_CHOOSE), "{}", out.text);
+    assert_eq!(chosen(&rig), None);
+
+    let on_a_terminal = rig.run_with(&["setup"], "2\n\n", true, &[]);
+    assert!(
+        on_a_terminal.text.contains(m::FOLDERS_CHOOSE),
+        "{}",
+        on_a_terminal.text
+    );
+    assert_eq!(chosen(&rig), Some((Mode::All, vec![])));
+}
+
+#[test]
+fn a_wrong_answer_or_a_folder_that_is_not_there_is_asked_again() {
+    let rig = fresh();
+    let play = folder(&rig, "play");
+    // `~` is the home, and quotes come with a folder dragged into the window.
+    let typed = "y\nnope\n2\n~/not-there\n\"~/play\"\n\n";
+    let out = rig.run_with(&["setup"], typed, true, &[]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(out.text.contains("all but 1 folder"), "{}", out.text);
+    // The full path, not what was typed (it can hold a `~` of its own: a Windows short name).
+    assert_eq!(chosen(&rig), Some((Mode::Except, vec![play])));
+}
+
+fn projects(rig: &Rig, args: &[&str]) -> rig::Out {
+    let mut all = vec!["projects"];
+    all.extend_from_slice(args);
+    rig.run(&all)
+}
+
+#[test]
+fn projects_shows_and_changes_the_filter() {
+    let rig = Rig::ready();
+    let (work, play) = (folder(&rig, "work"), folder(&rig, "play"));
+    let api = folder(&rig, "work/api");
+    let ok = |args: &[&str]| {
+        let out = projects(&rig, args);
+        assert_eq!(out.code, 0, "{args:?}: {}", out.text);
+        out.text
+    };
+    assert!(ok(&[]).contains("every folder"));
+
+    assert!(ok(&["exclude", &play]).contains(&play));
+    assert_eq!(chosen(&rig), Some((Mode::Except, vec![play.clone()])));
+    ok(&["include", &play]);
+    assert_eq!(chosen(&rig), Some((Mode::All, vec![])));
+
+    ok(&["only", &work, &api]);
+    assert_eq!(chosen(&rig), Some((Mode::Only, vec![work.clone()])));
+    // A folder under a listed one cannot be left out on its own.
+    let under = projects(&rig, &["exclude", &api]);
+    assert_eq!(under.code, 1, "{}", under.text);
+    assert_eq!(chosen(&rig), Some((Mode::Only, vec![work.clone()])));
+    ok(&["include", &play]);
+    assert_eq!(
+        chosen(&rig),
+        Some((Mode::Only, vec![work.clone(), play.clone()]))
+    );
+    // A folder that was deleted can still be taken off the list.
+    fs::remove_dir(&play).unwrap();
+    ok(&["exclude", &play]);
+    assert_eq!(chosen(&rig), Some((Mode::Only, vec![work.clone()])));
+    // The last one off leaves nothing collected, never everything.
+    assert!(ok(&["exclude", &work]).contains("nothing is collected"));
+    assert_eq!(chosen(&rig), Some((Mode::Only, vec![])));
+
+    ok(&["all"]);
+    assert_eq!(chosen(&rig), Some((Mode::All, vec![])));
+    ok(&["except", &work]);
+    assert_eq!(chosen(&rig), Some((Mode::Except, vec![work.clone()])));
+}
+
+#[test]
+fn projects_refuses_what_it_cannot_do_and_changes_nothing() {
+    let rig = Rig::ready();
+    let missing = rig.dir.path().join("typo").to_str().unwrap().to_owned();
+    for args in [
+        ["only", missing.as_str()],
+        ["except", missing.as_str()],
+        ["exclude", missing.as_str()],
+    ] {
+        let out = projects(&rig, &args);
+        assert_eq!(out.code, 1, "{args:?}: {}", out.text);
+    }
+    for args in [
+        &["only"][..],
+        &["except"],
+        &["include"],
+        &["exclude"],
+        &["all", "x"],
+        &["forget"],
+    ] {
+        let out = projects(&rig, args);
+        assert_eq!(out.code, 2, "{args:?}: {}", out.text);
+        assert!(out.text.contains(m::USAGE_PROJECTS), "{}", out.text);
+    }
+    assert_eq!(chosen(&rig), None);
+}
+
+#[test]
+fn changing_the_filter_says_what_left_the_buffer() {
+    let rig = Rig::ready();
+    authorized(&rig, false);
+    let play = folder(&rig, "play");
+    append(
+        &claude_file(&rig, "p"),
+        &[claude("claude-p", &play, MINUTE)],
+    );
+    sync(&rig);
+    assert_eq!(rig.buffered(), 1);
+    let out = projects(&rig, &["exclude", &play]);
+    assert!(out.text.contains("1 item"), "{}", out.text);
+    assert_eq!(rig.buffered(), 0);
+}
+
+#[test]
+fn a_long_folder_keeps_its_end_and_the_status_box_closes() {
+    let rig = Rig::ready();
+    let long = folder(&rig, &format!("{}/the-last-name", "a-long-name/".repeat(8)));
+    assert_eq!(projects(&rig, &["exclude", &long]).code, 0);
+    let out = rig.run_with(&["status"], "", true, &[]);
+    assert!(out.text.contains("the-last-name"), "{}", out.text);
+    for line in out.text.lines().filter(|l| l.contains('│')) {
+        assert_eq!(line.chars().count(), 80, "{line}");
+    }
+}
+
+#[test]
+fn status_shows_the_folders_here_and_what_runs_unattended_never_names_them() {
+    let rig = Rig::ready();
+    let play = folder(&rig, "play-secret-name");
+    assert!(rig.run(&["status"]).text.contains("all folders"));
+    assert_eq!(projects(&rig, &["exclude", &play]).code, 0);
+    let status = rig.run(&["status"]);
+    assert!(status.text.contains("all but 1 folder"), "{}", status.text);
+    assert!(status.text.contains("play-secret-name"), "{}", status.text);
+
+    append(&claude_file(&rig, "p"), &[claude("claude-p", &play, 0)]);
+    std::thread::sleep(Duration::from_millis(20));
+    for args in [&["sync"][..], &["setup"], &["hook", "codex", "Stop"]] {
+        let out = rig.run(args);
+        assert!(!out.text.contains("play-secret-name"), "{}", out.text);
+    }
+    nothing_of(&rig, "play-secret-name");
+}
+
+// --- `sync --dry-run` and the hook -----------------------------------------------------------
+
+/// The upload bodies a dry run printed.
+fn bodies(text: &str) -> Vec<Value> {
+    text.lines()
+        .filter(|l| l.starts_with('{'))
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+/// The event ids in those bodies, sorted.
+fn would_send(text: &str) -> Vec<String> {
+    let mut ids: Vec<String> = bodies(text)
+        .iter()
+        .flat_map(|b| b["observations"].as_array().cloned().unwrap_or_default())
+        .map(|o| o["externalEventId"].as_str().unwrap().to_owned())
+        .collect();
+    ids.sort();
+    ids
+}
+
+fn dry_run(rig: &Rig) -> rig::Out {
+    let out = rig.run(&["sync", "--dry-run"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    out
+}
+
+const WORK_IDS: [&str; 4] = ["claude-w", "claude-wsub", "codex-w", "codex-wsub"];
+
+#[test]
+fn a_dry_run_shows_the_uploads_and_sends_and_changes_nothing() {
+    let rig = Rig::ready();
+    choose(&rig, Mode::Except, &[PERSONAL], 60 * MINUTE);
+    work_and_play(&rig, MINUTE);
+    let requests = rig.paths_seen().len();
+
+    let out = dry_run(&rig);
+    assert_eq!(would_send(&out.text), WORK_IDS);
+    assert!(out.text.contains("Nothing was sent"), "{}", out.text);
+    assert!(!out.text.contains("synthetic/"), "{}", out.text);
+    let schema = Path::new(env!("CARGO_MANIFEST_DIR")).join("schema/ingest-v1.json");
+    let schema = serde_json::from_str(&fs::read_to_string(schema).unwrap()).unwrap();
+    let schema = jsonschema::validator_for(&schema).unwrap();
+    for body in bodies(&out.text) {
+        assert!(schema.is_valid(&body), "{body}");
+    }
+    assert_eq!(rig.paths_seen().len(), requests, "the server is not asked");
+    assert_eq!(rig.buffered(), 0);
+    assert_eq!(rig.sync_state("lastSyncAttemptAt"), None);
+
+    // A second one says the same, and the real run sends exactly that.
+    assert_eq!(would_send(&dry_run(&rig).text), WORK_IDS);
+    sync(&rig);
+    assert_eq!(sent(&rig), WORK_IDS);
+}
+
+#[test]
+fn a_dry_run_includes_what_already_waits_in_the_buffer() {
+    let rig = Rig::ready();
+    rig.buffer(
+        now_ms(),
+        vec![observation("codex", "s1", "codex-1", &at(MINUTE))],
+    );
+    assert_eq!(would_send(&dry_run(&rig).text), ["codex-1"]);
+    assert_eq!(rig.buffered(), 1);
+}
+
+#[test]
+fn a_dry_run_uses_the_last_authorization_saved_here_and_says_so() {
+    let rig = Rig::ready();
+    work_and_play(&rig, MINUTE);
+    let out = dry_run(&rig);
+    assert!(
+        out.text.contains("answer from less than an hour ago"),
+        "{}",
+        out.text
+    );
+
+    rig.store().sync_delete(&["lastAuthorization"]).unwrap();
+    let out = dry_run(&rig);
+    assert!(
+        out.text.contains(m::DRY_RUN_NO_AUTHORIZATION),
+        "{}",
+        out.text
+    );
+    assert_eq!(would_send(&out.text).len(), 6);
+
+    // The company authorizes Claude Code alone, from now on.
+    rig.server.configure(|s| {
+        s.sources.retain(|x| x["source"] == "claude_code");
+        s.sources[0]["windowStart"] = json!(at(0));
+    });
+    append(
+        &claude_file(&rig, "late"),
+        &[claude("claude-first", WORK, 2 * MINUTE)],
+    );
+    rig.buffer(
+        now_ms(),
+        vec![observation("codex", "s1", "codex-1", &at(MINUTE))],
+    );
+    sync(&rig); // asks the server
+    rig.buffer(
+        now_ms(),
+        vec![observation("claude_code", "s9", "claude-old", &at(MINUTE))],
+    );
+    let out = dry_run(&rig);
+    assert!(would_send(&out.text).is_empty(), "{}", out.text);
+    assert!(
+        out.text.contains("events of Codex stay here"),
+        "{}",
+        out.text
+    );
+    assert!(
+        out.text
+            .contains("1 events would be dropped: from before the collection window"),
+        "{}",
+        out.text
+    );
+}
+
+#[test]
+fn a_dry_run_needs_a_connected_device_and_belongs_to_sync_alone() {
+    let rig = Rig::new();
+    let out = rig.run(&["sync", "--dry-run"]);
+    assert_eq!(out.code, 1);
+    assert!(out.text.contains(m::NOT_CONNECTED), "{}", out.text);
+    for args in [
+        &["uninstall", "--dry-run", "--yes"][..],
+        &["projects", "all", "--dry-run"],
+    ] {
+        assert_eq!(rig.run(args).code, 2, "{args:?}");
+    }
+    assert!(rig.system.removed.borrow().is_empty());
+    assert_eq!(chosen(&rig), None);
+}
+
+#[test]
+fn what_the_hook_starts_keeps_the_same_filter() {
+    let rig = Rig::ready();
+    choose(&rig, Mode::Except, &[PERSONAL], 60 * MINUTE);
+    work_and_play(&rig, MINUTE);
+    rig.claude_event("Stop");
+    assert_eq!(rig.run(&["hook", "claude-code", "Stop"]).code, 0);
+    // The schedule runs the same `sync`.
+    let args = rig.system.spawned.borrow()[0].1.clone();
+    assert_eq!(args, ["sync"]);
+    sync(&rig);
+    assert_eq!(sent(&rig), WORK_IDS);
+}

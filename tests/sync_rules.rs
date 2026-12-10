@@ -11,7 +11,7 @@ fn observation(event: &str, session: &str, at: &str) -> UsageObservation {
         "occurredAt": at, "model": "m", "agentRole": "main",
         "counters": {"inputTokens": 1, "outputTokens": 1, "cacheReadTokens": 0,
                      "cacheWriteTokens": 0, "reasoningTokens": 0},
-        "counterOrigin": "reported_delta", "parserVersion": "codex/v1"
+        "counterOrigin": "reported_delta", "parserVersion": "codex/v2"
     }))
     .unwrap()
 }

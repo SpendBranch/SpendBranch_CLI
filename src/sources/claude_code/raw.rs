@@ -3,6 +3,7 @@
 use crate::contract::{AgentRole, ExternalId};
 use crate::sources::json::{Leaf, Obj};
 use serde::Deserialize;
+use std::sync::Arc;
 
 // Only allowlisted fields are named here. Serde skips every other field, the conversation
 // text included, without storing it. A key repeated in one line makes the line unsupported
@@ -20,6 +21,7 @@ pub(super) struct Line {
     pub(super) is_sidechain: Leaf,
     #[serde(rename = "gitBranch")]
     pub(super) git_branch: Leaf,
+    pub(super) cwd: Leaf,
     #[serde(rename = "requestId")]
     pub(super) request_id: Leaf,
     #[serde(rename = "ownerOrganizationUuid")]
@@ -78,6 +80,7 @@ pub(super) struct Pending {
     pub(super) counters: Counters,
     pub(super) version: Option<String>,
     pub(super) branch: Option<String>,
+    pub(super) folder: Option<Arc<str>>,
     pub(super) broken: bool,
 }
 

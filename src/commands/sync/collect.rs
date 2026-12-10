@@ -44,6 +44,9 @@ pub(super) fn collect(ctx: &mut Ctx, store: &mut Store, tally: &mut Tally) -> Re
             continue;
         };
         match store.commit_read(&outcome, SpoolLimits::default())? {
+            // Turned off, or the folder filter changed, while it was being read: nothing was
+            // kept, and what is still to be collected is read again.
+            Commit::Dropped => {}
             Commit::Stored => {
                 let n = outcome.observations.len() as u64;
                 tally.collected += n;

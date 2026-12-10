@@ -186,6 +186,17 @@ pub fn answer(refused: u64) -> String {
     }
 }
 
+/// How many log records a filtered payload holds.
+pub fn records_in(payload: &Value) -> u64 {
+    let list = |v: &Value, key: &str| v.get(key).and_then(Value::as_array).cloned();
+    list(payload, "resourceLogs")
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|r| list(r, "scopeLogs").unwrap_or_default())
+        .map(|s| list(&s, "logRecords").map_or(0, |l| l.len() as u64))
+        .sum()
+}
+
 /// How many records the server said it did not take (`{}` when it took all).
 pub fn refused_by_server(body: &Value) -> u64 {
     body.pointer("/partialSuccess/rejectedLogRecords")

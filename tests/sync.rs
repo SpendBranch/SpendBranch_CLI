@@ -652,7 +652,7 @@ fn what_is_before_the_authorized_window_is_not_sent_and_is_counted() {
     assert_eq!(out.code, 0, "{}", out.text);
     assert!(
         out.text
-            .contains("1 events dropped: they are from before the month"),
+            .contains("1 events dropped: they are from before the collection window"),
         "{}",
         out.text
     );
@@ -1265,6 +1265,7 @@ fn turning_a_source_on_or_off_or_signing_in_or_out_forgets_the_answer() {
     let rig = Rig::ready();
     let kept = |rig: &Rig| rig.sync_state("grantsView").is_some();
     let sync = |rig: &Rig| {
+        rig.run(&["enable", "codex"]); // a paused source holds nothing
         rig.buffer(
             now_ms(),
             vec![observation(

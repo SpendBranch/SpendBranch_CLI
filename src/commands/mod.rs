@@ -5,6 +5,7 @@ mod home;
 mod hook;
 mod hooks;
 mod otel;
+mod projects;
 mod relay;
 mod setup;
 mod sync;
@@ -52,8 +53,10 @@ pub fn run(command: Command, ctx: &mut Ctx) -> Result<i32> {
         },
         Command::Login { server } => account::login(ctx, server),
         Command::Status => account::status(ctx),
+        Command::Projects { action, folders } => projects::run(ctx, action.as_deref(), &folders),
         Command::Relay { port } => relay::run(ctx, port),
-        Command::Sync => sync::run(ctx),
+        Command::Sync { dry_run: false } => sync::run(ctx),
+        Command::Sync { dry_run: true } => sync::dry_run(ctx),
         Command::Enable(s) => match s.as_deref().and_then(Source::parse) {
             Some(source) => account::enable(ctx, source),
             None => say(ctx, m::USAGE_ENABLE, 2),

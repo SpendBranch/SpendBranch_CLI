@@ -16,6 +16,7 @@
 pub mod claude_code;
 pub mod codex;
 pub mod coverage;
+pub mod folders;
 pub(crate) mod json;
 pub mod otlp;
 pub mod outcome;

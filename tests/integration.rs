@@ -18,6 +18,8 @@ mod auth;
 mod cli;
 #[path = "contract.rs"]
 mod contract;
+#[path = "filter.rs"]
+mod filter;
 #[path = "fixtures.rs"]
 mod fixtures;
 #[path = "hooks.rs"]

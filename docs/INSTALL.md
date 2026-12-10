@@ -141,15 +141,39 @@ affected.
 
 ## After installing
 
-`setup` connects this device to your organization, finds Claude Code and Codex, turns on reading,
-installs their session-end hooks and schedules a sync every 30 minutes and at login. It is safe to
-run again.
+`setup` connects this device to your organization, finds Claude Code and Codex, asks which folders
+to collect, turns on reading, installs their session-end hooks and schedules a sync every 30
+minutes and at login. It is safe to run again.
 
 ```sh
 spendbranch status    # what is connected, what is waiting, and what to fix
 ```
 
 Codex runs a new hook only after you trust it: open Codex and review it under `/hooks`.
+
+### Choose what is collected
+
+On a computer that also holds personal work, collect only your work folders, or everything but the
+personal ones:
+
+```sh
+spendbranch projects only ~/work          # only these folders
+spendbranch projects exclude ~/personal   # or leave one out
+spendbranch projects                      # show the choice
+spendbranch sync --dry-run                # what would be uploaded now; sends nothing
+```
+
+- The folder is the one the agent was working in, and a folder covers everything inside it. Usage
+  of no known folder is left out by `only` and collected otherwise.
+- The choice is applied on your computer, before anything is kept for upload, and your organization
+  is not told that there is one. `setup` asks once, on a terminal; without one, every folder is
+  collected.
+- Leaving a folder out discards what of it was waiting to upload. Taking it back does not send what
+  you did there meanwhile. What was already uploaded stays on the server.
+- OpenTelemetry does not say the folder, so `spendbranch relay` discards everything while a folder
+  is left out.
+- `spendbranch disable <agent>` pauses an agent: what was waiting is discarded, and what you do
+  while it is off is never read.
 
 ### How uploads behave
 

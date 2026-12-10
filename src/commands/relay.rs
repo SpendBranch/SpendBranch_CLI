@@ -7,11 +7,14 @@ use super::{
     say,
 };
 use crate::cli::{VERSION, messages as m};
+use crate::contract::Source;
 use crate::infra::{
     http::{Client, Signer},
     relay_server::{self, Event},
+    store::Store,
 };
 use crate::relay;
+use crate::sources::folders::Rule;
 use serde_json::Value;
 use std::{
     sync::{
@@ -59,23 +62,31 @@ pub(super) fn run(ctx: &mut Ctx, port: Option<u16>) -> Result<i32> {
     ctx.out.flush()?;
 
     let (server, device, key) = (&connection.server, &connection.device, &connection.key);
+    let (events, seen) = mpsc::channel();
+    let (dir, held) = (&account.dir, events.clone());
     // One client for every batch, so the connection to the server is reused; each batch is
     // still signed afresh, over the gzipped bytes that go on the wire.
     let client = Client::with_timeout(server.clone(), VERSION, FORWARD_WAIT);
-    let forward = |payload: &Value| -> std::result::Result<u64, String> {
+    let forward = move |payload: &Value| -> std::result::Result<u64, String> {
+        // Asked for every batch: it may change while the relay runs.
+        if let Some(why) = kept_here(dir) {
+            let _ = held.send(Event::Held(why));
+            // Answered as taken, so the agent does not send it again.
+            return Ok(relay::records_in(payload));
+        }
         let signer = Signer { device, key };
         client
             .post_gzip::<_, Value>(OTLP_LOGS, payload, Some(&signer))
             .map(|answer| relay::refused_by_server(&answer))
             .map_err(|f| m::failure_text(&f, account::now().millis()))
     };
-    let (events, seen) = mpsc::channel();
     let stop = AtomicBool::new(false);
-    let (listener_ref, stop_ref, forward_ref, token) = (&listener, &stop, &forward, &token);
+    let (listener_ref, stop_ref, token) = (&listener, &stop, &token);
     let served = std::thread::scope(|scope| {
-        let worker = scope.spawn(move || {
-            relay_server::serve(listener_ref, stop_ref, token, forward_ref, &events)
-        });
+        // `forward` goes in with its end of the channel: both close when the server ends, and
+        // that is how `show_events` knows it is over.
+        let worker = scope
+            .spawn(move || relay_server::serve(listener_ref, stop_ref, token, &forward, &events));
         let shown = show_events(ctx, &seen, &stop, port);
         if shown.is_err() {
             stop.store(true, Ordering::Relaxed); // the screen is gone: do not serve on
@@ -92,6 +103,21 @@ pub(super) fn run(ctx: &mut Ctx, port: Option<u16>) -> Result<i32> {
     }
 }
 
+/// Why nothing may leave now. A state that cannot be read is a reason too.
+fn kept_here(dir: &std::path::Path) -> Option<&'static str> {
+    let state =
+        Store::open(dir).and_then(|s| Ok((s.is_paused(Source::ClaudeCode)?, s.folder_filter()?)));
+    match state {
+        Ok((true, _)) => Some(m::RELAY_PAUSED),
+        // OpenTelemetry carries no folder: with a filter, nothing of it can be told apart.
+        Ok((false, filter)) => filter
+            .current()
+            .is_some_and(Rule::filters)
+            .then_some(m::RELAY_FILTERED),
+        Err(_) => Some(m::RELAY_STATE_UNREADABLE),
+    }
+}
+
 /// Tells the screen about lost batches and left-out values until the server ends; asks it to end
 /// when the system says so. Counts only, kept in memory: nothing the relay reads goes to disk.
 fn show_events(
@@ -100,7 +126,7 @@ fn show_events(
     stop: &AtomicBool,
     port: u16,
 ) -> Result<()> {
-    let mut dropped = 0u64;
+    let (mut dropped, mut kept) = (0u64, 0u64);
     let (mut odd_batches, mut malformed) = (0u64, 0u64);
     loop {
         match seen.recv_timeout(Duration::from_millis(100)) {
@@ -117,6 +143,13 @@ fn show_events(
                 dropped += 1;
                 if m::report_drop(dropped) {
                     writeln!(ctx.out, "{}", m::relay_dropped(dropped, &why))?;
+                    ctx.out.flush()?;
+                }
+            }
+            Ok(Event::Held(why)) => {
+                kept += 1;
+                if m::report_drop(kept) {
+                    writeln!(ctx.out, "{}", m::relay_discarded(kept, why))?;
                     ctx.out.flush()?;
                 }
             }

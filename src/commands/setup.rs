@@ -4,13 +4,14 @@
 use super::{
     Ctx, Mark, Result,
     account::{self, Loaded},
-    captured as quiet, hooks, say, show_step,
+    captured as quiet, hooks, projects, say, show_step,
 };
 use crate::api::ServerUrl;
 use crate::cli::{messages as m, render, screen};
 use crate::contract::Source;
 use crate::env::agent_dir;
-use crate::infra::scheduler;
+use crate::infra::{clock, scheduler};
+use crate::sources::folders::Rule;
 use std::io::{self, Write};
 
 const AGENTS: [Source; 2] = [Source::ClaudeCode, Source::Codex];
@@ -70,6 +71,8 @@ pub(super) fn run(
         return Ok(1);
     }
     step(ctx, Mark::Ok, "Agents", &seen.join(" · "), "")?;
+    // Before anything is turned on, so nothing is read ahead of the choice.
+    folders(ctx)?;
 
     let (on, said) = quiet(ctx, |ctx| {
         let mut on = Vec::new();
@@ -133,6 +136,32 @@ pub(super) fn run(
         (st.warn(), m::SETUP_PROBLEMS)
     };
     say(ctx, &screen::card(st, &mark, text), i32::from(!all))
+}
+
+/// Which folders are collected: asked once, on a terminal. Nobody to ask means all of them.
+fn folders(ctx: &mut Ctx) -> Result<()> {
+    let mut account = account::open(ctx)?;
+    let saved = account.store.folder_filter()?.current().cloned();
+    let (rule, said) = match saved {
+        Some(rule) => (rule, ""),
+        None => {
+            let answer = if ctx.interactive {
+                say(ctx, &screen::step_start(ctx.style, "Folders"), 0)?;
+                let nest = screen::nest(ctx.style);
+                projects::ask(ctx, &nest)?
+            } else {
+                None
+            };
+            match answer {
+                Some(rule) => {
+                    account.store.set_folder_rule(&rule, clock::now_ms())?;
+                    (rule, m::FOLDERS_CHANGE)
+                }
+                None => (Rule::default(), m::FOLDERS_NOT_ASKED),
+            }
+        }
+    };
+    step(ctx, Mark::Ok, "Folders", &m::folders_summary(&rule), said)
 }
 
 /// "Claude Code · Codex off": the agents a step got to, and the ones it did not.

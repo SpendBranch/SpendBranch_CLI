@@ -3,7 +3,7 @@ use super::messages as m;
 use super::screen::{DIVIDER, Style, WIDTH, boxed, fit, section, width, wrap};
 use crate::api::{SourceState, StatusView};
 use crate::contract::{Iso, Source};
-use crate::sources::outcome::SourceFacts;
+use crate::sources::{folders::Rule, outcome::SourceFacts};
 
 pub fn agent_name(source: Source) -> &'static str {
     match source {
@@ -55,6 +55,8 @@ pub struct Local {
     pub sources: Vec<LocalSource>,
     /// The system runs `sync` on a schedule.
     pub scheduled: bool,
+    /// Which folders are collected: shown here, never sent.
+    pub folders: Rule,
 }
 
 /// What the server said, with what this device knows next to it.
@@ -94,6 +96,7 @@ pub fn status(st: Style, remote: Option<&Remote>, local: &Local, now: Iso) -> St
             &mut warnings,
         ));
     }
+    lines.extend(folder_lines(st, &local.folders));
     lines.push(DIVIDER.into());
     lines.extend(upload_lines(st, local, &mut warnings));
     if !warnings.is_empty() {
@@ -275,6 +278,24 @@ fn agent_lines(
             .trim_end()
     )];
     out.extend(detail.iter().map(|d| row("", &st.dim(d))));
+    out
+}
+
+/// Which folders are collected. In the box a long path keeps its end, which names it.
+fn folder_lines(st: Style, rule: &Rule) -> Vec<String> {
+    const PATH: usize = 60;
+    let mut out = vec![row("Folders", &m::folders_summary(rule))];
+    for folder in &rule.folders {
+        let long = folder.path.chars().count().saturating_sub(PATH);
+        let path = if st.tty && long > 0 {
+            std::iter::once('\u{2026}')
+                .chain(folder.path.chars().skip(long + 1))
+                .collect()
+        } else {
+            folder.path.clone()
+        };
+        out.push(row("", &st.dim(&path)));
+    }
     out
 }
 

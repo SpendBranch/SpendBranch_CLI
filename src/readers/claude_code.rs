@@ -1,6 +1,6 @@
 //! Reads Claude Code transcripts (`<projects>/**/*.jsonl`) incrementally.
 use super::{
-    account, cursor_json, discover,
+    Folders, account, cursor_json, discover,
     git::RepoResolver,
     hold::OpenMessage,
     identity,
@@ -74,7 +74,6 @@ struct FileRead {
     fed: usize,
     non_empty: usize,
     result: Option<crate::sources::claude_code::ReadResult>,
-    cwd: Option<String>,
 }
 
 /// `"requestId":"<id>"` anywhere in the line: the key of the message the line belongs to.
@@ -82,19 +81,6 @@ fn request_key(line: &str) -> Option<&str> {
     let rest = &line[line.find("\"requestId\":\"")? + 13..];
     let id = &rest[..rest.find('"')?];
     (!id.is_empty()).then_some(id)
-}
-
-/// The session's own `cwd`: the top-level field, never one nested in a message, tool input or
-/// result. It only feeds the repository lookup, then is dropped.
-fn cwd_of(line: &str) -> Option<String> {
-    #[derive(Deserialize)]
-    struct Top {
-        cwd: Option<String>,
-    }
-    if !line.contains("\"cwd\"") {
-        return None; // most lines: no parse
-    }
-    serde_json::from_str::<Top>(line).ok()?.cwd
 }
 
 /// What the file looks like now.
@@ -124,7 +110,6 @@ impl Stat {
             fed: 0,
             non_empty: 0,
             result: None,
-            cwd: None,
         }
     }
 }
@@ -209,7 +194,7 @@ fn stream_new(mut file: File, start: u64, stat: &Stat, pass: &Pass) -> io::Resul
         seen: Some(pass.seen),
     };
     let mut parser = Parser::new(&options);
-    let (mut fed, mut non_empty, mut cwd) = (0usize, 0usize, None::<String>);
+    let (mut fed, mut non_empty) = (0usize, 0usize);
     let mut feed = |bytes: &[u8], too_long: bool| {
         fed += 1;
         if too_long {
@@ -219,9 +204,6 @@ fn stream_new(mut file: File, start: u64, stat: &Stat, pass: &Pass) -> io::Resul
         }
         let line = String::from_utf8_lossy(bytes);
         non_empty += usize::from(!line.is_empty());
-        if cwd.is_none() {
-            cwd = cwd_of(&line);
-        }
         parser.push_line(&line);
     };
     let mut reader = Lines::new(
@@ -254,7 +236,6 @@ fn stream_new(mut file: File, start: u64, stat: &Stat, pass: &Pass) -> io::Resul
         fed,
         non_empty,
         result: Some(parser.finish()),
-        cwd,
     })
 }
 
@@ -268,6 +249,7 @@ struct Scan<'a> {
     fresh: HashSet<u64>,
     local: Option<account::LocalAccount>,
     repos: RepoResolver,
+    folders: Folders,
     cursors: HashMap<String, String>,
     unsupported: Vec<String>,
     reread: HashSet<String>,
@@ -280,10 +262,14 @@ impl<'a> Scan<'a> {
             config,
             state,
             now,
-            out: ReadOutcome::empty(Source::ClaudeCode, now),
+            out: ReadOutcome {
+                filter_version: state.filter.version(),
+                ..ReadOutcome::empty(Source::ClaudeCode, now)
+            },
             fresh: HashSet::new(),
             local: account::read_local_account(&config.account_file),
             repos: RepoResolver::new(config.home.clone()),
+            folders: Folders::default(),
             cursors: HashMap::new(),
             unsupported: Vec::new(),
             reread: HashSet::new(),
@@ -311,7 +297,10 @@ impl<'a> Scan<'a> {
             Ok(Some(f)) => f,
             Ok(None) => return,
             Err(_) => {
-                if !self.state.unsupported_files.contains(&key) {
+                // Whose it is cannot be told: it follows the mode of the filter.
+                if !self.state.unsupported_files.contains(&key)
+                    && self.state.collects(None, self.now)
+                {
                     self.out.coverage.push(failure_now(
                         Source::ClaudeCode,
                         self.now,
@@ -328,30 +317,54 @@ impl<'a> Scan<'a> {
         };
         self.reread.insert(key.clone());
         self.untested = result.untested_version.clone().or(self.untested.take());
-        if result.format == Format::UnsupportedFormat
-            || too_many_unsupported(result.unsupported_lines.len(), file.non_empty)
-        {
-            self.unsupported.push(key);
-            self.gap(&result.observations);
-        }
-        let repository = file
-            .cwd
-            .as_deref()
-            .and_then(|cwd| self.repos.resolve(cwd))
-            .and_then(|r| Repository::new(&r));
-        for mut observation in result.observations {
+        let unreadable = result.format == Format::UnsupportedFormat
+            || too_many_unsupported(result.unsupported_lines.len(), file.non_empty);
+        // What is left out is remembered as read all the same: a forked session copies it.
+        // Left out before anything is made of it: the coverage is worked out from what stays.
+        let mut found = Vec::new();
+        for (observation, cwd) in result.observations.into_iter().zip(result.folders) {
             let hash = key_hash(observation.external_event_id.as_str());
             self.fresh.insert(hash);
             self.out.seen.push((hash, observation.occurred_at));
-            observation.repository = repository.clone();
+            let folder = self.folders.of(cwd.as_deref());
+            if self
+                .state
+                .collects(folder.as_deref(), observation.occurred_at)
+            {
+                found.push((observation, folder));
+            }
+        }
+        if unreadable {
+            self.unsupported.push(key);
+            if self.takes_any(&result.seen_folders) {
+                self.gap(&found.iter().map(|(o, _)| o.occurred_at).collect::<Vec<_>>());
+            }
+        }
+        for (mut observation, folder) in found {
+            observation.repository = folder
+                .as_ref()
+                .and_then(|f| self.repos.resolve(&f.path))
+                .and_then(|r| Repository::new(&r));
             with_account(&mut observation, self.local.as_ref());
             self.out.observations.push(observation);
+            self.out.folders.push(folder);
         }
     }
 
+    /// Whether a file that names these folders may be spoken of.
+    fn takes_any(&mut self, cwds: &[std::sync::Arc<str>]) -> bool {
+        if cwds.is_empty() {
+            return self.state.collects(None, self.now);
+        }
+        cwds.iter().any(|cwd| {
+            let folder = self.folders.of(Some(cwd));
+            self.state.collects(folder.as_deref(), self.now)
+        })
+    }
+
     /// A file that could not be understood: the period it covers is unavailable, not zero.
-    fn gap(&mut self, observations: &[UsageObservation]) {
-        let mut times: Vec<Iso> = observations.iter().map(|o| o.occurred_at).collect();
+    fn gap(&mut self, observed: &[Iso]) {
+        let mut times = observed.to_vec();
         times.sort();
         let second_ago = Iso::from_millis((self.now.millis() - 1000).max(0)).unwrap_or(self.now);
         let from = times.first().copied().unwrap_or(second_ago);

@@ -1,5 +1,5 @@
 //! The incremental parser: feeds on rollout lines and turns the token records into observations.
-use super::raw::{Line, Payload, Record, Usage, is_id, is_model, text, usage_of};
+use super::raw::{Line, Payload, Record, Usage, is_folder, is_id, is_model, text, usage_of};
 use super::{Meta, ReadOptions, ReadResult, Resume, UnsupportedCode, UnsupportedLine, empty};
 use crate::contract::Iso;
 use crate::contract::UsageObservation;
@@ -11,7 +11,7 @@ use crate::sources::{
 use std::collections::HashMap;
 
 use super::build::{meta_of, observation_of};
-use super::turns::TurnModels;
+use super::turns::ByTurn;
 
 /// Incremental form of `read`, for readers that stream a rollout line by line, optionally
 /// continuing from a `Resume`. Memory grows with the number of responses, not with the text.
@@ -20,7 +20,9 @@ pub struct Parser<'a> {
     after_ordinal: i64,
     line: usize,
     unsupported: Vec<UnsupportedLine>,
-    turn_models: TurnModels,
+    turn_models: ByTurn,
+    turn_folders: ByTurn,
+    current_folder: Option<String>,
     records: Vec<Record>,
     by_response: HashMap<String, Usage>,
     meta: Option<Meta>,
@@ -43,7 +45,9 @@ impl<'a> Parser<'a> {
             after_ordinal: options.after_ordinal.unwrap_or(-1),
             line: 0,
             unsupported: Vec::new(),
-            turn_models: TurnModels::default(),
+            turn_models: ByTurn::default(),
+            turn_folders: ByTurn::default(),
+            current_folder: None,
             records: Vec::new(),
             by_response: HashMap::new(),
             meta: None,
@@ -64,7 +68,9 @@ impl<'a> Parser<'a> {
         let mut p = Self::new(options);
         p.meta = Some(state.meta);
         p.current_model = state.current_model;
-        p.turn_models = TurnModels::from_pairs(state.turn_models);
+        p.turn_models = ByTurn::from_pairs(state.turn_models);
+        p.turn_folders = ByTurn::from_pairs(state.turn_folders);
+        p.current_folder = state.current_folder;
         p.plan_seen = state.plan_seen;
         p.had_record = state.had_record;
         p.last_ordinal = state.last_ordinal;
@@ -139,7 +145,10 @@ impl<'a> Parser<'a> {
             .flatten()
             .filter(|_| has_payload)
         {
-            Some(meta) => self.meta = Some(meta),
+            Some(meta) => {
+                self.current_folder.clone_from(&meta.folder);
+                self.meta = Some(meta);
+            }
             None => self.unknown_format = true,
         }
     }
@@ -152,6 +161,12 @@ impl<'a> Parser<'a> {
     }
 
     fn turn_context(&mut self, p: &Payload) {
+        if let Some(folder) = text(&p.cwd, is_folder) {
+            self.current_folder = Some(folder.to_owned());
+        }
+        if let (Some(turn), Some(folder)) = (text(&p.turn_id, is_id), &self.current_folder) {
+            self.turn_folders.insert(turn.to_owned(), folder.clone());
+        }
         if let Some(model) = text(&p.model, is_model) {
             self.current_model = Some(model.to_owned());
             if let Some(turn) = text(&p.turn_id, is_id) {
@@ -218,6 +233,7 @@ impl<'a> Parser<'a> {
             usage,
             thread: usage_of(&p.thread_token_usage),
             model_at_time: self.current_model.clone(),
+            folder_at_time: self.current_folder.clone(),
             after_broken_line: self.broken_since_last_record,
         });
         self.broken_since_last_record = false;
@@ -227,7 +243,7 @@ impl<'a> Parser<'a> {
     /// understand the rollout, so the caller must not advance).
     pub fn finish(mut self) -> (ReadResult, Option<Resume>) {
         if self.unknown_format {
-            return (empty(Format::UnsupportedFormat, vec![]), None);
+            return (self.gave_up(vec![]), None);
         }
         let Some(meta) = self.meta.clone() else {
             return (empty(Format::Ok, self.unsupported), None);
@@ -235,16 +251,19 @@ impl<'a> Parser<'a> {
         if (self.token_count_seen && self.records.is_empty() && !self.had_record)
             || !self.totals_agree()
         {
-            return (empty(Format::UnsupportedFormat, self.unsupported), None);
+            let unsupported = std::mem::take(&mut self.unsupported);
+            return (self.gave_up(unsupported), None);
         }
         let mut unsupported = std::mem::take(&mut self.unsupported);
-        let (observations, new_keys) = self.observations(&meta, &mut unsupported);
+        let (observations, folders, new_keys) = self.observations(&meta, &mut unsupported);
         unsupported.sort_by_key(|u| u.line);
 
         let resume = Resume {
             meta: meta.clone(),
             current_model: self.current_model,
             turn_models: self.turn_models.into_pairs(),
+            current_folder: self.current_folder.clone(),
+            turn_folders: self.turn_folders.into_pairs(),
             plan_seen: self.plan_seen,
             had_record: self.had_record || !self.records.is_empty(),
             last_ordinal: self.last_ordinal,
@@ -255,6 +274,8 @@ impl<'a> Parser<'a> {
             thread_id: Some(meta.thread_id.clone()),
             session_id: Some(meta.session_id.clone()),
             observations,
+            folders,
+            folder: self.current_folder,
             new_keys,
             last_ordinal: self.last_ordinal,
             foreign_records: self.foreign,
@@ -265,6 +286,14 @@ impl<'a> Parser<'a> {
             format: Format::Ok,
         };
         (result, Some(resume))
+    }
+
+    /// A rollout not understood: no observation, but where it ran is still said.
+    fn gave_up(&self, unsupported: Vec<UnsupportedLine>) -> ReadResult {
+        ReadResult {
+            folder: self.current_folder.clone(),
+            ..empty(Format::UnsupportedFormat, unsupported)
+        }
     }
 
     /// Between two consecutive records with no broken line in between, the step of the running
@@ -288,8 +317,8 @@ impl<'a> Parser<'a> {
         &self,
         meta: &Meta,
         unsupported: &mut Vec<UnsupportedLine>,
-    ) -> (Vec<UsageObservation>, Vec<String>) {
-        let (mut observations, mut new_keys) = (Vec::new(), Vec::new());
+    ) -> (Vec<UsageObservation>, Vec<Option<String>>, Vec<String>) {
+        let (mut observations, mut folders, mut new_keys) = (Vec::new(), Vec::new(), Vec::new());
         for record in &self.records {
             if record.ordinal <= self.after_ordinal
                 || self
@@ -314,6 +343,13 @@ impl<'a> Parser<'a> {
             match observation_of(meta, record, model, self.plan_seen) {
                 Some(o) => {
                     observations.push(o);
+                    folders.push(
+                        self.turn_folders
+                            .map
+                            .get(&record.turn_id)
+                            .or(record.folder_at_time.as_ref())
+                            .cloned(),
+                    );
                     new_keys.push(record.response_id.clone());
                 }
                 None => unsupported.push(UnsupportedLine {
@@ -322,6 +358,6 @@ impl<'a> Parser<'a> {
                 }),
             }
         }
-        (observations, new_keys)
+        (observations, folders, new_keys)
     }
 }

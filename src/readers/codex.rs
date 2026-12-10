@@ -4,7 +4,7 @@
 //! not resend anything) and per `.jsonl` file (an offset plus what the thread's first lines
 //! told us, so only the appended part is read). A `.zst` is read once, in full.
 use super::{
-    cursor_json,
+    Folders, cursor_json,
     discover::{self, Rollout},
     identity,
     lines::{Lines, MAX_LINE, Next},
@@ -307,6 +307,7 @@ struct Scan<'a> {
     now: Iso,
     out: ReadOutcome,
     threads: HashMap<String, ThreadCursor>,
+    folders: Folders,
     cursors: HashMap<String, String>,
     unsupported: Vec<String>,
     untested: Option<String>,
@@ -328,8 +329,12 @@ impl<'a> Scan<'a> {
             config,
             state,
             now,
-            out: ReadOutcome::empty(Source::Codex, now),
+            out: ReadOutcome {
+                filter_version: state.filter.version(),
+                ..ReadOutcome::empty(Source::Codex, now)
+            },
             threads,
+            folders: Folders::default(),
             cursors: HashMap::new(),
             unsupported: Vec::new(),
             untested: state.untested_version.clone(),
@@ -378,7 +383,8 @@ impl<'a> Scan<'a> {
     }
 
     fn failed(&mut self, archived: bool, key: String, path: String, stat: &Stat) {
-        if !self.state.unsupported_files.contains(&path) {
+        // Whose it is cannot be told: it follows the mode of the filter.
+        if !self.state.unsupported_files.contains(&path) && self.state.collects(None, self.now) {
             self.out.coverage.push(failure_now(
                 Source::Codex,
                 self.now,
@@ -418,11 +424,14 @@ impl<'a> Scan<'a> {
         };
         let hard = result.format == Format::UnsupportedFormat;
         if hard || too_many_unsupported(result.unsupported_lines.len(), non_empty) {
-            self.out.coverage.push(failure_now(
-                Source::Codex,
-                self.now,
-                GapReason::UnsupportedFormat,
-            ));
+            let folder = self.folders.of(result.folder.as_deref());
+            if self.state.collects(folder.as_deref(), self.now) {
+                self.out.coverage.push(failure_now(
+                    Source::Codex,
+                    self.now,
+                    GapReason::UnsupportedFormat,
+                ));
+            }
             self.unsupported.push(path.clone());
         }
         if hard {
@@ -436,7 +445,16 @@ impl<'a> Scan<'a> {
         }
         self.cursors.insert(key, cursor_json(&cursor));
         self.untested = result.untested_version.clone().or(self.untested.take());
-        self.out.observations.extend(result.observations);
+        for (observation, cwd) in result.observations.into_iter().zip(result.folders) {
+            let folder = self.folders.of(cwd.as_deref());
+            if self
+                .state
+                .collects(folder.as_deref(), observation.occurred_at)
+            {
+                self.out.observations.push(observation);
+                self.out.folders.push(folder);
+            }
+        }
         if let Some(thread) = result.thread_id {
             self.advance_thread(thread, result.last_ordinal, path, stat);
         }

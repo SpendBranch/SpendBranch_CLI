@@ -525,3 +525,71 @@ fn an_untested_version_is_remembered_between_reads() {
         "carried over a read that found nothing new"
     );
 }
+
+#[test]
+fn the_folder_of_each_turn_is_known_here_and_never_leaves() {
+    let mut rig = Rig::new();
+    let usage = json!({"input_tokens": 100, "cached_input_tokens": 0, "cache_write_input_tokens": 0,
+        "output_tokens": 20, "reasoning_output_tokens": 0, "total_tokens": 120});
+    let line = |kind: &str, ordinal: u64, payload: Value| json!({"timestamp": "2026-06-01T10:00:00Z", "type": kind, "ordinal": ordinal, "payload": payload});
+    let answer = |ordinal: u64, turn: &str| {
+        line(
+            "token_usage_record",
+            ordinal,
+            json!({"turn_id": turn, "response_id": format!("resp-{ordinal}"), "usage": usage}),
+        )
+    };
+    let path = rig.session("2026/06/01/rollout-folders.jsonl");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let write = |lines: &[Value]| {
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        for l in lines {
+            writeln!(file, "{l}").unwrap();
+        }
+    };
+    write(&[
+        line(
+            "session_meta",
+            0,
+            json!({"id": "t1", "cwd": "/synthetic/start"}),
+        ),
+        line(
+            "turn_context",
+            1,
+            json!({"turn_id": "a", "model": "gpt-test-1"}),
+        ),
+        answer(2, "a"),
+        line(
+            "turn_context",
+            3,
+            json!({"turn_id": "b", "model": "gpt-test-1", "cwd": "/synthetic/other"}),
+        ),
+        answer(4, "b"),
+    ]);
+    let first = rig.collect();
+    let paths = |o: &ReadOutcome| -> Vec<Option<String>> {
+        o.folders
+            .iter()
+            .map(|f| f.as_ref().map(|f| f.path.clone()))
+            .collect()
+    };
+    assert_eq!(
+        paths(&first),
+        [
+            Some("/synthetic/start".to_owned()),
+            Some("/synthetic/other".to_owned())
+        ]
+    );
+    assert!(
+        !serde_json::to_string(&first.observations)
+            .unwrap()
+            .contains("synthetic/")
+    );
+    // Read again later: the folder in force is remembered.
+    write(&[answer(5, "b")]);
+    assert_eq!(paths(&rig.collect()), [Some("/synthetic/other".to_owned())]);
+}

@@ -9,6 +9,54 @@ pub mod git;
 pub mod hold;
 pub mod lines;
 
+use crate::sources::folders::Folder;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// A folder as the disk knows it: where it really is, when it is still there. A path that
+/// would make this machine contact another one is left as it is.
+pub fn folder_on_disk(path: &str) -> Folder {
+    let real = (!git::is_network_path(path))
+        .then(|| std::fs::canonicalize(path).ok())
+        .flatten()
+        .map(|p| p.to_string_lossy().into_owned());
+    Folder {
+        path: path.to_owned(),
+        real,
+    }
+}
+
+/// A folder a person named, and whether it is there: `~` is their home, a relative path starts
+/// where they are, and the quotes a dragged folder comes with are dropped.
+pub fn named_folder(typed: &str, home: Option<&Path>) -> (Folder, bool) {
+    let typed = typed.trim().trim_matches(['"', '\'']);
+    let expanded = match (typed.strip_prefix('~'), home) {
+        (Some(""), Some(home)) => home.to_path_buf(),
+        (Some(rest), Some(home)) if rest.starts_with(['/', '\\']) => home.join(&rest[1..]),
+        _ => PathBuf::from(typed),
+    };
+    let full = std::path::absolute(&expanded).unwrap_or(expanded);
+    let text = full.to_string_lossy().into_owned();
+    // Looking at a path on another machine would contact it, so it is taken as typed.
+    let there = git::is_network_path(&text) || full.is_dir();
+    (folder_on_disk(&text), there)
+}
+
+/// The folders met during one read, each looked up once.
+#[derive(Default)]
+pub(crate) struct Folders(std::collections::HashMap<String, Arc<Folder>>);
+
+impl Folders {
+    pub(crate) fn of(&mut self, cwd: Option<&str>) -> Option<Arc<Folder>> {
+        let cwd = cwd?;
+        let found = self
+            .0
+            .entry(cwd.to_owned())
+            .or_insert_with(|| Arc::new(folder_on_disk(cwd)));
+        Some(found.clone())
+    }
+}
+
 /// FNV-1a over bytes. Stable on purpose: it is stored in the cursors.
 pub(crate) fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {

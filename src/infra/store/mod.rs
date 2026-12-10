@@ -2,6 +2,7 @@
 //! This file opens and migrates the database and keeps small facts (`meta`, sources);
 //! what readers leave behind (buffer, cursors, seen keys) is in `reads`.
 mod account;
+mod filter;
 mod outbox;
 mod reads;
 
@@ -15,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub use outbox::{Batch, Change, GRANTS, Queued};
+pub use outbox::{Batch, Change, GRANTS, LAST_GRANTS, Queued};
 pub use reads::{Commit, SpoolLimits};
 
 #[derive(Debug)]
@@ -132,6 +133,19 @@ const MIGRATIONS: &[&str] = &[
         UPDATE spool_size SET bytes = bytes - LENGTH(old.payload) + LENGTH(new.payload);
     END;
 ",
+    "
+    -- `disable` pauses a source: nothing of it is kept or sent, and turning it on again
+    -- starts from that moment (`skip_before`, unix ms).
+    ALTER TABLE source ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE source ADD COLUMN skip_before INTEGER;
+",
+    "
+    -- The folder filter, with every version it had, and the folder each buffered item was made
+    -- in, so a change can clean the buffer. Both stay on this machine: only `payload` is sent.
+    CREATE TABLE folder_rule(id INTEGER PRIMARY KEY, since_ms INTEGER NOT NULL,
+        rule TEXT NOT NULL);
+    ALTER TABLE spool ADD COLUMN folder TEXT;
+",
 ];
 
 const DB_FILE: &str = "state.db";
@@ -170,6 +184,18 @@ impl Store {
         Ok(Self { conn })
     }
 
+    /// A copy of the state, in memory: what is done to it never reaches the disk.
+    pub fn scratch_copy(&self) -> Result<Self> {
+        let mut conn = Connection::open_in_memory()?;
+        conn.execute_batch("PRAGMA trusted_schema = OFF;")?;
+        rusqlite::backup::Backup::new(&self.conn, &mut conn)?.run_to_completion(
+            1024,
+            Duration::from_millis(20),
+            None,
+        )?;
+        Ok(Self { conn })
+    }
+
     pub fn meta_get(&self, key: &str) -> Result<Option<String>> {
         Ok(self
             .conn
@@ -200,12 +226,14 @@ impl Store {
             .ok_or(Error::Sqlite(rusqlite::Error::QueryReturnedNoRows))
     }
 
-    /// Turns collection on for a source. Keeps the cursor if it was on before.
+    /// Turns collection on for a source. Keeps the cursor if it was on before; after a pause,
+    /// nothing that happened before `since` is collected.
     pub fn enable_source(&self, source: Source, since: Iso) -> Result<()> {
         self.conn.execute(
             "INSERT INTO source(name, enabled_since) VALUES(?1, ?2)
-             ON CONFLICT(name) DO UPDATE SET enabled_since = excluded.enabled_since",
-            params![source.name(), since.to_string()],
+             ON CONFLICT(name) DO UPDATE SET enabled_since = excluded.enabled_since,
+                 skip_before = CASE WHEN paused THEN ?3 ELSE skip_before END, paused = 0",
+            params![source.name(), since.to_string(), since.millis()],
         )?;
         Ok(())
     }

@@ -1,5 +1,5 @@
 //! What a thread's first lines tell, and the observation a token record becomes.
-use super::raw::{Payload, Record, is_id, text};
+use super::raw::{Payload, Record, is_folder, is_id, text};
 use super::{Meta, PARSER};
 use crate::contract::{
     AccountRef, AgentRole, BillingMode, Branch, Count, CounterOrigin, ExternalId, Model,
@@ -25,6 +25,7 @@ pub(super) fn meta_of(p: &Payload) -> Option<Meta> {
         branch: git
             .and_then(|g| text(&g.branch, |b| Branch::new(b).is_some()))
             .map(str::to_owned),
+        folder: text(&p.cwd, is_folder).map(str::to_owned),
         thread_id,
     })
 }

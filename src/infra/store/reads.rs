@@ -1,7 +1,8 @@
 //! What readers leave behind: the buffer, pending coverage, seen keys and cursors, all
 //! committed together.
-use super::{Result, Store};
-use crate::contract::{CoverageReport, Source};
+use super::{Result, Store, account::paused, filter};
+use crate::contract::{CoverageReport, Iso, Source};
+use crate::sources::folders::Folder;
 use crate::sources::outcome::{ReadOutcome, ReaderState};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -29,6 +30,9 @@ pub enum Commit {
     Stored,
     /// The buffer has no room: nothing was written, so the same data is read again later.
     Full,
+    /// The source was turned off, or the folder filter changed, while it was being read:
+    /// nothing was written.
+    Dropped,
 }
 
 impl Store {
@@ -62,6 +66,15 @@ impl Store {
             )
             .optional()?
             .flatten();
+        let skip_before: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT skip_before FROM source WHERE name = ?1",
+                [name],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
         let conn = &self.conn;
         let is_seen = move |hash: u64| {
             // A failed lookup counts as "not seen": the worst case is sending an event twice,
@@ -70,7 +83,10 @@ impl Store {
                 .and_then(|mut q| q.exists(params![name, hash as i64]))
                 .unwrap_or(false)
         };
-        Ok(ReaderState::new(cursors, unsupported, untested, is_seen))
+        let mut state = ReaderState::new(cursors, unsupported, untested, is_seen);
+        state.skip_before = skip_before.and_then(Iso::from_millis);
+        state.filter = self.folder_filter()?;
+        Ok(state)
     }
 
     /// How many event keys are remembered for a source.
@@ -90,24 +106,28 @@ impl Store {
         // An event more than a day ahead of this clock cannot be right (the server would hold it
         // as CLOCK_SKEW for a day and then we would drop it): it never enters the buffer.
         let latest = outcome.read_at.millis() + crate::sync::CLOCK_SKEW_CAP_MS;
-        let (usable, future): (Vec<_>, Vec<_>) = outcome
-            .observations
-            .iter()
-            .partition(|o| o.occurred_at.millis() <= latest);
-        let payloads = usable
-            .into_iter()
-            .map(serde_json::to_string)
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let (mut payloads, mut folders, mut future) = (Vec::new(), Vec::new(), 0usize);
+        for (i, observation) in outcome.observations.iter().enumerate() {
+            if observation.occurred_at.millis() > latest {
+                future += 1;
+                continue;
+            }
+            payloads.push(serde_json::to_string(observation)?);
+            folders.push(outcome.folders.get(i).and_then(Option::as_deref));
+        }
         // Immediate: take the write lock now, waiting for it. A transaction that starts as a
         // read and later wants to write fails at once if another process wrote in between.
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if paused(&tx, outcome.source.name())? || filter::version(&tx)? != outcome.filter_version {
+            return Ok(Commit::Dropped);
+        }
         if !fits(&tx, &payloads, limits)? {
             return Ok(Commit::Full); // the transaction is dropped: nothing is written
         }
         let name = outcome.source.name();
-        write_buffer(&tx, outcome, &payloads, future.len())?;
+        write_buffer(&tx, outcome, &payloads, &folders, future)?;
         write_seen(&tx, name, outcome)?;
         write_cursors(&tx, name, outcome)?;
         write_unsupported(&tx, name, outcome)?;
@@ -171,11 +191,15 @@ fn write_buffer(
     tx: &Transaction,
     outcome: &ReadOutcome,
     payloads: &[String],
+    folders: &[Option<&Folder>],
     future: usize,
 ) -> Result<()> {
-    let mut insert = tx.prepare_cached("INSERT INTO spool(payload, queued_at) VALUES(?1, ?2)")?;
-    for payload in payloads {
-        insert.execute(params![payload, outcome.read_at.millis()])?;
+    let mut insert =
+        tx.prepare_cached("INSERT INTO spool(payload, queued_at, folder) VALUES(?1, ?2, ?3)")?;
+    for (payload, folder) in payloads.iter().zip(folders) {
+        // Written out row by row: the texts of every row at once are a lot to hold.
+        let folder = folder.map(serde_json::to_string).transpose()?;
+        insert.execute(params![payload, outcome.read_at.millis(), folder])?;
     }
     if future > 0 {
         tx.execute(

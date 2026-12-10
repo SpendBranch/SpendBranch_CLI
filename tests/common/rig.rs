@@ -241,7 +241,7 @@ pub fn observation(
     at: &str,
 ) -> spendbranch::contract::UsageObservation {
     let parser = if source == "codex" {
-        "codex/v1"
+        "codex/v2"
     } else {
         "claude-code/v2"
     };
@@ -281,6 +281,7 @@ impl Rig {
         use spendbranch::sources::outcome::ReadOutcome;
         let mut outcome = ReadOutcome::empty(Source::Codex, Iso::from_millis(read_at_ms).unwrap());
         outcome.observations = items;
+        outcome.filter_version = self.store().folder_filter().unwrap().version();
         self.store()
             .commit_read(&outcome, SpoolLimits::default())
             .unwrap();

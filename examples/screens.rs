@@ -20,7 +20,7 @@ use spendbranch::cli::{
 };
 use spendbranch::contract::{Iso, Source};
 use spendbranch::hooks::State;
-use spendbranch::sources::{claude_code, codex, outcome::SourceFacts};
+use spendbranch::sources::{claude_code, codex, folders::Rule, outcome::SourceFacts};
 use std::io::{BufRead, IsTerminal, Write};
 use std::time::Duration;
 
@@ -388,6 +388,7 @@ fn local(codex_hook: State, scheduled: bool, problems: bool) -> Local {
             },
         ],
         scheduled,
+        folders: Rule::default(),
     }
 }
 
@@ -544,6 +545,21 @@ fn setup(st: Style, o: &Options) {
         "{}",
         screen::step(st, &st.ok(), "Agents", "Claude Code found · Codex found")
     );
+    joint(st);
+    println!("{}", screen::step_start(st, "Folders"));
+    nested(st, &[m::FOLDERS_CHOOSE]);
+    nested(st, &m::FOLDERS_OPTIONS);
+    println!("{}{}", screen::nest(st), m::FOLDERS_ASK);
+    println!(
+        "{}",
+        screen::step(
+            st,
+            &st.ok(),
+            "Folders",
+            &m::folders_summary(&Rule::default())
+        )
+    );
+    nested(st, &[m::FOLDERS_CHANGE]);
     joint(st);
     println!(
         "{}",
