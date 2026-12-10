@@ -76,11 +76,11 @@ pub(in crate::commands) fn enable_with(ctx: &mut Ctx, source: Source, hint: bool
 }
 
 pub fn disable(ctx: &mut Ctx, source: Source) -> Result<i32> {
-    let account = open(ctx)?;
+    let mut account = open(ctx)?;
     if !account.store.is_connected()? {
         return say(ctx, m::NOT_CONNECTED, 1);
     }
-    account.store.disable_source(source)?;
+    account.store.pause_source(source)?;
     account.store.forget_grants()?;
     say(ctx, m::DISABLED, 0)
 }

@@ -44,7 +44,7 @@ pub const HELP_GROUPS: [Group; 4] = [
         "<agent> = claude-code | codex",
         &[
             ("enable <agent>", "start reading this agent's sessions"),
-            ("disable <agent>", "stop reading (keeps your place)"),
+            ("disable <agent>", "pause: drop what waits to upload"),
             ("hooks install <agent>", "send usage when a session ends"),
             (
                 "hooks uninstall <agent>",
@@ -145,8 +145,8 @@ pub const COMMAND_HELP: [CommandHelp; 11] = [
         name: "disable",
         usage: "<agent>",
         about: &[
-            "Stops reading this agent. The reading position is kept, so `enable`",
-            "picks up where it stopped.",
+            "Pauses this agent: what was waiting to upload is discarded, and what you",
+            "do while it is off is never read. `enable` starts from that moment.",
         ],
         options: &[AGENT_ARG],
     },
@@ -269,7 +269,10 @@ pub const LOGOUT_ALREADY_REVOKED: &str =
 pub const LOGOUT_NOT_REVOKED: &str =
     "The device could not be revoked on the server. Revoke it in \"My devices\" on the web.";
 pub const LOGOUT_LOCAL_DELETED: &str = "Local credentials deleted.";
-pub const DISABLED: &str = "Collection turned off. The reading position was kept.";
+pub const DISABLED: &str = "Collection turned off. What was waiting to upload was discarded; turning it on again starts from that moment.";
+pub const RELAY_STATE_UNREADABLE: &str = "the local state could not be read";
+pub const RELAY_PAUSED: &str =
+    "collection of Claude Code is off (`spendbranch enable claude-code`)";
 pub const NOT_AUTHORIZED_PREFIX: &str = "The company has not authorized";
 pub const INVALID_SERVER: &str = "Invalid server address";
 
@@ -512,6 +515,11 @@ pub fn report_drop(n: u64) -> bool {
 
 pub fn relay_stopped(why: &str) -> String {
     format!("The relay stopped: {why}")
+}
+
+/// Batches the person's own settings keep from leaving, said at the same pace as lost ones.
+pub fn relay_discarded(n: u64, why: &str) -> String {
+    format!("Discarded {n} batch(es) so far: {why}")
 }
 
 pub fn relay_dropped(n: u64, why: &str) -> String {

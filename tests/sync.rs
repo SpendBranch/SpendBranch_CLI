@@ -1265,6 +1265,7 @@ fn turning_a_source_on_or_off_or_signing_in_or_out_forgets_the_answer() {
     let rig = Rig::ready();
     let kept = |rig: &Rig| rig.sync_state("grantsView").is_some();
     let sync = |rig: &Rig| {
+        rig.run(&["enable", "codex"]); // a paused source holds nothing
         rig.buffer(
             now_ms(),
             vec![observation(

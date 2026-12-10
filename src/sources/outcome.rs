@@ -10,6 +10,8 @@ pub struct ReaderState<'a> {
     /// Files whose format we could not read, so a repeated gap is not reported.
     pub unsupported_files: HashSet<String>,
     pub untested_version: Option<String>,
+    /// Nothing that happened before this is collected (the source was paused until then).
+    pub skip_before: Option<Iso>,
     seen: Box<dyn Fn(u64) -> bool + 'a>,
 }
 
@@ -24,8 +26,14 @@ impl<'a> ReaderState<'a> {
             cursors,
             unsupported_files,
             untested_version,
+            skip_before: None,
             seen: Box::new(seen),
         }
+    }
+
+    /// Whether what happened at `at` is collected.
+    pub fn collects(&self, at: Iso) -> bool {
+        self.skip_before.is_none_or(|floor| at >= floor)
     }
 
     /// Whether the event with this `key_hash` was already read.

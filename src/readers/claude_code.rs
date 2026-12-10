@@ -328,21 +328,26 @@ impl<'a> Scan<'a> {
         };
         self.reread.insert(key.clone());
         self.untested = result.untested_version.clone().or(self.untested.take());
-        if result.format == Format::UnsupportedFormat
-            || too_many_unsupported(result.unsupported_lines.len(), file.non_empty)
-        {
+        let unreadable = result.format == Format::UnsupportedFormat
+            || too_many_unsupported(result.unsupported_lines.len(), file.non_empty);
+        // What is left out is remembered as read all the same: a forked session copies it.
+        let mut observations = result.observations;
+        observations.retain(|o| {
+            let hash = key_hash(o.external_event_id.as_str());
+            self.fresh.insert(hash);
+            self.out.seen.push((hash, o.occurred_at));
+            self.state.collects(o.occurred_at)
+        });
+        if unreadable {
             self.unsupported.push(key);
-            self.gap(&result.observations);
+            self.gap(&observations);
         }
         let repository = file
             .cwd
             .as_deref()
             .and_then(|cwd| self.repos.resolve(cwd))
             .and_then(|r| Repository::new(&r));
-        for mut observation in result.observations {
-            let hash = key_hash(observation.external_event_id.as_str());
-            self.fresh.insert(hash);
-            self.out.seen.push((hash, observation.occurred_at));
+        for mut observation in observations {
             observation.repository = repository.clone();
             with_account(&mut observation, self.local.as_ref());
             self.out.observations.push(observation);

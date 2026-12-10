@@ -436,7 +436,13 @@ impl<'a> Scan<'a> {
         }
         self.cursors.insert(key, cursor_json(&cursor));
         self.untested = result.untested_version.clone().or(self.untested.take());
-        self.out.observations.extend(result.observations);
+        let state = self.state;
+        self.out.observations.extend(
+            result
+                .observations
+                .into_iter()
+                .filter(|o| state.collects(o.occurred_at)),
+        );
         if let Some(thread) = result.thread_id {
             self.advance_thread(thread, result.last_ordinal, path, stat);
         }

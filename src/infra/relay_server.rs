@@ -35,6 +35,8 @@ pub enum Event {
     Forwarded { malformed: usize },
     /// The batch was lost: why, in words that repeat nothing the agent sent.
     Dropped(String),
+    /// The person's own settings keep the batch on this machine: why.
+    Held(&'static str),
 }
 
 /// Sends a filtered payload on. `Ok` carries how many records the server did not take.

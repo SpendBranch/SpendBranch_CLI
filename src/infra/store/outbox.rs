@@ -121,8 +121,10 @@ impl Store {
             let mut insert =
                 tx.prepare_cached("INSERT INTO spool(payload, queued_at) VALUES(?1, ?2)")?;
             for item in &change.requeue {
-                delete.execute([item.id])?;
-                insert.execute(params![item.payload, item.queued_at])?;
+                // Gone already (`disable` was typed while it was on its way): it stays gone.
+                if delete.execute([item.id])? == 1 {
+                    insert.execute(params![item.payload, item.queued_at])?;
+                }
             }
             let mut delete = tx.prepare_cached("DELETE FROM pending_coverage WHERE id = ?1")?;
             for id in &change.remove_coverage {

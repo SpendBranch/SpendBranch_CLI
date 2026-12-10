@@ -1,7 +1,7 @@
 //! What readers leave behind: the buffer, pending coverage, seen keys and cursors, all
 //! committed together.
-use super::{Result, Store};
-use crate::contract::{CoverageReport, Source};
+use super::{Result, Store, account::paused};
+use crate::contract::{CoverageReport, Iso, Source};
 use crate::sources::outcome::{ReadOutcome, ReaderState};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -29,6 +29,8 @@ pub enum Commit {
     Stored,
     /// The buffer has no room: nothing was written, so the same data is read again later.
     Full,
+    /// The source was turned off while it was being read: nothing was written.
+    Paused,
 }
 
 impl Store {
@@ -62,6 +64,15 @@ impl Store {
             )
             .optional()?
             .flatten();
+        let skip_before: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT skip_before FROM source WHERE name = ?1",
+                [name],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
         let conn = &self.conn;
         let is_seen = move |hash: u64| {
             // A failed lookup counts as "not seen": the worst case is sending an event twice,
@@ -70,7 +81,9 @@ impl Store {
                 .and_then(|mut q| q.exists(params![name, hash as i64]))
                 .unwrap_or(false)
         };
-        Ok(ReaderState::new(cursors, unsupported, untested, is_seen))
+        let mut state = ReaderState::new(cursors, unsupported, untested, is_seen);
+        state.skip_before = skip_before.and_then(Iso::from_millis);
+        Ok(state)
     }
 
     /// How many event keys are remembered for a source.
@@ -103,6 +116,9 @@ impl Store {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if paused(&tx, outcome.source.name())? {
+            return Ok(Commit::Paused);
+        }
         if !fits(&tx, &payloads, limits)? {
             return Ok(Commit::Full); // the transaction is dropped: nothing is written
         }

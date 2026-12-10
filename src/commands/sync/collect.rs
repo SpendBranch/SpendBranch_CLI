@@ -44,6 +44,8 @@ pub(super) fn collect(ctx: &mut Ctx, store: &mut Store, tally: &mut Tally) -> Re
             continue;
         };
         match store.commit_read(&outcome, SpoolLimits::default())? {
+            // Turned off while it was being read: as if it had been off all along.
+            Commit::Paused => {}
             Commit::Stored => {
                 let n = outcome.observations.len() as u64;
                 tally.collected += n;

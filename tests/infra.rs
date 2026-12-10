@@ -27,7 +27,7 @@ fn a_new_database_has_the_schema_wal_and_private_permissions() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("data");
     let store = Store::open(&dir).unwrap();
-    assert_eq!(user_version(&dir), 3);
+    assert_eq!(user_version(&dir), 4);
     let conn = Connection::open(dir.join("state.db")).unwrap();
     for table in [
         "meta",
@@ -73,7 +73,7 @@ fn reopening_keeps_the_data_and_does_not_migrate_again() {
         Some("http://localhost:3000")
     );
     assert_eq!(again.meta_get("missing").unwrap(), None);
-    assert_eq!(user_version(dir.path()), 3);
+    assert_eq!(user_version(dir.path()), 4);
 }
 
 #[test]
@@ -244,7 +244,7 @@ fn many_processes_opening_a_new_database_at_once_all_succeed() {
                 .unwrap()
                 .unwrap_or_else(|e| panic!("round {round}: every opener must succeed: {e}"));
         }
-        assert_eq!(user_version(&path), 3);
+        assert_eq!(user_version(&path), 4);
     }
 }
 
@@ -258,7 +258,7 @@ fn a_newer_database_is_a_typed_error() {
         .unwrap();
     assert!(matches!(
         Store::open(dir.path()),
-        Err(spendbranch::infra::store::Error::NewerSchema { found: 7, known: 3 })
+        Err(spendbranch::infra::store::Error::NewerSchema { found: 7, known: 4 })
     ));
 }
 
@@ -558,7 +558,7 @@ fn migration_2_keeps_what_was_buffered_and_dates_it_as_entering_now() {
         .unwrap();
     }
     let store = Store::open(dir.path()).unwrap();
-    assert_eq!(user_version(dir.path()), 3);
+    assert_eq!(user_version(dir.path()), 4);
     let items = store.queued(&["codex"], i64::MAX, 10).unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].id, 7, "the id is kept, so the order is");
@@ -723,12 +723,13 @@ fn migration_3_counts_what_was_already_buffered() {
             "DROP TRIGGER spool_size_insert; DROP TRIGGER spool_size_delete;
              DROP TRIGGER spool_size_update; DROP TABLE spool_size;
              DROP INDEX spool_source; DROP INDEX pending_coverage_source; DROP INDEX seen_age;
+             ALTER TABLE source DROP COLUMN paused; ALTER TABLE source DROP COLUMN skip_before;
              PRAGMA user_version = 2;",
         )
         .unwrap();
     }
     let store = Store::open(dir.path()).unwrap();
-    assert_eq!(user_version(dir.path()), 3);
+    assert_eq!(user_version(dir.path()), 4);
     assert_eq!(store.pending_counts().unwrap().0, 2);
     let conn = Connection::open(dir.path().join("state.db")).unwrap();
     let items: i64 = conn
