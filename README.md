@@ -1,6 +1,6 @@
 # SpendBranch CLI
 
-Collects only company-authorized metadata (IDs, model, token counts, normalized repository and branch) from local AI coding agent sessions and uploads it to SpendBranch. Prompts, responses, code and local paths never leave the device.
+Collects only company-authorized metadata (IDs, model, token counts, speed tier, inference region, normalized repository and branch) from local AI coding agent sessions and uploads it to SpendBranch. Prompts, responses, code and local paths never leave the device.
 
 Status: pre-release.
 

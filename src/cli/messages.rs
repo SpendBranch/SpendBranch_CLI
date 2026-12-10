@@ -20,9 +20,9 @@ pub const OTEL_CODEX_REFUSED: &str = "Codex is not collected through OpenTelemet
 
 pub const TAGLINE: &str = "· usage metadata for your organization";
 pub const PRIVACY: [&str; 3] = [
-    "Sends only company-authorized metadata: IDs, model, token counts,",
-    "normalized repository, and branch. Prompts, responses, code, and paths",
-    "never leave the device.",
+    "Sends only company-authorized metadata: IDs, model, token counts, speed,",
+    "inference region, normalized repository, and branch.",
+    "Prompts, responses, code, and paths never leave the device.",
 ];
 
 /// The grouped command list: (group, note, [(command, what it does)]). Order = order of use.
