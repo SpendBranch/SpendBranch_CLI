@@ -64,6 +64,8 @@ pub(super) fn observation_of(
         payer_account_ref: meta.account.as_deref().and_then(AccountRef::new),
         payer_evidence: meta.account.as_ref().map(|_| PayerEvidence::Transcript),
         billing_mode: (meta.account.is_some() && plan_seen).then_some(BillingMode::Subscription),
+        speed: None,
+        inference_region: None,
         repository: match meta.repository.as_deref() {
             Some(r) => Some(Repository::new(r)?),
             None => None,

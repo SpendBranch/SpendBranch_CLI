@@ -47,6 +47,23 @@ pub enum BillingMode {
     Api,
 }
 
+/// How fast the answer was served. Absent from an observation means `Standard`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Speed {
+    Standard,
+    Fast,
+    Ultrafast,
+}
+
+/// Where the inference ran. Absent from an observation means `Global`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InferenceRegion {
+    Global,
+    Us,
+}
+
 mod batch;
 mod counters;
 mod coverage;

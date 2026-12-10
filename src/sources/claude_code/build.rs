@@ -77,6 +77,8 @@ pub(super) fn observation_of(
         payer_account_ref: payer.and_then(AccountRef::new),
         payer_evidence: payer.map(|_| PayerEvidence::Transcript),
         billing_mode: None,
+        speed: None,
+        inference_region: None,
         repository: None,
         branch: m.branch.as_deref().and_then(Branch::new),
     })
