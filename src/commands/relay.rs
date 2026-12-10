@@ -5,8 +5,9 @@ use super::{
     account::{self, Loaded},
     otel::{PORT_KEY, TOKEN_KEY},
     say,
+    sync::outdated_here,
 };
-use crate::cli::{VERSION, messages as m};
+use crate::cli::{VERSION, messages as m, render};
 use crate::contract::Source;
 use crate::infra::{
     http::{Client, Signer},
@@ -104,18 +105,23 @@ pub(super) fn run(ctx: &mut Ctx, port: Option<u16>) -> Result<i32> {
 }
 
 /// Why nothing may leave now. A state that cannot be read is a reason too.
-fn kept_here(dir: &std::path::Path) -> Option<&'static str> {
-    let state =
-        Store::open(dir).and_then(|s| Ok((s.is_paused(Source::ClaudeCode)?, s.folder_filter()?)));
-    match state {
-        Ok((true, _)) => Some(m::RELAY_PAUSED),
-        // OpenTelemetry carries no folder: with a filter, nothing of it can be told apart.
-        Ok((false, filter)) => filter
-            .current()
-            .is_some_and(Rule::filters)
-            .then_some(m::RELAY_FILTERED),
-        Err(_) => Some(m::RELAY_STATE_UNREADABLE),
+fn kept_here(dir: &std::path::Path) -> Option<String> {
+    why_kept(dir).unwrap_or_else(|_| Some(m::RELAY_STATE_UNREADABLE.into()))
+}
+
+fn why_kept(dir: &std::path::Path) -> Result<Option<String>> {
+    let store = Store::open(dir)?;
+    if store.is_paused(Source::ClaudeCode)? {
+        return Ok(Some(m::RELAY_PAUSED.into()));
     }
+    // The server would refuse it; the transcripts are read once the company renews.
+    if outdated_here(&store, Source::ClaudeCode)? {
+        let agent = render::agent_name(Source::ClaudeCode);
+        return Ok(Some(m::different_fields(agent)));
+    }
+    // OpenTelemetry carries no folder: with a filter, nothing of it can be told apart.
+    let filtered = store.folder_filter()?.current().is_some_and(Rule::filters);
+    Ok(filtered.then(|| m::RELAY_FILTERED.into()))
 }
 
 /// Tells the screen about lost batches and left-out values until the server ends; asks it to end
@@ -149,7 +155,7 @@ fn show_events(
             Ok(Event::Held(why)) => {
                 kept += 1;
                 if m::report_drop(kept) {
-                    writeln!(ctx.out, "{}", m::relay_discarded(kept, why))?;
+                    writeln!(ctx.out, "{}", m::relay_discarded(kept, &why))?;
                     ctx.out.flush()?;
                 }
             }

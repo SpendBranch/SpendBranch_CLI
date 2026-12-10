@@ -53,6 +53,7 @@ pub fn status(ctx: &mut Ctx) -> Result<i32> {
     };
     match fetch_status(&connection) {
         Ok(view) => {
+            crate::commands::sync::refresh_authorization(&account.store, &view)?;
             let remote = render::Remote {
                 view: &view,
                 server: &connection.server.base(),

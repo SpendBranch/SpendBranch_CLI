@@ -5,14 +5,6 @@ use super::{Loaded, fetch_status, load, now, open};
 use crate::api::SourceState;
 use crate::cli::{messages as m, render};
 use crate::contract::Source;
-use crate::sources::{claude_code as claude_parser, codex as codex_parser};
-
-fn parser_of(source: Source) -> (&'static str, &'static [&'static str]) {
-    match source {
-        Source::ClaudeCode => (claude_parser::PARSER, &claude_parser::FIELDS),
-        Source::Codex => (codex_parser::PARSER, &codex_parser::FIELDS),
-    }
-}
 
 pub fn enable(ctx: &mut Ctx, source: Source) -> Result<i32> {
     enable_with(ctx, source, true)
@@ -31,6 +23,9 @@ pub(in crate::commands) fn enable_with(ctx: &mut Ctx, source: Source, hint: bool
         Ok(v) => v,
         Err(text) => return say(ctx, &text, 1),
     };
+    // Whatever the answer is, it is what the company authorizes now.
+    account.store.forget_grants()?;
+    crate::commands::sync::remember_authorization(&account.store, &view)?;
     let agent = render::agent_name(source);
     let Some(granted) = view
         .sources
@@ -41,14 +36,8 @@ pub(in crate::commands) fn enable_with(ctx: &mut Ctx, source: Source, hint: bool
     };
     // Every field this reader reads must be on the owner's list, the same names in the same
     // order: anything else is refused at upload (`FIELDS_NOT_AUTHORIZED`).
-    let (parser, fields) = parser_of(source);
-    if granted.parser_version.as_str() != parser
-        || !granted
-            .fields
-            .iter()
-            .map(String::as_str)
-            .eq(fields.iter().copied())
-    {
+    let (_, fields) = source.reader();
+    if !source.is_authorized_by(granted.parser_version.as_str(), &granted.fields) {
         return say(ctx, &m::different_fields(agent), 1);
     }
     if hint {
@@ -59,8 +48,6 @@ pub(in crate::commands) fn enable_with(ctx: &mut Ctx, source: Source, hint: bool
     } else {
         writeln!(ctx.out, "{}", m::fields_line(agent, source.arg(), fields))?;
     }
-    account.store.forget_grants()?;
-    crate::commands::sync::remember_authorization(&account.store, &view)?;
     // Already on: keep the date it started, or the first days would fall out of the window.
     if account.store.source_facts(source)?.enabled_since.is_none() {
         account.store.enable_source(source, now())?;

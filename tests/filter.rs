@@ -1,8 +1,9 @@
-//! What a person keeps from leaving this machine: a paused agent and the folder filter.
+//! What is kept from leaving this machine: a paused agent, the folder filter, and an agent the
+//! company authorized for something else than this build reads.
 //! Journeys through the real readers, with synthetic sessions in the rig's own home.
 use crate::rig;
 
-use rig::{Rig, now_ms, observation};
+use rig::{Rig, authorize, now_ms, observation};
 use serde_json::{Value, json};
 use spendbranch::cli::messages as m;
 use spendbranch::contract::{Iso, Source};
@@ -867,4 +868,246 @@ fn a_dry_run_judges_an_account_switch_like_the_real_run_and_remembers_nothing() 
     );
     let after = rig.store().meta_get("claude_account").unwrap().unwrap();
     assert!(after.contains("org_b"), "{after}");
+}
+
+// --- an authorization made for something else than this build reads ------------------------
+
+/// One answer of each agent, not read yet.
+fn one_of_each(rig: &Rig) {
+    append(
+        &claude_file(rig, "a"),
+        &[claude("claude-1", "/synthetic/work", MINUTE)],
+    );
+    let codex = codex_file(rig, "thread-1");
+    append(&codex, &[codex_meta("thread-1", "/synthetic/work")]);
+    append(&codex, &codex_turn("codex-1", 1, MINUTE));
+}
+
+/// Changes what the company authorized for `source`; the answer saved here stays.
+fn company_changes(rig: &Rig, source: &str, edit: impl Fn(&mut Value)) {
+    rig.server.configure(|s| {
+        for granted in s.sources.iter_mut().filter(|g| g["source"] == source) {
+            edit(granted);
+        }
+    });
+}
+
+fn older_parser(granted: &mut Value) {
+    granted["parserVersion"] = json!("claude-code/v2");
+}
+
+/// Events and coverage ranges of `source` that reached the server.
+fn reached(rig: &Rig, source: &str) -> (usize, usize) {
+    let s = rig.server.state.lock().unwrap();
+    let of = |list: &[Value]| list.iter().filter(|v| v["source"] == source).count();
+    (of(&s.stored), of(&s.stored_coverage))
+}
+
+#[test]
+fn an_agent_authorized_for_something_else_is_neither_read_nor_sent() {
+    type Edit = fn(&mut Value);
+    let cases: [(&str, &str, Edit); 6] = [
+        ("claude_code", "Claude Code", older_parser),
+        ("claude_code", "Claude Code", |g| {
+            g["fields"].as_array_mut().unwrap().pop();
+        }),
+        ("claude_code", "Claude Code", |g| {
+            g["fields"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("message.new"));
+        }),
+        ("claude_code", "Claude Code", |g| {
+            g["fields"].as_array_mut().unwrap().swap(0, 1);
+        }),
+        ("claude_code", "Claude Code", |g| {
+            older_parser(g);
+            g["state"] = json!("expired");
+        }),
+        ("codex", "Codex", |g| g["parserVersion"] = json!("codex/v2")),
+    ];
+    for (case, (source, agent, edit)) in cases.into_iter().enumerate() {
+        let rig = Rig::ready();
+        one_of_each(&rig);
+        rig.buffer(
+            now_ms(),
+            vec![observation(source, "s9", "waiting", &at(MINUTE))],
+        );
+        let kind = if source == "codex" {
+            Source::Codex
+        } else {
+            Source::ClaudeCode
+        };
+        let gap = spendbranch::sources::coverage::failure_now(
+            kind,
+            Iso::from_millis(now_ms()).unwrap(),
+            spendbranch::contract::GapReason::AdapterError,
+        );
+        rig.store().add_pending_coverage(&[gap]).unwrap();
+        company_changes(&rig, source, edit);
+
+        let other = if source == "codex" {
+            "claude-1"
+        } else {
+            "codex-1"
+        };
+        // Asked first, then going by the recent answer: the same both times.
+        for _ in 0..2 {
+            let out = rig.run(&["sync"]);
+            assert_eq!(out.code, 0, "{case}: {}", out.text);
+            assert!(
+                out.text.contains(&m::different_fields(agent)),
+                "{case}: {}",
+                out.text
+            );
+            assert!(
+                !out.text.contains("has not authorized"),
+                "{case}: {}",
+                out.text
+            );
+            assert_eq!(sent(&rig), [other], "{case}");
+            assert_eq!(reached(&rig, source), (0, 0), "{case}");
+            assert_eq!(rig.store().pending_counts().unwrap(), (1, 1), "{case}");
+        }
+
+        // Renewed: what was left is picked up.
+        authorize(&rig);
+        rig.store().forget_grants().unwrap();
+        sync(&rig);
+        let mut all = vec!["claude-1", "codex-1", "waiting"];
+        all.sort_unstable();
+        assert_eq!(sent(&rig), all, "{case}");
+    }
+}
+
+#[test]
+fn an_answer_saved_by_a_build_that_kept_no_field_list_is_asked_again() {
+    let rig = Rig::ready();
+    let old = json!({"at": now_ms(), "sources": {"claude_code": null, "codex": null}}).to_string();
+    for key in ["grantsView", "lastAuthorization"] {
+        rig.store().sync_set(key, &old).unwrap();
+    }
+    company_changes(&rig, "claude_code", older_parser);
+    one_of_each(&rig);
+    sync(&rig);
+    assert_eq!(sent(&rig), ["codex-1"]);
+}
+
+#[test]
+fn when_the_server_cannot_be_asked_the_last_answer_decides_what_is_read() {
+    let rig = Rig::ready();
+    company_changes(&rig, "claude_code", older_parser);
+    sync(&rig); // asks, with nothing to read yet
+    one_of_each(&rig);
+    let calls = rig.paths_seen().len();
+
+    // Waiting before the next try: nothing is asked.
+    rig.store().forget_grants().unwrap();
+    rig.store()
+        .sync_set("nextAttemptAt", &at(-5 * MINUTE))
+        .unwrap();
+    sync(&rig);
+    assert_eq!(rig.paths_seen().len(), calls);
+    assert_eq!(rig.buffered(), 1, "Codex alone was read");
+
+    // A server that cannot be reached.
+    let nobody = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    rig.store().sync_delete(&["nextAttemptAt"]).unwrap();
+    rig.store()
+        .meta_set("server", &format!("http://{nobody}"))
+        .unwrap();
+    rig.run(&["sync"]);
+    assert_eq!(rig.buffered(), 1);
+}
+
+#[test]
+fn an_outdated_answer_found_while_uploading_keeps_what_waits_and_says_why() {
+    let rig = Rig::ready();
+    sync(&rig); // asks
+    company_changes(&rig, "claude_code", older_parser);
+    // Older than the window of the recent answer: it is asked again before anything is dropped.
+    rig.buffer(
+        now_ms(),
+        vec![observation(
+            "claude_code",
+            "s9",
+            "october",
+            "2026-10-15T10:00:00.000Z",
+        )],
+    );
+    let out = rig.run(&["sync"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(
+        out.text.contains(&m::different_fields("Claude Code")),
+        "{}",
+        out.text
+    );
+    assert_eq!(rig.buffered(), 1);
+    assert!(rig.store().rejected_counts().unwrap().is_empty());
+}
+
+#[test]
+fn a_dry_run_goes_by_the_last_answer_any_command_saw() {
+    for step in [
+        &["sync"][..],
+        &["status"][..],
+        &["enable", "claude-code"][..],
+        &["login"][..],
+    ] {
+        let rig = Rig::ready();
+        sync(&rig); // a current answer is saved
+        rig.store().forget_grants().unwrap();
+        company_changes(&rig, "claude_code", older_parser);
+        rig.run(step);
+        one_of_each(&rig);
+        rig.buffer(
+            now_ms(),
+            vec![observation("claude_code", "s9", "waiting", &at(MINUTE))],
+        );
+        let out = dry_run(&rig);
+        assert_eq!(would_send(&out.text), ["codex-1"], "{step:?}: {}", out.text);
+        assert!(
+            out.text.contains(&m::different_fields("Claude Code")),
+            "{step:?}: {}",
+            out.text
+        );
+        assert!(
+            !out.text.contains("events of Claude Code stay here"),
+            "{step:?}: {}",
+            out.text
+        );
+    }
+}
+
+#[test]
+fn after_status_saw_the_renewal_the_next_sync_reads_again() {
+    let rig = Rig::ready();
+    company_changes(&rig, "claude_code", older_parser);
+    sync(&rig);
+    authorize(&rig);
+    assert_eq!(rig.run(&["status"]).code, 0);
+    one_of_each(&rig);
+    sync(&rig);
+    assert_eq!(sent(&rig), ["claude-1", "codex-1"]);
+}
+
+#[test]
+fn on_a_terminal_the_read_step_says_which_agent_is_not_authorized() {
+    let rig = Rig::ready();
+    company_changes(&rig, "claude_code", older_parser);
+    one_of_each(&rig);
+    let out = rig.run_with(&["sync"], "", true, &[]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    let screen = rig::on_screen(&out.text);
+    assert_eq!(
+        screen[0], "[!] Read        Claude Code not authorized · Codex 1 new",
+        "{screen:#?}"
+    );
+    assert!(
+        screen[1].starts_with("│   The company authorized a different"),
+        "{screen:#?}"
+    );
 }

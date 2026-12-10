@@ -720,6 +720,41 @@ fn the_program_discards_what_comes_from_a_paused_agent_and_says_so() {
 }
 
 #[test]
+fn the_program_discards_while_the_last_authorization_it_saw_is_outdated() {
+    let rig = Rig::new();
+    authorize(&rig);
+    assert_eq!(rig.run(&["login"]).code, 0);
+    let (_, token) = agent_endpoint(&rig);
+    let port = free_port();
+    let mut child = start_program(&rig, port);
+    // Seen while the relay is already running.
+    rig.server.configure(|s| {
+        s.sources[0]["parserVersion"] = serde_json::json!("claude-code/v2");
+    });
+    assert_eq!(rig.run(&["status"]).code, 0);
+
+    let (status, body) = post_to(port, &token, &sample());
+    assert_eq!(status, 200, "the agent is not asked to send it again");
+    assert!(body.contains("rejectedLogRecords"), "{body}");
+    assert!(rig.server.state.lock().unwrap().otlp.received.is_empty());
+
+    // Renewed, and seen again.
+    authorize(&rig);
+    assert_eq!(rig.run(&["status"]).code, 0);
+    assert_eq!(post_to(port, &token, &sample()), (200, "{}".to_owned()));
+
+    child.0.kill().unwrap();
+    let mut out = String::new();
+    let pipe = child.0.stdout.take().unwrap();
+    std::io::Read::read_to_string(&mut { pipe }, &mut out).unwrap();
+    let why = spendbranch::cli::messages::different_fields("Claude Code");
+    assert!(
+        out.contains(&format!("Discarded 1 batch(es) so far: {why}")),
+        "{out}"
+    );
+}
+
+#[test]
 fn the_program_discards_everything_while_a_folder_filter_is_set_and_says_so() {
     let rig = Rig::new();
     authorize(&rig);

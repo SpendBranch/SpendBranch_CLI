@@ -648,7 +648,7 @@ pub fn relay_stopped(why: &str) -> String {
     format!("The relay stopped: {why}")
 }
 
-/// Batches the person's own settings keep from leaving, said at the same pace as lost ones.
+/// Batches kept from leaving (see `Event::Held`), said at the same pace as lost ones.
 pub fn relay_discarded(n: u64, why: &str) -> String {
     format!("Discarded {n} batch(es) so far: {why}")
 }

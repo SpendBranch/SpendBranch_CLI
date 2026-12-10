@@ -2,6 +2,7 @@
 use super::super::account::now;
 use super::super::{Ctx, Result};
 use super::super::{redraw, wipe};
+use super::authorization::Answer;
 use super::{BOTH, Read, Tally};
 use crate::cli::{messages as m, render};
 use crate::contract::{Iso, Source};
@@ -9,7 +10,14 @@ use crate::infra::store::{Commit, SpoolLimits, Store};
 use crate::readers::{claude_code, codex};
 use crate::sync::{self as rules};
 
-pub(super) fn collect(ctx: &mut Ctx, store: &mut Store, tally: &mut Tally) -> Result<()> {
+/// `authorized` is what is known of the authorization: a source it is outdated for is not read,
+/// so nothing of it moves until the company renews.
+pub(super) fn collect(
+    ctx: &mut Ctx,
+    store: &mut Store,
+    tally: &mut Tally,
+    authorized: Option<&Answer>,
+) -> Result<()> {
     let at = now();
     let mut any_on = false;
     // On a terminal, which agent is being read (reading cannot leave this thread to spin).
@@ -20,6 +28,12 @@ pub(super) fn collect(ctx: &mut Ctx, store: &mut Store, tally: &mut Tally) -> Re
             continue;
         }
         any_on = true;
+        if authorized.is_some_and(|a| a.outdated(source)) {
+            let agent = render::agent_name(source);
+            writeln!(ctx.out, "{}", m::different_fields(agent))?;
+            tally.read.push((source, Read::Outdated));
+            continue;
+        }
         if ctx.style.tty {
             let line = crate::cli::screen::spinner(
                 ctx.style,

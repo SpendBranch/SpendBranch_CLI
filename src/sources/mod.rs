@@ -26,6 +26,21 @@ pub mod version;
 pub use crate::contract::Source;
 
 impl Source {
+    /// The version of this build's reader of the tool, and the fields it reads.
+    pub fn reader(self) -> (&'static str, &'static [&'static str]) {
+        match self {
+            Source::ClaudeCode => (claude_code::PARSER, &claude_code::FIELDS),
+            Source::Codex => (codex::PARSER, &codex::FIELDS),
+        }
+    }
+
+    /// Whether an authorization is for what this build reads: the same version, and the same
+    /// field names in the same order. The server takes nothing else.
+    pub fn is_authorized_by(self, parser_version: &str, fields: &[String]) -> bool {
+        let (parser, read) = self.reader();
+        parser_version == parser && fields.iter().map(String::as_str).eq(read.iter().copied())
+    }
+
     /// The spelling the agents' hook lines and our own messages use: `claude-code`, `codex`.
     pub fn arg(self) -> &'static str {
         match self {
