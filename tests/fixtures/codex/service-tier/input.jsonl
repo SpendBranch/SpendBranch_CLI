@@ -34,3 +34,8 @@
 {"timestamp":"2026-01-01T10:00:33.000Z","type":"token_usage_record","ordinal":33,"payload":{"thread_id":"thread_synth_1","turn_id":"turn_10","response_id":"resp_11","usage":{"input_tokens":100,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":10,"reasoning_output_tokens":0,"total_tokens":110}}}
 {"timestamp":"2026-01-01T10:00:34.000Z","type":"event_msg","ordinal":34,"payload":{"type":"thread_settings_applied","thread_settings":{"model":"gpt-test-1","service_tier":"ultrafast"}}}
 {"timestamp":"2026-01-01T10:00:35.000Z","type":"token_usage_record","ordinal":35,"payload":{"thread_id":"thread_synth_1","turn_id":"turn_11","response_id":"resp_12","usage":{"input_tokens":100,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":10,"reasoning_output_tokens":0,"total_tokens":110}}}
+{"timestamp":"2026-01-01T10:00:36.000Z","type":"event_msg","ordinal":36,"payload":{"type":"thread_settings_applied","thread_settings":{"model":"gpt-test-1","service_tier":"fast"}}}
+{"timestamp":"2026-01-01T10:00:37.000Z","type":"turn_context","ordinal":37,"payload":{"turn_id":"turn_12","model":"gpt-test-1"}}
+{"timestamp":"2026-01-01T10:00:38.000Z","type":"event_msg","ordinal":38,"payload":{"type":"thread_settings_applied","thread_settings":{"model":"gpt-test-1","service_tier":"default"}}}
+{"timestamp":"2026-01-01T10:00:39.000Z","type":"turn_context","ordinal":39,"payload":{"turn_id":"turn_12","model":"gpt-test-1"}}
+{"timestamp":"2026-01-01T10:00:40.000Z","type":"token_usage_record","ordinal":40,"payload":{"thread_id":"thread_synth_1","turn_id":"turn_12","response_id":"resp_13","usage":{"input_tokens":100,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":10,"reasoning_output_tokens":0,"total_tokens":110}}}
