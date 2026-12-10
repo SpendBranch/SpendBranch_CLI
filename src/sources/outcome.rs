@@ -3,6 +3,7 @@
 use crate::contract::{CoverageReport, Iso, Source, UsageObservation};
 use crate::sources::folders::{Filter, Folder};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// The saved state a reader starts from (read from `state.db`, never written by the reader).
 pub struct ReaderState<'a> {
@@ -60,7 +61,7 @@ pub struct ReadOutcome {
     pub observations: Vec<UsageObservation>,
     /// The folder each observation was made in, in the same order (missing: not known). It
     /// stays on this machine: it is never part of an observation.
-    pub folders: Vec<Option<Folder>>,
+    pub folders: Vec<Option<Arc<Folder>>>,
     /// The version of the folder filter the read was made under.
     pub filter_version: i64,
     pub coverage: Vec<CoverageReport>,

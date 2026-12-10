@@ -425,7 +425,7 @@ impl<'a> Scan<'a> {
         let hard = result.format == Format::UnsupportedFormat;
         if hard || too_many_unsupported(result.unsupported_lines.len(), non_empty) {
             let folder = self.folders.of(result.folder.as_deref());
-            if self.state.collects(folder.as_ref(), self.now) {
+            if self.state.collects(folder.as_deref(), self.now) {
                 self.out.coverage.push(failure_now(
                     Source::Codex,
                     self.now,
@@ -449,7 +449,7 @@ impl<'a> Scan<'a> {
             let folder = self.folders.of(cwd.as_deref());
             if self
                 .state
-                .collects(folder.as_ref(), observation.occurred_at)
+                .collects(folder.as_deref(), observation.occurred_at)
             {
                 self.out.observations.push(observation);
                 self.out.folders.push(folder);

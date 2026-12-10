@@ -15,7 +15,8 @@ pub struct Parser<'a> {
     recognized: usize,
     payer: Option<String>,
     untested: Option<String>,
-    folders: Vec<String>,
+    /// Each folder is held once; every answer made in it points to the same text.
+    folders: Vec<Arc<str>>,
 }
 
 impl<'a> Parser<'a> {
@@ -52,11 +53,12 @@ impl<'a> Parser<'a> {
             return;
         };
         if let Some(folder) = line.cwd.str().filter(|f| !f.is_empty())
-            && self.folders.last().is_none_or(|last| last != folder)
+            && self.folders.last().is_none_or(|last| &**last != folder)
         {
             // Kept in order of use: the last one is where the session is now.
-            self.folders.retain(|known| known != folder);
-            self.folders.push(folder.to_owned());
+            let known = self.folders.iter().position(|known| &**known == folder);
+            let folder = known.map_or_else(|| Arc::from(folder), |i| self.folders.remove(i));
+            self.folders.push(folder);
         }
         if line.kind.str() == Some("bridge-session") {
             return self.bridge(&line);

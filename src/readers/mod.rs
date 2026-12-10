@@ -11,6 +11,7 @@ pub mod lines;
 
 use crate::sources::folders::Folder;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// A folder as the disk knows it: where it really is, when it is still there. A path that
 /// would make this machine contact another one is left as it is.
@@ -43,15 +44,15 @@ pub fn named_folder(typed: &str, home: Option<&Path>) -> (Folder, bool) {
 
 /// The folders met during one read, each looked up once.
 #[derive(Default)]
-pub(crate) struct Folders(std::collections::HashMap<String, Folder>);
+pub(crate) struct Folders(std::collections::HashMap<String, Arc<Folder>>);
 
 impl Folders {
-    pub(crate) fn of(&mut self, cwd: Option<&str>) -> Option<Folder> {
+    pub(crate) fn of(&mut self, cwd: Option<&str>) -> Option<Arc<Folder>> {
         let cwd = cwd?;
         let found = self
             .0
             .entry(cwd.to_owned())
-            .or_insert_with(|| folder_on_disk(cwd));
+            .or_insert_with(|| Arc::new(folder_on_disk(cwd)));
         Some(found.clone())
     }
 }

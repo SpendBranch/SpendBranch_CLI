@@ -329,7 +329,7 @@ impl<'a> Scan<'a> {
             let folder = self.folders.of(cwd.as_deref());
             if self
                 .state
-                .collects(folder.as_ref(), observation.occurred_at)
+                .collects(folder.as_deref(), observation.occurred_at)
             {
                 found.push((observation, folder));
             }
@@ -352,13 +352,13 @@ impl<'a> Scan<'a> {
     }
 
     /// Whether a file that names these folders may be spoken of.
-    fn takes_any(&mut self, cwds: &[String]) -> bool {
+    fn takes_any(&mut self, cwds: &[std::sync::Arc<str>]) -> bool {
         if cwds.is_empty() {
             return self.state.collects(None, self.now);
         }
         cwds.iter().any(|cwd| {
             let folder = self.folders.of(Some(cwd));
-            self.state.collects(folder.as_ref(), self.now)
+            self.state.collects(folder.as_deref(), self.now)
         })
     }
 

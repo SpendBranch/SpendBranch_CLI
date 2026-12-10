@@ -2,6 +2,7 @@
 //! committed together.
 use super::{Result, Store, account::paused, filter};
 use crate::contract::{CoverageReport, Iso, Source};
+use crate::sources::folders::Folder;
 use crate::sources::outcome::{ReadOutcome, ReaderState};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -112,8 +113,7 @@ impl Store {
                 continue;
             }
             payloads.push(serde_json::to_string(observation)?);
-            let folder = outcome.folders.get(i).and_then(Option::as_ref);
-            folders.push(folder.map(serde_json::to_string).transpose()?);
+            folders.push(outcome.folders.get(i).and_then(Option::as_deref));
         }
         // Immediate: take the write lock now, waiting for it. A transaction that starts as a
         // read and later wants to write fails at once if another process wrote in between.
@@ -191,12 +191,14 @@ fn write_buffer(
     tx: &Transaction,
     outcome: &ReadOutcome,
     payloads: &[String],
-    folders: &[Option<String>],
+    folders: &[Option<&Folder>],
     future: usize,
 ) -> Result<()> {
     let mut insert =
         tx.prepare_cached("INSERT INTO spool(payload, queued_at, folder) VALUES(?1, ?2, ?3)")?;
     for (payload, folder) in payloads.iter().zip(folders) {
+        // Written out row by row: the texts of every row at once are a lot to hold.
+        let folder = folder.map(serde_json::to_string).transpose()?;
         insert.execute(params![payload, outcome.read_at.millis(), folder])?;
     }
     if future > 0 {

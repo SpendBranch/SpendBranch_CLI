@@ -7,6 +7,7 @@ use super::{
 };
 use crate::contract::{AccountRef, AgentRole, Branch, Iso, Model, SourceVersion, UsageObservation};
 use serde::Serialize;
+use std::sync::Arc;
 
 pub const PARSER: &str = "claude-code/v2";
 
@@ -61,10 +62,10 @@ pub struct ReadResult {
     pub observations: Vec<UsageObservation>,
     /// The folder (`cwd`) of each observation, in the same order. Never serialized.
     #[serde(skip)]
-    pub folders: Vec<Option<String>>,
+    pub folders: Vec<Option<Arc<str>>>,
     /// Every folder named in what was read. Never serialized.
     #[serde(skip)]
-    pub seen_folders: Vec<String>,
+    pub seen_folders: Vec<Arc<str>>,
     pub new_keys: Vec<String>,
     /// 1-based line numbers the parser could not use.
     pub unsupported_lines: Vec<usize>,
