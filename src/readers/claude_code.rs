@@ -257,9 +257,9 @@ fn first_time(path: &Path, max_line: usize) -> Option<Iso> {
 /// resumed session is read from where it stopped, and a subagent's file carries its parent's
 /// session id. `None` when that transcript is not there or says no time.
 fn began(listed: &[(PathBuf, AgentRole)], session: &str, max_line: usize) -> Option<Iso> {
-    let own = listed.iter().filter(|(path, role)| {
-        *role == AgentRole::Main && path.file_stem().is_some_and(|stem| stem == session)
-    });
+    let own = listed
+        .iter()
+        .filter(|(path, _)| path.file_stem().is_some_and(|stem| stem == session));
     let times: Option<Vec<Iso>> = own.map(|(path, _)| first_time(path, max_line)).collect();
     times?.into_iter().min()
 }
