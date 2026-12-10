@@ -1078,7 +1078,23 @@ fn a_dry_run_goes_by_the_last_answer_any_command_saw() {
         sync(&rig); // a current answer is saved
         rig.store().forget_grants().unwrap();
         company_changes(&rig, "claude_code", older_parser);
-        rig.run(step);
+        // A child another test forked can hold the sync lock for a moment (see `Rig::run_with`),
+        // and the waits of a `login` for it are not real: it is run again.
+        let mut ran = rig.run(step);
+        for _ in 0..40 {
+            if !ran.text.contains(m::LOGIN_LOCK_BUSY) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            ran = rig.run(step);
+        }
+        // `enable` refuses what it was told; the others succeed.
+        assert_eq!(
+            ran.code,
+            i32::from(step[0] == "enable"),
+            "{step:?}: {}",
+            ran.text
+        );
         one_of_each(&rig);
         rig.buffer(
             now_ms(),
