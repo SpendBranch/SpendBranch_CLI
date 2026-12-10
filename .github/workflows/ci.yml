@@ -64,9 +64,8 @@ jobs:
           - { name: linux-arm64, os: ubuntu-24.04-arm }
           - { name: windows-x64, os: windows-latest, lint: true }
           - { name: windows-arm64, os: windows-11-arm }
-          - { name: macos-x64, os: macos-15-intel }
-          - { name: macos-arm64, os: macos-latest, lint: true }
-    steps:
+          - { name: macos-x64, os: macos-15-intel, lint: true }
+    steps: &check-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update && rustup default stable
@@ -101,6 +100,20 @@ jobs:
           size=$(wc -c < "$bin")
           echo "release binary: $size bytes"
           test "$size" -lt 10000000
+
+  # Apple silicon runs on main and before a release, not on pull requests: GitHub often cannot
+  # hand out that runner and cancels the job after 15 minutes. The code only differs by system,
+  # and macos-x64 covers macOS on every pull request.
+  check-macos-arm64:
+    name: ${{ matrix.name }}
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - { name: macos-arm64, os: macos-latest }
+    steps: *check-steps
 
   # The install scripts and the packaging script pass shellcheck.
   scripts:
