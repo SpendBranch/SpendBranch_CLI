@@ -2,8 +2,40 @@
 //! together in one transaction so a crash can neither lose nor duplicate anything. Pure.
 use crate::contract::{CoverageReport, Iso, Source, UsageObservation};
 use crate::sources::folders::{Filter, Folder};
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+
+/// The account last seen logged in on this machine, for an agent whose session files do not
+/// always say who pays.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenAccount {
+    pub account: String,
+    /// When it was noticed that this account had taken another one's place. `None` for the first
+    /// account ever seen: there is nothing to tell it apart from.
+    pub since: Option<Iso>,
+}
+
+impl SeenAccount {
+    /// What to remember when `account` is found logged in at `now`.
+    pub fn noticed(before: Option<&Self>, account: &str, now: Iso) -> Self {
+        match before {
+            Some(same) if same.account == account => same.clone(),
+            other => Self {
+                account: account.to_owned(),
+                since: other.map(|_| now),
+            },
+        }
+    }
+
+    /// Whether a session may be laid on this account. One begun before the account was noticed
+    /// may be another one's, and so may one whose beginning is not known: a session has one
+    /// payer, so nothing of it may be. `began` is only asked when there was another account.
+    pub fn covers(&self, began: impl FnOnce() -> Option<Iso>) -> bool {
+        self.since
+            .is_none_or(|since| began().is_some_and(|at| at >= since))
+    }
+}
 
 /// The saved state a reader starts from (read from `state.db`, never written by the reader).
 pub struct ReaderState<'a> {
@@ -16,6 +48,8 @@ pub struct ReaderState<'a> {
     pub skip_before: Option<Iso>,
     /// The folders the person lets this machine collect.
     pub filter: Filter,
+    /// The local account as last seen (Claude Code only).
+    pub account: Option<SeenAccount>,
     seen: Box<dyn Fn(u64) -> bool + 'a>,
 }
 
@@ -32,6 +66,7 @@ impl<'a> ReaderState<'a> {
             untested_version,
             skip_before: None,
             filter: Filter::default(),
+            account: None,
             seen: Box::new(seen),
         }
     }
@@ -72,6 +107,8 @@ pub struct ReadOutcome {
     /// The complete set after this read.
     pub unsupported_files: Vec<String>,
     pub untested_version: Option<String>,
+    /// The local account to remember, when this read found it changed.
+    pub account: Option<SeenAccount>,
 }
 
 impl ReadOutcome {
@@ -88,6 +125,7 @@ impl ReadOutcome {
             cursor_remove: vec![],
             unsupported_files: vec![],
             untested_version: None,
+            account: None,
         }
     }
 }

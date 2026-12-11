@@ -4,8 +4,8 @@ use super::account::{self, Loaded, now, open};
 use super::{Ctx, Result, captured, say, show_step};
 use crate::cli::{messages as m, render};
 use crate::contract::{Iso, Source};
-use crate::infra::{clock, hook_log, lock};
-use std::collections::BTreeMap;
+use crate::infra::{clock, hook_log, lock, store::LAST_GRANTS};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const INGEST: &str = "/api/ingest/v1/events";
 pub(super) const MAX_PASSES: usize = 100_000;
@@ -20,6 +20,9 @@ pub(super) struct Tally {
     pub(super) rejected: BTreeMap<String, u64>,
     /// Observations of a source the company has not (or no longer) authorized: kept, not sent.
     pub(super) held: BTreeMap<&'static str, u64>,
+    /// Sources with observations waiting under an authorization for something else than this
+    /// build reads.
+    pub(super) outdated: BTreeSet<&'static str>,
     /// Items the server kept failing on even alone: kept, at the end of the queue.
     pub(super) stuck: u64,
     /// Each source that is on, and what reading it gave.
@@ -37,6 +40,8 @@ pub(super) enum Read {
     Full,
     /// The agent's folder is not on this machine.
     NoFolder,
+    /// The company authorized something else than what this build reads: not read.
+    Outdated,
 }
 
 impl Tally {
@@ -78,9 +83,10 @@ pub fn run(ctx: &mut Ctx) -> Result<i32> {
     if ctx.style.tty {
         return steps(ctx, &mut account.store, &connection, &mut tally);
     }
-    collect(ctx, &mut account.store, &mut tally)?;
+    let known = known(ctx, &account.store, &connection)?;
+    collect(ctx, &mut account.store, &mut tally, known.answer.as_ref())?;
     // `Some` is a run that ended early: what to say is already on the screen.
-    if let Some(code) = upload(ctx, &mut account.store, &connection, &mut tally)? {
+    if let Some(code) = upload(ctx, &mut account.store, &connection, &mut tally, known)? {
         return Ok(code);
     }
     account.store.sync_set("lastSyncAt", &now().to_string())?;
@@ -101,7 +107,8 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<i32> {
     };
     say(ctx, m::DRY_RUN, 0)?;
     let mut tally = Tally::default();
-    collect(ctx, &mut copy, &mut tally)?;
+    let last = saved(&copy, LAST_GRANTS)?;
+    collect(ctx, &mut copy, &mut tally, last.as_ref())?;
     let Some(preview) = preview(&mut copy, &mut tally)? else {
         return say(ctx, m::BAD_INSTALLATION_ID, 1);
     };
@@ -136,10 +143,14 @@ fn steps(
     connection: &account::Connection,
     tally: &mut Tally,
 ) -> Result<i32> {
-    let ((), said) = captured(ctx, |ctx| collect(ctx, store, tally))?;
+    let (known, said) = captured(ctx, |ctx| {
+        let known = known(ctx, store, connection)?;
+        collect(ctx, store, tally, known.answer.as_ref())?;
+        Ok(known)
+    })?;
     let (mark, detail) = read_step(tally);
     show_step(ctx, mark, "Read", &detail, &said, true)?;
-    let (code, said) = captured(ctx, |ctx| upload(ctx, store, connection, tally))?;
+    let (code, said) = captured(ctx, |ctx| upload(ctx, store, connection, tally, known))?;
     if code.is_none() {
         store.sync_set("lastSyncAt", &now().to_string())?;
     }
@@ -149,11 +160,15 @@ fn steps(
     Ok(code.unwrap_or(0))
 }
 
+mod authorization;
 mod collect;
 mod report;
 mod send;
 
+use authorization::{known, saved};
+pub(in crate::commands) use authorization::{
+    outdated_here, refresh_authorization, remember_authorization,
+};
 use collect::collect;
 use report::{read_step, summary, upload_step};
-pub(in crate::commands) use send::remember_authorization;
 use send::{preview, upload};

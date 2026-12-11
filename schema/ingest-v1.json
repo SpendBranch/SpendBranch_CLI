@@ -183,6 +183,21 @@
               "api"
             ]
           },
+          "speed": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "fast",
+              "ultrafast"
+            ]
+          },
+          "inferenceRegion": {
+            "type": "string",
+            "enum": [
+              "global",
+              "us"
+            ]
+          },
           "repository": {
             "type": "string",
             "maxLength": 200,

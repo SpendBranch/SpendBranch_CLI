@@ -20,9 +20,9 @@ pub const OTEL_CODEX_REFUSED: &str = "Codex is not collected through OpenTelemet
 
 pub const TAGLINE: &str = "· usage metadata for your organization";
 pub const PRIVACY: [&str; 3] = [
-    "Sends only company-authorized metadata: IDs, model, token counts,",
-    "normalized repository, and branch. Prompts, responses, code, and paths",
-    "never leave the device.",
+    "Sends only company-authorized metadata: IDs, model, token counts, speed,",
+    "inference region, normalized repository, and branch.",
+    "Prompts, responses, code, and paths never leave the device.",
 ];
 
 /// The grouped command list: (group, note, [(command, what it does)]). Order = order of use.
@@ -648,7 +648,7 @@ pub fn relay_stopped(why: &str) -> String {
     format!("The relay stopped: {why}")
 }
 
-/// Batches the person's own settings keep from leaving, said at the same pace as lost ones.
+/// Batches kept from leaving (see `Event::Held`), said at the same pace as lost ones.
 pub fn relay_discarded(n: u64, why: &str) -> String {
     format!("Discarded {n} batch(es) so far: {why}")
 }

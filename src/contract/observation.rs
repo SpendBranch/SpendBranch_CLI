@@ -36,6 +36,10 @@ pub struct UsageObservation {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub billing_mode: Option<BillingMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub speed: Option<Speed>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inference_region: Option<InferenceRegion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub repository: Option<Repository>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<Branch>,
@@ -59,6 +63,8 @@ struct RawObservation {
     payer_account_ref: Option<AccountRef>,
     payer_evidence: Option<PayerEvidence>,
     billing_mode: Option<BillingMode>,
+    speed: Option<Speed>,
+    inference_region: Option<InferenceRegion>,
     repository: Option<Repository>,
     branch: Option<Branch>,
 }
@@ -95,6 +101,8 @@ impl TryFrom<RawObservation> for UsageObservation {
             payer_account_ref: r.payer_account_ref,
             payer_evidence: r.payer_evidence,
             billing_mode: r.billing_mode,
+            speed: r.speed,
+            inference_region: r.inference_region,
             repository: r.repository,
             branch: r.branch,
         })

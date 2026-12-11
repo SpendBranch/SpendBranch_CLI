@@ -16,10 +16,10 @@ acknowledge your report and keep you informed while we fix it.
 
 These are the properties worth trying to break:
 
-- **Only metadata leaves the machine.** IDs, model, token counts, a normalized repository
-  (`host/owner/name`) and a branch. Never prompts, responses, code, local paths, e-mail
-  addresses or account names. The set of fields is fixed in the code and in
-  `schema/ingest-v1.json`.
+- **Only metadata leaves the machine.** IDs, model, token counts, the speed tier and inference
+  region of an answer, a normalized repository (`host/owner/name`) and a branch. Never prompts,
+  responses, code, local paths, e-mail addresses or account names. The set of fields is fixed in
+  the code and in `schema/ingest-v1.json`.
 - **What you leave out stays out.** A folder left out (`spendbranch projects`) and a paused agent
   (`spendbranch disable`) are applied on the device, before anything is buffered or reported as
   coverage. The choice and the folder names stay in the local database, and the server is not told.

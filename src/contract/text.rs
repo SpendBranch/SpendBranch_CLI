@@ -56,7 +56,7 @@ text_type!(
         || matches!(c, '.' | '_' | ':' | '-'))
 );
 text_type!(
-    /// `^[a-z0-9-]{1,48}/v[0-9]{1,4}$`, e.g. `claude-code/v2`.
+    /// `^[a-z0-9-]{1,48}/v[0-9]{1,4}$`, e.g. `claude-code/v3`.
     ParserVersion,
     |t| {
         let Some((name, v)) = t.split_once("/v") else {

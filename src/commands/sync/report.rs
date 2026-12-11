@@ -56,6 +56,13 @@ fn warnings(tally: &Tally) -> Vec<String> {
             "{n} {agent} items stay in the buffer: the company has not authorized {agent} collection."
         ));
     }
+    for source in BOTH {
+        // Said while reading, unless the answer that holds it came after that.
+        if tally.outdated.contains(source.name()) && !tally.read.contains(&(source, Read::Outdated))
+        {
+            out.push(m::different_fields(render::agent_name(source)));
+        }
+    }
     if tally.stuck > 0 {
         out.push(m::stuck_line(tally.stuck));
     }
@@ -81,6 +88,10 @@ pub(super) fn read_step(tally: &Tally) -> (Mark, String) {
                 Some(Read::NoFolder) => {
                     mark = Mark::Warn;
                     format!("{name} not found")
+                }
+                Some(Read::Outdated) => {
+                    mark = Mark::Warn;
+                    format!("{name} not authorized")
                 }
                 None => format!("{name} off"),
             }

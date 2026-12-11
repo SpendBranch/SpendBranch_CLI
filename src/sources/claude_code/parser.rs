@@ -130,6 +130,8 @@ impl<'a> Parser<'a> {
             at: at.millis(),
             role,
             counters,
+            fast: usage.speed.str() == Some("fast"),
+            us: usage.inference_geo.str() == Some("us"),
             version: line_version.map(str::to_owned),
             branch: line
                 .git_branch
@@ -157,6 +159,9 @@ impl<'a> Parser<'a> {
             }
             Some(known) => {
                 known.at = known.at.min(new.at);
+                // A copy that says nothing (a zeroed one, say) never erases the class.
+                known.fast |= new.fast;
+                known.us |= new.us;
                 known.branch = known.branch.take().or(new.branch);
                 known.folder = known.folder.take().or(new.folder);
                 known.version = known.version.take().or(new.version);

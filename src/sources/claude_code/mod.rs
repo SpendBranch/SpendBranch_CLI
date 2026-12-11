@@ -1,4 +1,4 @@
-//! `claude-code/v2`: Claude Code transcript text to usage observations. Pure and
+//! `claude-code/v3`: Claude Code transcript text to usage observations. Pure and
 //! deterministic: the same text and options always give the same result.
 use super::{
     Format,
@@ -9,11 +9,11 @@ use crate::contract::{AccountRef, AgentRole, Branch, Iso, Model, SourceVersion, 
 use serde::Serialize;
 use std::sync::Arc;
 
-pub const PARSER: &str = "claude-code/v2";
+pub const PARSER: &str = "claude-code/v3";
 
 /// Exactly what the owner authorizes. Compared as plain strings with the authorization:
 /// changing a single character breaks `enable` (`FIELDS_NOT_AUTHORIZED`).
-pub const FIELDS: [&str; 32] = [
+pub const FIELDS: [&str; 35] = [
     "type",
     "sessionId",
     "timestamp",
@@ -30,6 +30,8 @@ pub const FIELDS: [&str; 32] = [
     "message.usage.cache_creation.ephemeral_1h_input_tokens",
     "message.usage.output_tokens_details.thinking_tokens",
     "message.usage.server_tool_use.web_search_requests",
+    "message.usage.speed",
+    "message.usage.inference_geo",
     "bridge-session.ownerOrganizationUuid",
     "local:cwd (only on the device, becomes the repository key)",
     "local:.claude.json oauthAccount.organizationUuid",
@@ -44,6 +46,7 @@ pub const FIELDS: [&str; 32] = [
     "otlp:cache_read_tokens",
     "otlp:cache_creation_tokens",
     "otlp:cache_creation_1h_tokens",
+    "otlp:speed",
     "otlp:query_source",
     "otlp:organization.id",
 ];
@@ -79,6 +82,12 @@ pub fn read(text: &str, options: &ReadOptions) -> ReadResult {
         parser.push_line(raw);
     }
     parser.finish()
+}
+
+/// The time a transcript line names, if any. Nothing else of the line is looked at.
+pub fn line_time(raw: &str) -> Option<Iso> {
+    let Obj(line) = serde_json::from_str::<Obj<raw::Line>>(raw).ok()?;
+    line?.timestamp.str().and_then(Iso::parse)
 }
 
 mod build;

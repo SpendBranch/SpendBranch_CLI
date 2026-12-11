@@ -914,3 +914,307 @@ fn each_answer_is_attributed_to_the_folder_it_was_made_in() {
     let used: Vec<_> = out.folders.iter().flatten().map(|f| &f.path).collect();
     assert_eq!(used, [&folders[0], &folders[1]]);
 }
+
+#[test]
+fn a_zeroed_copy_in_another_file_never_takes_the_counters_away() {
+    let copy = |tokens: u64, hour: u64| {
+        json!({"type": "assistant", "sessionId": "s1", "requestId": "r1",
+            "timestamp": "2026-06-01T10:00:00Z", "version": "2.1.300",
+            "message": {"id": "m_r1", "model": "claude-test-1", "usage": {
+                "input_tokens": tokens, "output_tokens": tokens, "cache_read_input_tokens": tokens,
+                "cache_creation_input_tokens": hour,
+                "cache_creation": {"ephemeral_1h_input_tokens": hour}}}})
+        .to_string()
+    };
+    let (real, zeroed) = (copy(5, 40), copy(0, 0));
+    // The files are read in name order, in one read or in two.
+    for (first, second) in [(&real, &zeroed), (&zeroed, &real)] {
+        for two_reads in [false, true] {
+            let mut rig = Rig::new();
+            write(&rig.path("p/a.jsonl"), std::slice::from_ref(first));
+            let mut observations = Vec::new();
+            if two_reads {
+                observations.extend(rig.collect().observations);
+            }
+            write(&rig.path("p/b.jsonl"), std::slice::from_ref(second));
+            observations.extend(rig.collect().observations);
+            assert_eq!(observations.len(), 1, "two reads: {two_reads}");
+            let c = &observations[0].counters;
+            assert_eq!(c.output_tokens.get(), Some(5));
+            assert_eq!(c.cache_write_tokens.get(), Some(40));
+            assert_eq!(c.cache_write_1h_tokens.unwrap().get(), Some(40));
+        }
+    }
+}
+
+// --- the paying account across account switches -------------------------------------------
+
+fn log_in(rig: &Rig, organization: &str) {
+    let account = json!({"oauthAccount": {"organizationUuid": organization,
+        "billingType": "stripe_subscription"}});
+    fs::write(rig.root.path().join(".claude.json"), account.to_string()).unwrap();
+}
+
+/// A file written the day before, so a read at any time of 2026-06-01 finds it settled.
+fn settled(path: &Path, lines: &[String]) {
+    write(path, lines);
+    set_age(path, 24 * 3600);
+}
+
+/// A settled file with one answer of `session` at `time` of 2026-06-01.
+fn answer_in(rig: &Rig, file: &str, session: &str, request: &str, time: &str) {
+    settled(
+        &rig.path(file),
+        &[line(session, request, &format!("2026-06-01T{time}Z"), 5)],
+    );
+}
+
+/// A session of one answer, begun at `time`: its transcript is named after it.
+fn answer_at(rig: &Rig, request: &str, time: &str) {
+    answer_in(rig, &format!("p/{request}.jsonl"), request, request, time);
+}
+
+fn on_day(time: &str) -> Iso {
+    Iso::parse(&format!("2026-06-01T{time}Z")).unwrap()
+}
+
+/// Who pays each answer, and whether it is said to be a subscription.
+fn payers(o: &ReadOutcome) -> Vec<(String, Option<String>, bool)> {
+    let mut all: Vec<_> = o
+        .observations
+        .iter()
+        .map(|x| {
+            let payer = x.payer_account_ref.as_ref().map(|p| p.as_str().to_owned());
+            assert_eq!(x.payer_evidence.is_some(), payer.is_some());
+            (
+                x.external_event_id.as_str().to_owned(),
+                payer,
+                x.billing_mode == Some(BillingMode::Subscription),
+            )
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+fn paid_by(request: &str, organization: &str) -> (String, Option<String>, bool) {
+    (request.into(), Some(organization.into()), true)
+}
+
+fn nobody(request: &str) -> (String, Option<String>, bool) {
+    (request.into(), None, false)
+}
+
+#[test]
+fn another_account_pays_only_from_the_moment_it_was_noticed() {
+    let mut rig = Rig::new();
+    log_in(&rig, "org_a");
+    answer_at(&rig, "r1", "10:00:00");
+    assert_eq!(
+        payers(&rig.collect_at(on_day("11:00:00"))),
+        [paid_by("r1", "org_a")]
+    );
+
+    log_in(&rig, "org_b");
+    answer_at(&rig, "r2", "11:59:59.999");
+    answer_at(&rig, "r3", "12:00:00");
+    answer_at(&rig, "r4", "12:10:00");
+    assert_eq!(
+        payers(&rig.collect_at(on_day("12:00:00"))),
+        [nobody("r2"), paid_by("r3", "org_b"), paid_by("r4", "org_b")]
+    );
+
+    // The moment stays the one it was first noticed at.
+    answer_at(&rig, "r5", "11:30:00");
+    answer_at(&rig, "r6", "12:30:00");
+    assert_eq!(
+        payers(&rig.collect_at(on_day("13:00:00"))),
+        [nobody("r5"), paid_by("r6", "org_b")]
+    );
+
+    // Switching back is a switch like any other.
+    log_in(&rig, "org_a");
+    answer_at(&rig, "r7", "13:30:00");
+    answer_at(&rig, "r8", "14:00:00");
+    assert_eq!(
+        payers(&rig.collect_at(on_day("14:00:00"))),
+        [nobody("r7"), paid_by("r8", "org_a")]
+    );
+}
+
+#[test]
+fn a_payer_in_the_transcript_stays_but_gets_no_billing_type_from_before_the_switch() {
+    let mut rig = Rig::new();
+    log_in(&rig, "org_b");
+    rig.collect_at(on_day("09:00:00"));
+    log_in(&rig, "org_a");
+    let bridge =
+        |org: &str| json!({"type": "bridge-session", "ownerOrganizationUuid": org}).to_string();
+    for (request, org, time) in [
+        ("old", "org_a", "10:00:00"),
+        ("new", "org_a", "11:00:00"),
+        ("other", "org_c", "11:00:00"),
+    ] {
+        settled(
+            &rig.path(&format!("p/{request}.jsonl")),
+            &[
+                bridge(org),
+                line(request, request, &format!("2026-06-01T{time}Z"), 5),
+            ],
+        );
+    }
+    let out = rig.collect_at(on_day("11:00:00"));
+    assert!(
+        out.observations
+            .iter()
+            .all(|o| o.payer_evidence == Some(PayerEvidence::Transcript))
+    );
+    assert_eq!(
+        payers(&out),
+        [
+            paid_by("new", "org_a"),
+            ("old".into(), Some("org_a".into()), false),
+            ("other".into(), Some("org_c".into()), false),
+        ]
+    );
+}
+
+#[test]
+fn a_session_begun_before_a_switch_never_takes_the_new_account() {
+    let mut rig = Rig::new();
+    log_in(&rig, "org_a");
+    answer_at(&rig, "old", "10:00:00");
+    assert_eq!(
+        payers(&rig.collect_at(on_day("11:00:00"))),
+        [paid_by("old", "org_a")]
+    );
+    log_in(&rig, "org_b");
+    rig.collect_at(on_day("12:00:00")); // noticed
+
+    // Resumed: only the new line is read, and nothing saved says when the session began.
+    let resumed = rig.path("p/old.jsonl");
+    append(&resumed, &[line("old", "r2", "2026-06-01T12:30:00Z", 5)]);
+    set_age(&resumed, 24 * 3600);
+    // A subagent of it, in a file that begins after the switch.
+    answer_in(
+        &rig,
+        "p/old/subagents/agent-1.jsonl",
+        "old",
+        "r3",
+        "12:31:00",
+    );
+    // The same session carried to another folder, from some point on.
+    answer_in(&rig, "q/old.jsonl", "old", "r4", "12:32:00");
+    // A session begun after the switch, and its subagent.
+    answer_at(&rig, "new", "12:40:00");
+    answer_in(
+        &rig,
+        "p/new/subagents/agent-1.jsonl",
+        "new",
+        "r6",
+        "12:41:00",
+    );
+    assert_eq!(
+        payers(&rig.collect_at(on_day("13:00:00"))),
+        [
+            paid_by("new", "org_b"),
+            nobody("r2"),
+            nobody("r3"),
+            nobody("r4"),
+            paid_by("r6", "org_b"),
+        ]
+    );
+}
+
+#[test]
+fn after_a_switch_a_session_of_unknown_beginning_gets_no_local_account() {
+    let mut rig = Rig::new();
+    log_in(&rig, "org_a");
+    // Nothing to tell apart yet: no beginning is needed.
+    answer_in(
+        &rig,
+        "p/lost/subagents/agent-1.jsonl",
+        "lost",
+        "r1",
+        "10:00:00",
+    );
+    assert_eq!(
+        payers(&rig.collect_at(on_day("10:30:00"))),
+        [paid_by("r1", "org_a")]
+    );
+    log_in(&rig, "org_b");
+    rig.collect_at(on_day("11:00:00"));
+
+    // No transcript of its own.
+    answer_in(
+        &rig,
+        "p/gone/subagents/agent-1.jsonl",
+        "gone",
+        "r2",
+        "11:10:00",
+    );
+    // Its transcript opens with a line too long to load, which may be the first one.
+    let huge = json!({"type": "user", "timestamp": "2026-06-01T09:00:00Z",
+        "text": "x".repeat(spendbranch::readers::lines::MAX_LINE)});
+    settled(
+        &rig.path("p/long.jsonl"),
+        &[
+            huge.to_string(),
+            line("long", "r3", "2026-06-01T11:15:00Z", 5),
+        ],
+    );
+    // Lines that name no time come before the first one that does.
+    settled(
+        &rig.path("p/summed.jsonl"),
+        &[
+            json!({"type": "summary", "summary": "synthetic"}).to_string(),
+            "not json".to_owned(),
+            line("summed", "r4", "2026-06-01T11:20:00Z", 5),
+        ],
+    );
+    assert_eq!(
+        payers(&rig.collect_at(on_day("12:00:00"))),
+        [nobody("r2"), nobody("r3"), paid_by("r4", "org_b")]
+    );
+}
+
+#[test]
+fn being_logged_out_forgets_nothing() {
+    let mut rig = Rig::new();
+    log_in(&rig, "org_a");
+    rig.collect_at(on_day("11:00:00"));
+
+    fs::remove_file(rig.root.path().join(".claude.json")).unwrap();
+    answer_at(&rig, "r1", "11:10:00");
+    assert_eq!(payers(&rig.collect_at(on_day("11:30:00"))), [nobody("r1")]);
+
+    log_in(&rig, "org_a");
+    answer_at(&rig, "r2", "10:00:00");
+    assert_eq!(
+        payers(&rig.collect_at(on_day("12:00:00"))),
+        [paid_by("r2", "org_a")],
+        "the same account again is not a switch"
+    );
+}
+
+#[test]
+fn a_switch_is_remembered_even_when_nothing_else_of_the_read_is_kept() {
+    let mut rig = Rig::new();
+    log_in(&rig, "org_a");
+    rig.collect_at(on_day("09:00:00"));
+
+    log_in(&rig, "org_b");
+    answer_at(&rig, "r1", "10:30:00");
+    let state = rig.store.reader_state(Source::ClaudeCode).unwrap();
+    let outcome = read(&rig.config(), &state, on_day("11:00:00"));
+    drop(state);
+    let no_room = SpoolLimits { items: 0, bytes: 0 };
+    assert_eq!(
+        rig.store.commit_read(&outcome, no_room).unwrap(),
+        Commit::Full
+    );
+
+    // Back before there is room again: what was done meanwhile is not the first account's.
+    log_in(&rig, "org_a");
+    assert_eq!(payers(&rig.collect_at(on_day("12:00:00"))), [nobody("r1")]);
+}

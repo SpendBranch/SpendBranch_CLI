@@ -3,7 +3,7 @@ use super::raw::{Payload, Record, is_folder, is_id, text};
 use super::{Meta, PARSER};
 use crate::contract::{
     AccountRef, AgentRole, BillingMode, Branch, Count, CounterOrigin, ExternalId, Model,
-    ParserVersion, PayerEvidence, Repository, Source, SourceVersion, UsageCounters,
+    ParserVersion, PayerEvidence, Repository, Source, SourceVersion, Speed, UsageCounters,
     UsageObservation,
 };
 use crate::sources::repository::repository_key_of;
@@ -64,6 +64,8 @@ pub(super) fn observation_of(
         payer_account_ref: meta.account.as_deref().and_then(AccountRef::new),
         payer_evidence: meta.account.as_ref().map(|_| PayerEvidence::Transcript),
         billing_mode: (meta.account.is_some() && plan_seen).then_some(BillingMode::Subscription),
+        speed: record.speed.filter(|s| *s != Speed::Standard),
+        inference_region: None,
         repository: match meta.repository.as_deref() {
             Some(r) => Some(Repository::new(r)?),
             None => None,

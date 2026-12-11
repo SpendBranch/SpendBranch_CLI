@@ -209,6 +209,7 @@ fn show_status(
     let Some(view) = view.or_else(|| fetch_status(new).ok()) else {
         return Ok(());
     };
+    crate::commands::sync::remember_authorization(&account.store, &view)?;
     let local = local_status(ctx, &account.store)?;
     let remote = render::Remote {
         view: &view,

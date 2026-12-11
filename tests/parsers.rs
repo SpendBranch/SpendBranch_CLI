@@ -116,8 +116,8 @@ fn allowlists_are_byte_identical_to_the_authorized_lists() {
 
 #[test]
 fn parser_versions_match_the_contract() {
-    assert_eq!(claude_code::PARSER, "claude-code/v2");
-    assert_eq!(codex::PARSER, "codex/v2");
+    assert_eq!(claude_code::PARSER, "claude-code/v3");
+    assert_eq!(codex::PARSER, "codex/v3");
 }
 
 #[test]
@@ -209,6 +209,7 @@ fn a_rollout_read_in_two_parts_gives_what_one_read_gives() {
         "foreign-record",
         "broken-line-skips-step-check",
         "untested-version",
+        "service-tier",
     ] {
         let text = fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -314,4 +315,60 @@ fn lines_of_one_request_keep_the_largest_counter_of_each_kind() {
     let c = &result.observations[0].counters;
     assert_eq!(c.output_tokens.get(), Some(20));
     assert_eq!(c.cache_read_tokens.get(), Some(7));
+}
+
+#[test]
+fn a_zeroed_copy_of_an_answer_never_takes_its_counters_away() {
+    // Compaction can write an answer again with every counter at zero.
+    let line = |n: u64, w: u64, hour: u64, searches: u64| {
+        format!(
+            r#"{{"type":"assistant","sessionId":"s1","requestId":"r1","timestamp":"2026-06-01T10:00:00Z","message":{{"id":"m","model":"claude-test-1","usage":{{"input_tokens":{n},"output_tokens":{n},"cache_read_input_tokens":{n},"cache_creation_input_tokens":{w},"output_tokens_details":{{"thinking_tokens":{n}}},"cache_creation":{{"ephemeral_1h_input_tokens":{hour}}},"server_tool_use":{{"web_search_requests":{searches}}}}}}}}}"#
+        )
+    };
+    let (real, zeroed) = (line(5, 40, 40, 2), line(0, 0, 0, 0));
+    for text in [[&real, &zeroed], [&zeroed, &real]] {
+        let text = format!("{}\n{}", text[0], text[1]);
+        let result = claude_code::read(&text, &claude_code::ReadOptions::default());
+        assert_eq!(result.observations.len(), 1, "{text}");
+        let c = &result.observations[0].counters;
+        assert_eq!(
+            (
+                c.input_tokens.get(),
+                c.output_tokens.get(),
+                c.cache_read_tokens.get()
+            ),
+            (Some(5), Some(5), Some(5))
+        );
+        assert_eq!(
+            (c.cache_write_tokens.get(), c.reasoning_tokens.get()),
+            (Some(40), Some(5))
+        );
+        assert_eq!(
+            c.cache_write_1h_tokens.unwrap().get(),
+            Some(40),
+            "never above the writes"
+        );
+        assert_eq!(c.web_search_requests.unwrap().get(), Some(2));
+    }
+}
+
+#[test]
+fn a_resume_state_saved_before_the_speed_was_kept_still_loads() {
+    use codex::{Parser, ReadOptions, Resume};
+    let opts = ReadOptions::default();
+    let text = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex/service-tier/input.jsonl"),
+    )
+    .unwrap();
+    let mut p = Parser::new(&opts);
+    text.lines().for_each(|l| p.push_line(l));
+    let (_, resume) = p.finish();
+    let mut saved = serde_json::to_value(resume.unwrap()).unwrap();
+    let state = saved.as_object_mut().unwrap();
+    assert!(state.remove("current_speed").is_some() && state.remove("turn_speeds").is_some());
+    let old: Resume = serde_json::from_value(saved).unwrap();
+    let mut again = Parser::resume(&opts, old);
+    again.push_line(r#"{"timestamp":"2026-01-01T10:01:00Z","type":"token_usage_record","ordinal":99,"payload":{"turn_id":"turn_9","response_id":"resp_99","usage":{"input_tokens":1,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":1,"reasoning_output_tokens":0,"total_tokens":2}}}"#);
+    let (result, _) = again.finish();
+    assert_eq!(result.observations[0].speed, None);
 }

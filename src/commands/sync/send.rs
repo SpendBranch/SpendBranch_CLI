@@ -1,14 +1,15 @@
 //! The sending half of `sync`: batches, answers, retries and what each answer does to the buffer.
 use super::super::account::{Connection, now, status_of};
 use super::super::{Ctx, Result, pause, say, spinning_with};
+use super::authorization::{Answer, Known, heard, saved};
 use super::report::{dropped_item, summary};
 use super::{BOTH, INGEST, MAX_PASSES, Tally, ms, random};
-use crate::api::{ApiFailure, IngestResults, SourceState, StatusView};
+use crate::api::{ApiFailure, IngestResults};
 use crate::cli::{VERSION, messages as m};
 use crate::contract::{CoverageReport, Iso};
 use crate::infra::{
     http::{Client, Signer},
-    store::{Change, GRANTS, LAST_GRANTS, Queued, Store},
+    store::{Change, LAST_GRANTS, Queued, Store},
 };
 use crate::sync::{self as rules, Failed, Narrow, TRIES_PER_RUN, Unpacked};
 use std::collections::BTreeMap;
@@ -99,30 +100,32 @@ struct Granted {
 }
 
 /// Nothing outside it leaves the machine; what a source not granted holds stays in the buffer.
-/// `active`: the sources on, and the start of each one's window.
-fn granted(
-    store: &Store,
-    active: &BTreeMap<&'static str, Option<Iso>>,
-    fresh: bool,
-    tally: &mut Tally,
-) -> Result<Granted> {
+/// An authorization for something else than this build reads grants nothing.
+fn granted(store: &Store, answer: &Answer, fresh: bool, tally: &mut Tally) -> Result<Granted> {
     let mut granted = Granted {
         window: BTreeMap::new(),
         active: Vec::new(),
         fresh,
     };
     tally.held.clear();
+    tally.outdated.clear();
     for source in BOTH {
-        if let Some(window) = active.get(source.name()) {
+        let outdated = answer.outdated(source);
+        if let Some(window) = answer.active.get(source.name()).filter(|_| !outdated) {
             granted.active.push(source.name());
             if let Some(w) = window {
                 granted.window.insert(source.name(), *w);
             }
+            continue;
+        }
+        let waiting = store.queued_count(source.name())?;
+        if waiting == 0 {
+            continue;
+        }
+        if outdated {
+            tally.outdated.insert(source.name());
         } else {
-            let held = store.queued_count(source.name())?;
-            if held > 0 {
-                tally.held.insert(source.name(), held);
-            }
+            tally.held.insert(source.name(), waiting);
         }
     }
     Ok(granted)
@@ -148,78 +151,8 @@ fn ask(
         Err(Final::Deferred) => return Ok(Err(Some(1))),
         Err(Final::Failure(f) | Final::Narrow(f)) => return Ok(Err(stop(ctx, store, &f)?)),
     };
-    let active = active_of(&view);
-    store.sync_set(GRANTS, &remember(store, &active)?)?;
-    Ok(Ok(granted(store, &active, true, tally)?))
-}
-
-/// Keeps the answer for `sync --dry-run`, and gives it as text.
-fn remember(store: &Store, active: &BTreeMap<&'static str, Option<Iso>>) -> Result<String> {
-    let sources: BTreeMap<_, _> = active
-        .iter()
-        .map(|(name, window)| (*name, window.map(|w| w.to_string())))
-        .collect();
-    let saved = serde_json::json!({"at": ms(), "sources": sources}).to_string();
-    store.sync_set(LAST_GRANTS, &saved)?;
-    Ok(saved)
-}
-
-/// For a command other than `sync` that was just told what the company authorizes.
-pub(in crate::commands) fn remember_authorization(store: &Store, view: &StatusView) -> Result<()> {
-    remember(store, &active_of(view))?;
-    Ok(())
-}
-
-fn active_of(view: &StatusView) -> BTreeMap<&'static str, Option<Iso>> {
-    BOTH.into_iter()
-        .filter_map(|source| {
-            view.sources
-                .iter()
-                .find(|s| s.source == source && s.state == SourceState::Active)
-                .map(|s| (source.name(), s.window_start))
-        })
-        .collect()
-}
-
-/// A saved answer: when it was given (unix ms), and the sources on with each one's window.
-type Saved = (i64, BTreeMap<&'static str, Option<Iso>>);
-
-fn saved(store: &Store, key: &str) -> Result<Option<Saved>> {
-    let Some(saved) = store
-        .sync_get(key)?
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-    else {
-        return Ok(None);
-    };
-    let at = saved["at"].as_i64().unwrap_or(i64::MIN);
-    let Some(sources) = saved["sources"].as_object() else {
-        return Ok(None);
-    };
-    let mut active = BTreeMap::new();
-    for (name, window) in sources {
-        let Some(source) = BOTH.into_iter().find(|s| s.name() == name) else {
-            return Ok(None);
-        };
-        let window = match window.as_str() {
-            Some(t) => match Iso::parse(t) {
-                Some(w) => Some(w),
-                None => return Ok(None),
-            },
-            None => None,
-        };
-        active.insert(source.name(), window);
-    }
-    Ok(Some((at, active)))
-}
-
-/// The answer kept from a recent run, when there is one young enough.
-fn reused(store: &Store, tally: &mut Tally) -> Result<Option<Granted>> {
-    Ok(
-        match saved(store, GRANTS)?.filter(|(at, _)| rules::grants_fresh(*at, ms())) {
-            Some((_, active)) => Some(granted(store, &active, false, tally)?),
-            None => None,
-        },
-    )
+    let answer = heard(store, &view)?;
+    Ok(Ok(granted(store, &answer, true, tally)?))
 }
 
 /// What `upload` would send now.
@@ -240,17 +173,14 @@ pub(super) fn preview(store: &mut Store, tally: &mut Tally) -> Result<Option<Pre
     else {
         return Ok(None);
     };
-    let saved = saved(store, LAST_GRANTS)?;
+    let last = saved(store, LAST_GRANTS)?;
     let mut preview = Preview {
-        authorized_at: saved.as_ref().map(|(at, _)| *at),
+        authorized_at: last.as_ref().map(|a| a.at),
         bodies: Vec::new(),
         events: 0,
     };
-    let active = match saved {
-        Some((_, active)) => active,
-        None => BOTH.into_iter().map(|s| (s.name(), None)).collect(),
-    };
-    let granted = granted(store, &active, true, tally)?;
+    let last = last.unwrap_or_else(Answer::everything);
+    let granted = granted(store, &last, true, tally)?;
     let end = store.queue_end()?;
     let full = crate::contract::MAX_BATCH_OBSERVATIONS;
     for _ in 0..MAX_PASSES {
@@ -550,22 +480,30 @@ enum Pass {
     Done(Option<i32>),
 }
 
-/// `true` (after saying so) while `nextAttemptAt` is still in the future. One further out than
-/// any server may ask for was saved under a clock that ran ahead: it is forgotten, or uploads
-/// would stop for as long as the clock was wrong.
-fn deferred(ctx: &mut Ctx, store: &Store) -> Result<bool> {
+/// `nextAttemptAt`, while it is still in the future. One further out than any server may ask
+/// for was saved under a clock that ran ahead: it is forgotten, or uploads would stop for as
+/// long as the clock was wrong.
+pub(super) fn waiting_until(store: &Store) -> Result<Option<Iso>> {
     let now = ms();
     let Some(next) = store
         .sync_get("nextAttemptAt")?
         .and_then(|t| Iso::parse(&t))
         .filter(|t| t.millis() > now)
     else {
-        return Ok(false);
+        return Ok(None);
     };
     if next.millis() - now > rules::MAX_DEFER_MS {
         store.sync_delete(&["nextAttemptAt"])?;
-        return Ok(false);
+        return Ok(None);
     }
+    Ok(Some(next))
+}
+
+/// `true`, after saying so, while the run waits for the next try.
+fn deferred(ctx: &mut Ctx, store: &Store) -> Result<bool> {
+    let Some(next) = waiting_until(store)? else {
+        return Ok(false);
+    };
     let (waiting, _) = store.pending_counts()?;
     writeln!(
         ctx.out,
@@ -579,6 +517,7 @@ pub(super) fn upload(
     store: &mut Store,
     c: &Connection,
     tally: &mut Tally,
+    known: Known,
 ) -> Result<Option<i32>> {
     if deferred(ctx, store)? {
         return Ok(Some(0));
@@ -594,9 +533,9 @@ pub(super) fn upload(
     else {
         return say(ctx, m::BAD_INSTALLATION_ID, 1).map(Some);
     };
-    // What the company authorized now, and from when: asked, or reused for a few minutes.
-    let granted = match reused(store, tally)? {
-        Some(g) => g,
+    // What the company authorized now, and from when: known since before reading, or asked.
+    let granted = match known.answer.zip(known.asked) {
+        Some((answer, fresh)) => granted(store, &answer, fresh, tally)?,
         None => match ask(ctx, store, c, tally)? {
             Ok(g) => g,
             Err(code) => return Ok(code),

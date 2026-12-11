@@ -838,7 +838,7 @@ fn the_buffer_reaches_the_server_from_real_session_files() {
     assert!(
         stored
             .iter()
-            .all(|o| o["source"] == "claude_code" && o["parserVersion"] == "claude-code/v2")
+            .all(|o| o["source"] == "claude_code" && o["parserVersion"] == "claude-code/v3")
     );
     assert!(
         !serde_json::to_string(&stored)
@@ -1169,6 +1169,36 @@ fn what_the_company_authorized_is_asked_once_per_ten_minutes_and_status_always_a
     );
     assert_eq!(rig.run(&["sync"]).code, 0);
     assert_eq!(status_calls(&rig), before + 3);
+}
+
+#[test]
+fn the_answer_asked_before_reading_is_the_one_the_upload_goes_by() {
+    let rig = Rig::ready();
+    rig.buffer(
+        now_ms(),
+        vec![observation(
+            "codex",
+            "s1",
+            "october",
+            "2026-10-15T10:00:00.000Z",
+        )],
+    );
+    rig.store().forget_grants().unwrap();
+    let before = status_calls(&rig);
+    assert_eq!(rig.run(&["sync"]).code, 0);
+    assert_eq!(rig.buffered(), 0, "from before the window: dropped at once");
+    assert_eq!(status_calls(&rig), before + 1, "asked once");
+}
+
+#[test]
+fn with_no_agent_on_nothing_is_asked() {
+    let rig = Rig::ready();
+    for agent in ["claude-code", "codex"] {
+        assert_eq!(rig.run(&["disable", agent]).code, 0);
+    }
+    let before = rig.paths_seen().len();
+    assert_eq!(rig.run(&["sync"]).code, 0);
+    assert_eq!(rig.paths_seen().len(), before);
 }
 
 #[test]

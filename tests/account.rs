@@ -682,7 +682,7 @@ fn enable_refuses_what_the_company_did_not_authorize_in_the_same_form() {
             "expired",
             vec![
                 json!({"source": "claude_code", "state": "expired", "parserVersion": claude_code::PARSER,
-                "fields": claude_code::FIELDS, "windowStart": null}),
+                "fields": &claude_code::FIELDS[..], "windowStart": null}),
             ],
             messages::not_authorized(agent),
         ),
@@ -690,7 +690,7 @@ fn enable_refuses_what_the_company_did_not_authorize_in_the_same_form() {
             "an unknown state is not active",
             vec![
                 json!({"source": "claude_code", "state": "pending", "parserVersion": claude_code::PARSER,
-                "fields": claude_code::FIELDS, "windowStart": null}),
+                "fields": &claude_code::FIELDS[..], "windowStart": null}),
             ],
             messages::not_authorized(agent),
         ),
@@ -722,8 +722,8 @@ fn enable_refuses_what_the_company_did_not_authorize_in_the_same_form() {
         (
             "another parser version",
             vec![
-                json!({"source": "claude_code", "state": "active", "parserVersion": "claude-code/v3",
-                "fields": claude_code::FIELDS, "windowStart": null}),
+                json!({"source": "claude_code", "state": "active", "parserVersion": "claude-code/v2",
+                "fields": &claude_code::FIELDS[..], "windowStart": null}),
             ],
             messages::different_fields(agent),
         ),
@@ -784,6 +784,77 @@ fn status_warns_about_a_source_that_is_on_here_but_not_authorized() {
         "{}",
         out.text
     );
+}
+
+#[test]
+fn status_says_when_an_agent_that_is_on_was_authorized_for_something_else() {
+    let rig = Rig::new();
+    authorize(&rig);
+    rig.run(&["login"]);
+    rig.run(&["enable", "claude-code"]);
+    // Both lists change; Codex is off here.
+    rig.server.configure(|s| {
+        for source in &mut s.sources {
+            source["fields"].as_array_mut().unwrap().pop();
+        }
+    });
+    let why = messages::different_fields("Claude Code");
+    let out = rig.run(&["status"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    for line in [
+        "Claude Code    [ok] reading  [!] no hook   [x] not authorized",
+        "Codex          [-] off       [!] no hook   [ok] authorized",
+        &format!("[!] {why}"),
+    ] {
+        assert!(out.text.contains(line), "missing `{line}` in\n{}", out.text);
+    }
+    assert!(!out.text.contains("is on here but"), "{}", out.text);
+    assert!(
+        !out.text.contains(&messages::different_fields("Codex")),
+        "{}",
+        out.text
+    );
+
+    // No longer active as well: that word stays, and the sentence says what to ask for.
+    rig.server.configure(|s| {
+        for source in &mut s.sources {
+            source["state"] = json!("expired");
+            source["windowStart"] = json!(null);
+        }
+    });
+    let out = rig.run(&["status"]);
+    assert!(out.text.contains("[!] expired"), "{}", out.text);
+    assert!(out.text.contains(&why), "{}", out.text);
+}
+
+#[test]
+fn status_does_not_send_to_sync_for_an_agent_it_cannot_read() {
+    let rig = Rig::ready(); // both on, never read
+    let told = || {
+        let text = rig.run(&["status"]).text;
+        ["Claude Code", "Codex"]
+            .map(|agent| text.contains(&format!("{agent} was last read more than 24 hours ago")))
+    };
+    let expire = || {
+        rig.server.configure(|s| {
+            for source in &mut s.sources {
+                source["state"] = json!("expired");
+                source["windowStart"] = json!(null);
+            }
+        });
+    };
+    assert_eq!(told(), [true, true]);
+    rig.server.configure(|s| {
+        s.sources[0]["parserVersion"] = json!("claude-code/v2");
+    });
+    assert_eq!(told(), [false, true]);
+    // No longer active as well: still not read.
+    expire();
+    assert_eq!(told(), [false, true]);
+    // Expired with the current list: it is read into the buffer, so the warning stays.
+    authorize(&rig);
+    expire();
+    assert_eq!(told(), [true, true]);
 }
 
 #[test]

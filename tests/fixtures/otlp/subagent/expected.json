@@ -15,7 +15,7 @@
         "reasoningTokens": null
       },
       "counterOrigin": "reported_delta",
-      "parserVersion": "claude-code-otlp/v1"
+      "parserVersion": "claude-code-otlp/v2"
     }
   ],
   "rejected": 0,

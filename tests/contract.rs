@@ -33,6 +33,8 @@ fn observation() -> UsageObservation {
         payer_account_ref: None,
         payer_evidence: None,
         billing_mode: None,
+        speed: None,
+        inference_region: None,
         repository: Repository::new("github.com/acme/portal"),
         branch: Branch::new("feat/x"),
     }
@@ -51,9 +53,9 @@ fn text_types_enforce_their_patterns() {
     assert!(SourceVersion::new("2.1.300+build-1").is_some() && SourceVersion::new("1/2").is_none());
     assert!(AccountRef::new("org_1:a.b").is_some() && AccountRef::new("a b").is_none());
     for ok in [
-        "claude-code/v2",
-        "codex/v2",
-        "claude-code-otlp/v1",
+        "claude-code/v3",
+        "codex/v3",
+        "claude-code-otlp/v2",
         "a/v9999",
     ] {
         assert!(ParserVersion::new(ok).is_some(), "{ok}");
@@ -458,5 +460,37 @@ fn a_gap_ending_at_any_time_is_always_well_formed() {
         let batch = json!({"contractVersion": "ingest/v1", "installationId": Uuid::new_v4().to_string(),
             "observations": [], "coverage": [serde_json::to_value(&gap).unwrap()]});
         assert!(schema().is_valid(&batch), "end={end}");
+    }
+}
+
+#[test]
+fn the_price_class_is_optional_and_only_takes_the_known_values() {
+    let plain = serde_json::to_value(observation()).unwrap();
+    assert!(plain.get("speed").is_none() && plain.get("inferenceRegion").is_none());
+
+    let batch = |o: &serde_json::Value| {
+        json!({"contractVersion": "ingest/v1", "installationId": Uuid::new_v4().to_string(),
+            "observations": [o]})
+    };
+    for (key, known, unknown) in [
+        ("speed", &["standard", "fast", "ultrafast"][..], "priority"),
+        ("inferenceRegion", &["global", "us"][..], "eu"),
+    ] {
+        for value in known {
+            let mut o = plain.clone();
+            o[key] = json!(value);
+            assert!(schema().is_valid(&batch(&o)), "{key}={value}");
+            let read: UsageObservation =
+                serde_json::from_value(o.clone()).unwrap_or_else(|e| panic!("{key}={value}: {e}"));
+            assert_eq!(serde_json::to_value(&read).unwrap(), o, "lossless");
+        }
+        for bad in [json!(unknown), json!(null), json!(1)] {
+            let mut o = plain.clone();
+            o[key] = bad.clone();
+            assert!(!schema().is_valid(&batch(&o)), "{key}={bad}");
+        }
+        let mut o = plain.clone();
+        o[key] = json!(unknown);
+        assert!(serde_json::from_value::<UsageObservation>(o).is_err());
     }
 }

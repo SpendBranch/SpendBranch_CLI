@@ -1,6 +1,6 @@
 //! Codex reader, against temporary folders only (never the real ~/.codex).
 use serde_json::{Value, json};
-use spendbranch::contract::{BillingMode, CoverageState, GapReason, Iso};
+use spendbranch::contract::{BillingMode, CoverageState, GapReason, Iso, Speed};
 use spendbranch::infra::store::{Commit, SpoolLimits, Store};
 use spendbranch::readers::codex::{Config, read};
 use spendbranch::sources::{Source, outcome::ReadOutcome};
@@ -592,4 +592,62 @@ fn the_folder_of_each_turn_is_known_here_and_never_leaves() {
     // Read again later: the folder in force is remembered.
     write(&[answer(5, "b")]);
     assert_eq!(paths(&rig.collect()), [Some("/synthetic/other".to_owned())]);
+}
+
+#[test]
+fn the_speed_in_force_survives_an_incremental_read() {
+    let line = |ordinal: u64, kind: &str, payload: Value| {
+        format!(
+            "{}\n",
+            json!({"timestamp": "2026-06-01T10:00:00Z", "type": kind, "ordinal": ordinal, "payload": payload})
+        )
+    };
+    let answer = |ordinal: u64, turn: &str| {
+        line(
+            ordinal,
+            "token_usage_record",
+            json!({"turn_id": turn, "response_id": format!("resp_{ordinal}"), "usage": {
+                "input_tokens": 1, "cached_input_tokens": 0, "cache_write_input_tokens": 0,
+                "output_tokens": 1, "reasoning_output_tokens": 0, "total_tokens": 2}}),
+        )
+    };
+    let settings = |ordinal: u64, tier: &str| {
+        line(
+            ordinal,
+            "event_msg",
+            json!({"type": "thread_settings_applied", "thread_settings": {"service_tier": tier}}),
+        )
+    };
+    let context = |ordinal: u64, turn: &str| {
+        line(
+            ordinal,
+            "turn_context",
+            json!({"turn_id": turn, "model": "gpt-test-1"}),
+        )
+    };
+
+    let mut rig = Rig::new();
+    let file = rig.session("2026/06/01/rollout-a.jsonl");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let mut text = line(0, "session_meta", json!({"id": THREAD})) + &settings(1, "fast");
+    text += &context(2, "turn_1");
+    fs::write(&file, &text).unwrap();
+    assert!(rig.collect().observations.is_empty());
+
+    // Turned off while turn_1 runs: its answers are still fast, the next turn is not.
+    text += &settings(3, "default");
+    text += &answer(4, "turn_1");
+    text += &context(5, "turn_2");
+    text += &answer(6, "turn_2");
+    fs::write(&file, &text).unwrap();
+    let speeds = |o: &ReadOutcome| o.observations.iter().map(|x| x.speed).collect::<Vec<_>>();
+    assert_eq!(speeds(&rig.collect()), [Some(Speed::Fast), None]);
+
+    // The setting alone is carried to a later read as well.
+    text += &settings(7, "ultrafast");
+    fs::write(&file, &text).unwrap();
+    rig.collect();
+    text += &answer(8, "turn_3");
+    fs::write(&file, &text).unwrap();
+    assert_eq!(speeds(&rig.collect()), [Some(Speed::Ultrafast)]);
 }
