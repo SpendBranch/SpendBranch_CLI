@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use spendbranch::infra::relay_server::{self, Event, PeerChecks};
 use std::{
     fs,
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     path::Path,
     process::{Command, Stdio},
@@ -566,6 +566,29 @@ fn start_program(rig: &Rig, port: u16) -> Child {
     child
 }
 
+/// Stops the program once `expected` is on its screen, and returns all it printed. It prints
+/// after it answers the agent, so stopping it on the answer alone can cut the line off.
+fn stop_after(child: &mut Child, expected: &str) -> String {
+    let pipe = child.0.stdout.take().unwrap();
+    let (send, lines) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+            let _ = send.send(line + "\n");
+        }
+    });
+    let until = Instant::now() + Duration::from_secs(10);
+    let mut out = String::new();
+    while !out.contains(expected) {
+        match lines.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(line) => out.push_str(&line),
+            Err(_) => panic!("never printed {expected:?}:\n{out}"),
+        }
+    }
+    child.0.kill().unwrap();
+    out.extend(lines);
+    out
+}
+
 /// What `otel` handed the agent: (port, token).
 fn agent_endpoint(rig: &Rig) -> (u16, String) {
     assert_eq!(rig.run(&["otel", "claude-code"]).code, 0);
@@ -655,15 +678,7 @@ fn the_program_forwards_signed_what_passed_the_filter_and_keeps_nothing() {
     );
 
     let mut child = child;
-    child.0.kill().unwrap();
-    let mut out = String::new();
-    child
-        .0
-        .stdout
-        .take()
-        .unwrap()
-        .read_to_string(&mut out)
-        .unwrap();
+    let out = stop_after(&mut child, "Dropped 1 batch(es) so far:");
     let mut err = String::new();
     child
         .0
@@ -678,7 +693,6 @@ fn the_program_forwards_signed_what_passed_the_filter_and_keeps_nothing() {
         )),
         "{out}"
     );
-    assert!(out.contains("Dropped 1 batch(es) so far:"), "{out}");
     for screen in [&out, &err] {
         assert!(
             !screen.contains("SECRET") && !screen.contains("session.id"),
@@ -712,11 +726,7 @@ fn the_program_discards_what_comes_from_a_paused_agent_and_says_so() {
     assert!(body.contains("rejectedLogRecords"), "{body}");
     assert!(rig.server.state.lock().unwrap().otlp.received.is_empty());
 
-    child.0.kill().unwrap();
-    let mut out = String::new();
-    let pipe = child.0.stdout.take().unwrap();
-    std::io::Read::read_to_string(&mut { pipe }, &mut out).unwrap();
-    assert!(out.contains("Discarded 1 batch(es) so far:"), "{out}");
+    stop_after(&mut child, "Discarded 1 batch(es) so far:");
 }
 
 #[test]
@@ -743,15 +753,8 @@ fn the_program_discards_while_the_last_authorization_it_saw_is_outdated() {
     assert_eq!(rig.run(&["status"]).code, 0);
     assert_eq!(post_to(port, &token, &sample()), (200, "{}".to_owned()));
 
-    child.0.kill().unwrap();
-    let mut out = String::new();
-    let pipe = child.0.stdout.take().unwrap();
-    std::io::Read::read_to_string(&mut { pipe }, &mut out).unwrap();
     let why = spendbranch::cli::messages::different_fields("Claude Code");
-    assert!(
-        out.contains(&format!("Discarded 1 batch(es) so far: {why}")),
-        "{out}"
-    );
+    stop_after(&mut child, &format!("Discarded 1 batch(es) so far: {why}"));
 }
 
 #[test]
@@ -775,11 +778,7 @@ fn the_program_discards_everything_while_a_folder_filter_is_set_and_says_so() {
     assert_eq!(rig.run(&["projects", "all"]).code, 0);
     assert_eq!(post_to(port, &token, &sample()), (200, "{}".to_owned()));
 
-    child.0.kill().unwrap();
-    let mut out = String::new();
-    let pipe = child.0.stdout.take().unwrap();
-    std::io::Read::read_to_string(&mut { pipe }, &mut out).unwrap();
-    assert!(out.contains("a folder filter is set"), "{out}");
+    stop_after(&mut child, "a folder filter is set");
 }
 
 #[test]
