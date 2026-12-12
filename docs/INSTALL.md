@@ -1,8 +1,9 @@
 # Install and uninstall the SpendBranch CLI
 
 The CLI is one program. Install it once per computer, outside any project. It reads only what your
-company authorized from Claude Code and Codex sessions; prompts, responses, code and local paths
-never leave your computer.
+company authorized from Claude Code and Codex sessions, and sends metadata: IDs, model, token
+counts, repository, branch and the identifier of the provider account that pays. Prompts,
+responses, code and local paths never leave your computer.
 
 ## Install: one command
 
