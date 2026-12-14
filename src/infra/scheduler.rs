@@ -1,7 +1,9 @@
 //! Installs and removes the system's periodic `sync`: a systemd user timer (or the crontab
-//! where there is no systemd), a LaunchAgent, or Task Scheduler tasks. Idempotent.
+//! where there is no systemd), a LaunchAgent, or a Task Scheduler task. Idempotent.
 pub use super::system::Platform;
 use super::system::System;
+use super::{clock::now_ms, paths::data_dir};
+use crate::contract::Iso;
 use crate::env::{Env, user_home};
 use crate::scheduler::{self as text, Job};
 use std::{
@@ -68,7 +70,7 @@ fn tool(sys: &dyn System, program: &str, args: &[&str], stdin: Option<&str>) -> 
     })
 }
 
-fn write(path: &Path, content: &str) -> Result<()> {
+fn write(path: &Path, content: impl AsRef<[u8]>) -> Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
@@ -110,7 +112,7 @@ pub fn install(sys: &dyn System, env: Env, platform: Platform, exe: &str) -> Res
         Platform::Linux if systemd_usable(sys) => install_systemd(sys, env, &job),
         Platform::Linux => install_cron(sys, &job),
         Platform::MacOs => install_launchd(sys, env, &job),
-        Platform::Windows => install_tasks(sys, &job),
+        Platform::Windows => install_task(sys, env, &job),
     }
 }
 
@@ -119,9 +121,9 @@ fn install_systemd(sys: &dyn System, env: Env, job: &Job) -> Result<Method> {
     let timer = format!("{}.timer", text::SYSTEMD_UNIT);
     write(
         &dir.join(format!("{}.service", text::SYSTEMD_UNIT)),
-        &text::systemd_service(job),
+        text::systemd_service(job),
     )?;
-    write(&dir.join(&timer), &text::systemd_timer())?;
+    write(&dir.join(&timer), text::systemd_timer())?;
     tool(sys, "systemctl", &["--user", "daemon-reload"], None)?;
     tool(
         sys,
@@ -147,17 +149,38 @@ fn install_cron(sys: &dyn System, job: &Job) -> Result<Method> {
 fn install_launchd(sys: &dyn System, env: Env, job: &Job) -> Result<Method> {
     let path = plist_path(env)?;
     let file = path.to_string_lossy().into_owned();
-    write(&path, &text::launchd_plist(job))?;
+    write(&path, text::launchd_plist(job))?;
     let _ = tool(sys, "launchctl", &["unload", &file], None); // not loaded yet is fine
     tool(sys, "launchctl", &["load", "-w", &file], None)?;
     Ok(Method::Launchd)
 }
 
-fn install_tasks(sys: &dyn System, job: &Job) -> Result<Method> {
-    for args in text::schtasks_create(job) {
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        tool(sys, "schtasks", &args, None)?;
-    }
+fn delete_task(sys: &dyn System, name: &str) -> Result<()> {
+    tool(sys, "schtasks", &["/Delete", "/TN", name, "/F"], None)
+}
+
+fn install_task(sys: &dyn System, env: Env, job: &Job) -> Result<Method> {
+    let said = sys
+        .run("whoami", &["/user", "/fo", "csv", "/nh"], None)
+        .map_err(|e| format!("whoami: {e}"))?
+        .stdout;
+    let sid = text::sid(&said).ok_or("whoami did not say who the user is")?;
+    let start = Iso::from_millis(now_ms()).unwrap_or(Iso::EPOCH).to_string();
+    let file = data_dir(env)
+        .map_err(|e| e.to_string())?
+        .join("schedule.xml");
+    // Task Scheduler reads UTF-16 with its mark, whatever is in the path.
+    let definition: Vec<u8> = std::iter::once(0xFEFF)
+        .chain(text::windows_task(job, sid, &start).encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    write(&file, definition)?;
+    let path = file.to_string_lossy();
+    let args = ["/Create", "/TN", text::WINDOWS_TASK, "/XML", &path, "/F"];
+    let made = tool(sys, "schtasks", &args, None);
+    let _ = fs::remove_file(&file);
+    made?;
+    let _ = delete_task(sys, text::WINDOWS_OLD_TASK);
     Ok(Method::TaskScheduler)
 }
 
@@ -169,9 +192,10 @@ pub fn remove(sys: &dyn System, env: Env, platform: Platform) -> Result<bool> {
             Ok(remove_cron(sys)? | systemd)
         }
         Platform::MacOs => remove_launchd(sys, env),
-        Platform::Windows => Ok(text::WINDOWS_TASKS.iter().fold(false, |was, name| {
-            was | tool(sys, "schtasks", &["/Delete", "/TN", name, "/F"], None).is_ok()
-        })),
+        Platform::Windows => {
+            let old = delete_task(sys, text::WINDOWS_OLD_TASK).is_ok();
+            Ok(delete_task(sys, text::WINDOWS_TASK).is_ok() | old)
+        }
     }
 }
 
@@ -231,7 +255,7 @@ pub fn installed(sys: &dyn System, env: Env, platform: Platform) -> bool {
         Platform::Windows => tool(
             sys,
             "schtasks",
-            &["/Query", "/TN", text::WINDOWS_TASKS[0]],
+            &["/Query", "/TN", text::WINDOWS_TASK],
             None,
         )
         .is_ok(),

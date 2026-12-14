@@ -57,7 +57,10 @@ impl FakeSystem {
             stdin_reads: Cell::new(0),
             spawned: RefCell::default(),
             ran: RefCell::default(),
-            answers: RefCell::default(),
+            answers: RefCell::new(HashMap::from([(
+                "whoami /user".to_owned(),
+                (0, format!("\"pc\\\\me\",\"{SID}\"\r\n")),
+            )])),
             missing: RefCell::default(),
             platform: Platform::Linux,
             removed: RefCell::default(),
@@ -79,6 +82,9 @@ impl FakeSystem {
             .collect()
     }
 }
+
+/// The Windows user this pretends to be.
+pub const SID: &str = "S-1-5-21-1-2-3-1001";
 
 impl System for FakeSystem {
     fn platform(&self) -> Platform {
@@ -110,10 +116,15 @@ impl System for FakeSystem {
         if self.missing.borrow().contains(program) {
             return Err(io::Error::new(io::ErrorKind::NotFound, "not found"));
         }
+        // A task definition is a file that is gone afterwards: what it held is kept as the input.
+        let task = args
+            .iter()
+            .position(|a| *a == "/XML")
+            .map(|at| utf16(&std::fs::read(args[at + 1]).unwrap()));
         self.ran.borrow_mut().push((
             program.to_owned(),
             args.iter().map(|a| a.to_string()).collect(),
-            stdin.map(str::to_owned),
+            task.or(stdin.map(str::to_owned)),
         ));
         // Unpacking is the one tool that really runs: what it leaves on disk is what is tested.
         if args.first() == Some(&"-xf") {
@@ -138,6 +149,18 @@ impl System for FakeSystem {
             stderr: String::new(),
         })
     }
+}
+
+/// The text of a UTF-16 file with its mark, as Windows reads a task definition.
+fn utf16(bytes: &[u8]) -> String {
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| u16::from_le_bytes(*b))
+        .collect();
+    assert_eq!(units.first(), Some(&0xFEFF), "no UTF-16 mark");
+    String::from_utf16(&units[1..]).unwrap()
 }
 
 pub struct Rig {

@@ -47,14 +47,29 @@ fn wanted(source: Source) -> [(&'static str, bool, u64, &'static str); 2] {
 }
 
 /// The command line for the executable and its arguments: quoted so a path with spaces works
-/// in the shell each agent uses. Windows uses forward slashes, which Git Bash, PowerShell and
-/// `cmd` read the same way.
+/// in the shell each agent uses. Windows uses forward slashes, which Git Bash and `cmd` read the
+/// same way; PowerShell does not run a quoted path, so no line goes to it (see `entry`).
 pub fn command(exe: &str, windows: bool, args: &str) -> String {
     if windows {
         format!("\"{}\" {args}", exe.replace('\\', "/"))
     } else {
         format!("'{}' {args}", exe.replace('\'', "'\\''"))
     }
+}
+
+/// How one of our entries runs the program. Claude Code on Windows gets the program and its
+/// arguments apart, and runs it with no shell (`args`, since 2.1.139): its shell there is Git
+/// Bash or, without Git, PowerShell, and no quoted line works in both.
+fn entry(source: Source, exe: &str, windows: bool, args: &str) -> Map<String, Value> {
+    let mut entry = Map::new();
+    entry.insert("type".into(), json!("command"));
+    if windows && source == Source::ClaudeCode {
+        entry.insert("command".into(), json!(exe));
+        entry.insert("args".into(), args.split(' ').collect());
+    } else {
+        entry.insert("command".into(), json!(command(exe, windows, args)));
+    }
+    entry
 }
 
 /// The words of a command line as `command` writes it: `'...'` and `"..."` quote, `\` outside
@@ -99,16 +114,17 @@ fn words(command: &str) -> Option<Vec<String>> {
 /// claude-code`). A command that only mentions `spendbranch` somewhere is someone else's.
 /// `install` also owns the exact line it writes, whatever the binary is called.
 pub fn is_ours(source: Source, command: &str) -> bool {
-    let Some(words) = words(command) else {
-        return false;
-    };
+    words(command).is_some_and(|words| ours_by_shape(source, &words))
+}
+
+fn ours_by_shape(source: Source, words: &[String]) -> bool {
     let name = |p: &str| {
         p.rsplit(['/', '\\'])
             .next()
             .unwrap_or(p)
             .to_ascii_lowercase()
     };
-    let args = match words.as_slice() {
+    let args = match words {
         [program, args @ ..] if name(program).starts_with("spendbranch") => args,
         [node, script, args @ ..]
             if matches!(name(node).as_str(), "node" | "node.exe")
@@ -126,10 +142,24 @@ pub fn is_ours(source: Source, command: &str) -> bool {
 
 /// Ours by its shape, or the very line `keep` holds (a binary under any name).
 fn ours(source: Source, entry: &Value, keep: Option<&Value>) -> bool {
-    let command = |e: &Value| e.get("command").and_then(Value::as_str).map(str::to_owned);
-    let line = command(entry);
-    line.as_deref().is_some_and(|c| is_ours(source, c))
-        || (line.is_some() && keep.and_then(command) == line)
+    let said = entry_words(entry);
+    said.as_deref().is_some_and(|w| ours_by_shape(source, w))
+        || (said.is_some() && keep.and_then(entry_words) == said)
+}
+
+/// What an entry runs: the program and its arguments, given apart (`args`) or in one line.
+fn entry_words(entry: &Value) -> Option<Vec<String>> {
+    let command = entry.get("command")?.as_str()?;
+    let Some(args) = entry.get("args") else {
+        return words(command);
+    };
+    std::iter::once(Some(command.to_owned()))
+        .chain(
+            args.as_array()?
+                .iter()
+                .map(|a| a.as_str().map(str::to_owned)),
+        )
+        .collect()
 }
 
 fn parse(original: Option<&str>) -> Result<Value, Problem> {
@@ -199,9 +229,7 @@ pub fn install(
         .as_object_mut()
         .ok_or(Problem::Layout)?;
     for (event, background, timeout, args) in wanted(source) {
-        let mut entry = Map::new();
-        entry.insert("type".into(), json!("command"));
-        entry.insert("command".into(), json!(command(exe, windows, args)));
+        let mut entry = entry(source, exe, windows, args);
         if background {
             entry.insert("async".into(), json!(true));
         }
