@@ -14,7 +14,7 @@
 #   SPENDBRANCH_NO_MODIFY_PATH=1      do not change the user Path
 #   SPENDBRANCH_NO_SETUP=1            do not run `spendbranch setup` at the end
 #   SPENDBRANCH_DOWNLOAD_URL=<url>    download from this https:// address or local folder instead
-#   SPENDBRANCH_SERVER=https://...    not read here: `spendbranch setup` uses it
+#   SPENDBRANCH_SERVER=https://...    the address `spendbranch setup` connects to
 #
 # Works on Windows PowerShell 5.1 and PowerShell 7. Everything runs inside a function called on
 # the last line: a download cut short runs nothing. It never calls `exit` when pasted (that would
@@ -326,19 +326,27 @@ function Install-SpendBranch {
         return
     }
 
+    # The command that connects this device, with the server this run was given. An address with
+    # anything a shell could read as more than text is left out: the line is there to be copied.
+    $next = 'spendbranch setup'
+    if ($env:SPENDBRANCH_SERVER -match '\Ahttps?://[A-Za-z0-9.:/_-]+\z') {
+        $next = "$next --server $env:SPENDBRANCH_SERVER"
+    }
     if ($env:SPENDBRANCH_NO_SETUP -eq '1') {
         Write-Host ''
-        Write-Host "Next: run $(Format-Command 'spendbranch setup') to connect this device."
+        Write-Host "Next: run $(Format-Command $next) to connect this device."
     } elseif (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) {
         Write-Host ''
-        Write-Host "Next: run $(Format-Command 'spendbranch setup') in a terminal to connect this device."
+        Write-Host "Next: run $(Format-Command $next) in a terminal to connect this device."
     } else {
         Write-Joint
         & $exe setup
-        if ($LASTEXITCODE -ne 0) {
+        # Given no server, setup ends with 2 and says where to get the command: the install worked.
+        $noServer = $LASTEXITCODE -eq 2 -and -not $env:SPENDBRANCH_SERVER
+        if ($LASTEXITCODE -ne 0 -and -not $noServer) {
             $code = $LASTEXITCODE
             Write-Host ''
-            Write-Host "$($ui.Warn) The CLI is installed; finish connecting with $(Format-Command 'spendbranch setup')."
+            Write-Host "$($ui.Warn) The CLI is installed; finish connecting with $(Format-Command $next)."
             $global:LASTEXITCODE = $code
             return
         }

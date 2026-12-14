@@ -14,7 +14,7 @@
 #   SPENDBRANCH_NO_MODIFY_PATH=1      do not edit shell startup files
 #   SPENDBRANCH_NO_SETUP=1            do not run `spendbranch setup` at the end
 #   SPENDBRANCH_DOWNLOAD_URL=<url>    download from this https:// address or local folder instead
-#   SPENDBRANCH_SERVER=https://...    not read here: `spendbranch setup` uses it
+#   SPENDBRANCH_SERVER=https://...    the address `spendbranch setup` connects to
 #
 # Everything runs inside main(), called on the last line: a download cut short runs nothing.
 
@@ -279,23 +279,40 @@ modify_path() {
   path_changed=1
 }
 
+# The command that connects this device, with the server this run was given. An address with
+# anything a shell could read as more than text is left out: the line is there to be copied.
+setup_command() {
+  case "${SPENDBRANCH_SERVER:-}" in
+    *[!A-Za-z0-9.:/_-]*) ;;
+    http://?* | https://?*)
+      printf 'spendbranch setup --server %s' "$SPENDBRANCH_SERVER"
+      return 0
+      ;;
+  esac
+  printf 'spendbranch setup'
+}
+
 # Runs `spendbranch setup` when there is a terminal to answer it.
 run_setup() {
+  next=$(setup_command)
   if [ "${SPENDBRANCH_NO_SETUP:-}" = 1 ]; then
-    printf '\nNext: run %s to connect this device.\n' "$(cmd "spendbranch setup")"
+    printf '\nNext: run %s to connect this device.\n' "$(cmd "$next")"
     return 0
   fi
   # Under `curl | sh` the standard input is the pipe: setup reads the terminal instead.
   if ! (exec < /dev/tty) 2> /dev/null; then
-    printf '\nNext: run %s in a terminal to connect this device.\n' "$(cmd "spendbranch setup")"
+    printf '\nNext: run %s in a terminal to connect this device.\n' "$(cmd "$next")"
     return 0
   fi
   joint
   "$dir/spendbranch" setup < /dev/tty
   setup_code=$?
+  # Given no server, setup ends with 2 and says where to get the command: the install worked.
+  if [ "$setup_code" -eq 2 ] && [ -z "${SPENDBRANCH_SERVER:-}" ]; then
+    setup_code=0
+  fi
   if [ "$setup_code" -ne 0 ]; then
-    printf '\n%s The CLI is installed; finish connecting with %s.\n' "$WARN" \
-      "$(cmd "spendbranch setup")"
+    printf '\n%s The CLI is installed; finish connecting with %s.\n' "$WARN" "$(cmd "$next")"
   fi
 }
 

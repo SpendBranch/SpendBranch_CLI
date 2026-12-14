@@ -31,7 +31,8 @@ That is all. The script:
 5. runs `spendbranch setup`, which connects this computer to your organization: you approve a code
    in the browser.
 
-If your company gave you a server address, set it first:
+"My devices" in SpendBranch shows this command with your server address already in it. To write it
+yourself, set the address first:
 
 ```sh
 curl -fsSL https://github.com/SpendBranch/SpendBranch_CLI/releases/latest/download/install.sh | SPENDBRANCH_SERVER=https://... sh

@@ -11,6 +11,7 @@ use crate::infra::{
     http::Client,
     keys::{self, Backend, Slot},
     lock,
+    store::Store,
 };
 use std::time::Duration;
 /// The longest the polling interval grows to after repeated `slow_down` answers.
@@ -27,8 +28,34 @@ enum Paired {
     Stopped(i32),
 }
 
+/// The last server that handed out a code: an approval that did not happen must not make the
+/// person type the address again.
+const LAST_SERVER: &str = "last_server";
+
 pub fn login(ctx: &mut Ctx, server: Option<String>) -> Result<i32> {
     login_with(ctx, server, true)
+}
+
+/// Where to connect: the address asked for, the last one that answered, the one this device was
+/// connected to, the build's own. `None` when nobody ever said.
+pub(in crate::commands) fn server_address(
+    ctx: &Ctx,
+    store: &Store,
+    asked: Option<String>,
+) -> Result<Option<String>> {
+    if let Some(text) = asked.or_else(|| (ctx.env)("SPENDBRANCH_SERVER").filter(|s| !s.is_empty()))
+    {
+        return Ok(Some(text));
+    }
+    for key in [LAST_SERVER, "server"] {
+        if let Some(text) = store.meta_get(key)? {
+            return Ok(Some(text));
+        }
+    }
+    Ok(
+        crate::api::default_server(cfg!(debug_assertions), crate::api::RELEASE_SERVER)
+            .map(Into::into),
+    )
 }
 
 /// `show_status`: end with the status screen (`setup` shows its own steps instead).
@@ -37,20 +64,14 @@ pub(in crate::commands) fn login_with(
     server: Option<String>,
     show_status: bool,
 ) -> Result<i32> {
-    let Some(text) = server
-        .or_else(|| (ctx.env)("SPENDBRANCH_SERVER").filter(|s| !s.is_empty()))
-        .or_else(|| {
-            crate::api::default_server(cfg!(debug_assertions), crate::api::RELEASE_SERVER)
-                .map(Into::into)
-        })
-    else {
+    let mut account = open(ctx)?;
+    let Some(text) = server_address(ctx, &account.store, server)? else {
         return say(ctx, m::NO_SERVER, 2);
     };
     let server = match ServerUrl::parse(&text) {
         Ok(s) => s,
         Err(e) => return say(ctx, &format!("{}: {e}", m::INVALID_SERVER), 2),
     };
-    let mut account = open(ctx)?;
     // The new key waits in its own slot: a login that fails leaves the working key alone.
     let key = keys::generate()?;
     match account.keys.save(Slot::Pending, &key) {
@@ -71,8 +92,7 @@ fn connect(
     key: &DeviceKey,
     show: bool,
 ) -> Result<i32> {
-    let installation_id = account.store.installation_id()?;
-    let approval = match pair(ctx, server, key, &installation_id)? {
+    let approval = match pair(ctx, server, key, &account.store)? {
         Paired::Approved(a) => a,
         Paired::Stopped(code) => return Ok(code),
     };
@@ -228,12 +248,8 @@ enum Step {
     Done(Paired),
 }
 
-fn pair(
-    ctx: &mut Ctx,
-    server: &ServerUrl,
-    key: &DeviceKey,
-    installation_id: &str,
-) -> Result<Paired> {
+fn pair(ctx: &mut Ctx, server: &ServerUrl, key: &DeviceKey, store: &Store) -> Result<Paired> {
+    let installation_id = &store.installation_id()?;
     let client = Client::new(server.clone(), VERSION);
     let start = StartPairing {
         installation_id,
@@ -247,6 +263,7 @@ fn pair(
     let Some(started) = started.checked(server) else {
         return Ok(Paired::Stopped(say(ctx, m::LOGIN_BAD_PAIRING, 1)?));
     };
+    store.meta_set(LAST_SERVER, &server.base())?;
     writeln!(
         ctx.out,
         "{}",

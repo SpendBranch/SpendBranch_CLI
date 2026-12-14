@@ -229,6 +229,32 @@ fn setup_reconnects_when_the_device_was_revoked() {
     assert!(out.text.contains(m::SETUP_RECONNECT), "{}", out.text);
 }
 
+/// No address given: an empty variable counts as none.
+const NO_ADDRESS: [(&str, &str); 1] = [("SPENDBRANCH_SERVER", "")];
+
+#[test]
+fn setup_without_an_address_goes_back_to_the_server_whose_code_was_not_approved() {
+    let rig = Rig::new();
+    authorize(&rig);
+    agents(&rig, true, false);
+    rig.server.configure(|s| s.script.expire = true);
+    let out = rig.run(&["setup"]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    rig.server.configure(|s| s.script.expire = false);
+    let out = rig.run_with(&["setup"], "y\n", false, &NO_ADDRESS);
+    assert_eq!(out.code, 0, "{}", out.text);
+}
+
+#[test]
+fn an_address_that_never_answered_is_not_remembered() {
+    let rig = Rig::new();
+    authorize(&rig);
+    agents(&rig, true, false);
+    let nowhere = format!("http://127.0.0.1:{}", rig::free_port());
+    assert_eq!(rig.run(&["setup", "--server", &nowhere]).code, 1);
+    assert_eq!(rig.store().meta_get("last_server").unwrap(), None);
+}
+
 // --- status, enable, logout -----------------------------------------------------------
 
 #[test]

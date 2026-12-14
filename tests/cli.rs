@@ -277,6 +277,17 @@ fn bad_arguments_exit_2_with_the_usage_line() {
 }
 
 #[test]
+fn without_a_server_the_text_gives_the_command_and_where_to_copy_it() {
+    let text = messages::NO_SERVER;
+    assert!(
+        text.contains("spendbranch setup --server https://"),
+        "{text}"
+    );
+    assert!(text.contains("\"My devices\""), "{text}");
+    assert!(text.lines().all(|l| l.len() <= 80), "{text}");
+}
+
+#[test]
 fn source_aliases_are_accepted() {
     for args in [
         &["enable", "claude-code"][..],

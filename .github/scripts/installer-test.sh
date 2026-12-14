@@ -62,6 +62,40 @@ h="$work/c"
 check "SPENDBRANCH_NO_MODIFY_PATH leaves the shell files alone" "run_installer '$h' SPENDBRANCH_NO_MODIFY_PATH=1 SPENDBRANCH_NO_SETUP=1 && [ ! -e '$h/.profile' ] && [ -x '$h/.local/bin/spendbranch' ]"
 check "SPENDBRANCH_NO_SETUP only says the next step" "grep -q 'setup. to connect this device' '$h/out.txt'"
 
+# The next step keeps the server this run was given, so the line can be copied as it is.
+h="$work/server"
+check "the next step names the server" "run_installer '$h' SPENDBRANCH_SERVER=https://spend.example SPENDBRANCH_NO_SETUP=1 && grep -qF 'run \`spendbranch setup --server https://spend.example\` to connect' '$h/out.txt'"
+check "without a terminal too" "run_installer '$h' SPENDBRANCH_SERVER=https://spend.example && grep -qF 'setup --server https://spend.example\` in a terminal' '$h/out.txt'"
+check "a server that is not a plain address is not repeated" "run_installer '$h' 'SPENDBRANCH_SERVER=https://a;id' SPENDBRANCH_NO_SETUP=1 && grep -qF 'run \`spendbranch setup\` to connect' '$h/out.txt'"
+
+# On a terminal the installer runs setup: a program that only ends with a code stands in for the
+# CLI. Needs util-linux's script(1) for the terminal (not on macOS, nor on Alpine).
+if script --version 2> /dev/null | grep -q util-linux; then
+  stub="$work/stub"
+  mkdir -p "$stub"
+  # shellcheck disable=SC2016 # the stub's own variables
+  printf '#!/bin/sh\n[ "$1" = setup ] || exit 0\necho "setup ran"\nexit "$STUB_CODE"\n' > "$stub/program"
+  sh "$root/.github/scripts/package.sh" "$stub/program" "$version" "$target" "$stub/dist"
+  (cd "$stub/dist" && sha256sum -- * > ../SHA256SUMS && mv ../SHA256SUMS .)
+  # on_terminal <home> <code setup ends with> [VAR=value ...]
+  on_terminal() {
+    home=$1 code=$2
+    shift 2
+    mkdir -p "$home"
+    env -i HOME="$home" SHELL=/bin/sh PATH=/usr/bin:/bin TERM=dumb STUB_CODE="$code" \
+      SPENDBRANCH_DOWNLOAD_URL="$stub/dist" SPENDBRANCH_VERSION="$version" "$@" \
+      script -qec "sh < '$script'" /dev/null > "$home/out.txt" 2>&1 < /dev/null
+  }
+  h="$work/tty"
+  check "on a terminal, setup runs" "on_terminal '$h' 0 && grep -q 'setup ran' '$h/out.txt'"
+  check "a setup without any server is an install that worked" "on_terminal '$h' 2 && ! grep -q 'finish connecting' '$h/out.txt'"
+  check "a setup that failed is this run's result" "! on_terminal '$h' 1 SPENDBRANCH_SERVER=https://spend.example"
+  check "and the way back names the server" "grep -qF 'finish connecting with \`spendbranch setup --server https://spend.example\`' '$h/out.txt'"
+  check "a server that setup refuses is a failure" "! on_terminal '$h' 2 SPENDBRANCH_SERVER=nonsense"
+else
+  echo "skip - setup on a terminal: no util-linux script(1) here"
+fi
+
 # A folder of its own, with a space and a quote in its name.
 h="$work/d"
 odd="$work/d/my bin's"

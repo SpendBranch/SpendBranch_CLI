@@ -184,3 +184,35 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --title "SpendBranch CLI $GITHUB_REF_NAME" \
             --generate-notes --verify-tag $pre
+
+  # What a person does next: the addresses in the README and on the website must install this
+  # very release. A pre-release never becomes "latest", so it has nothing to check here.
+  verify:
+    name: verify ${{ matrix.os }}
+    needs: [version, release]
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      LATEST: https://github.com/${{ github.repository }}/releases/latest/download
+      SPENDBRANCH_NO_SETUP: '1'
+    steps:
+      - name: install.sh from the latest release
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors "$LATEST/install.sh" -o install.sh
+          sh install.sh
+          test "$("$HOME/.local/bin/spendbranch" --version)" = "$VERSION"
+      - name: install.ps1 from the latest release
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Invoke-RestMethod "$env:LATEST/install.ps1" -OutFile install.ps1
+          .\install.ps1
+          $got = & "$env:LOCALAPPDATA\Programs\spendbranch\spendbranch.exe" --version
+          if ($got -ne $env:VERSION) { throw "installed '$got', expected '$env:VERSION'" }

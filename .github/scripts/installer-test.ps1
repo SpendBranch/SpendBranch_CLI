@@ -85,6 +85,14 @@ try {
     Test-Check 'with SPENDBRANCH_NO_SETUP, only says the next step' {
         Select-String -Quiet -SimpleMatch 'setup` to connect this device.' (Join-Path $work 'out.txt')
     }
+    Test-Check 'the next step names the server this run was given' {
+        (Invoke-Installer @{ SPENDBRANCH_INSTALL_DIR = $dir; SPENDBRANCH_SERVER = 'https://spend.example' }) -eq 0 -and
+        (Select-String -Quiet -SimpleMatch 'run `spendbranch setup --server https://spend.example` to connect' (Join-Path $work 'out.txt'))
+    }
+    Test-Check 'a server that is not a plain address is not repeated' {
+        (Invoke-Installer @{ SPENDBRANCH_INSTALL_DIR = $dir; SPENDBRANCH_SERVER = 'https://a;calc' }) -eq 0 -and
+        (Select-String -Quiet -SimpleMatch 'run `spendbranch setup` to connect' (Join-Path $work 'out.txt'))
+    }
     Test-Check 'a second install works' {
         (Invoke-Installer @{ SPENDBRANCH_INSTALL_DIR = $dir }) -eq 0 -and (Test-Path -LiteralPath $exe)
     }

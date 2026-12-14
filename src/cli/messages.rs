@@ -592,8 +592,7 @@ pub const OTEL_WARNING: &str = "Do not turn on OTEL_LOG_USER_PROMPTS, OTEL_LOG_T
 
 pub const EXE_PATH_UNSAFE: &str = "The path of this program or SPENDBRANCH_HOME has a line break or a character the system would expand (on Windows: \" % $ `). Move it to a plain path and run this again.";
 
-pub const NO_SERVER: &str =
-    "No server to pair with: pass `--server URL` or set SPENDBRANCH_SERVER.";
+pub const NO_SERVER: &str = "This computer does not know your SpendBranch address yet. Copy the command from\n\"My devices\" on the web, or run:\n  spendbranch setup --server https://<your SpendBranch address>";
 
 pub const MEMBER_UNKNOWN: &str = "Member: unknown (the server did not say who). Whoever approved the code may not be you: answer yes only if you just approved it yourself.";
 

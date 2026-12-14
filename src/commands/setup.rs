@@ -22,6 +22,11 @@ pub(super) fn run(
     only: Option<Source>,
     relogin: bool,
 ) -> Result<i32> {
+    let account = account::open(ctx)?;
+    if account::server_address(ctx, &account.store, server.clone())?.is_none() {
+        return say(ctx, m::NO_SERVER, 2);
+    }
+    drop(account);
     // The login talks to the person (a code, a question), so its lines show as they come.
     say(ctx, &screen::step_start(ctx.style, "Connect"), 0)?;
     let code = live(ctx, |ctx| connect(ctx, server, relogin))?;
@@ -245,7 +250,6 @@ impl Write for Nested<'_> {
 fn connect(ctx: &mut Ctx, server: Option<String>, relogin: bool) -> Result<i32> {
     let explicit = server.or_else(|| (ctx.env)("SPENDBRANCH_SERVER").filter(|s| !s.is_empty()));
     let account = account::open(ctx)?;
-    let saved = account.store.meta_get("server")?;
     if !relogin {
         match account::load(&account)? {
             Loaded::Ready(c) => {
@@ -276,5 +280,5 @@ fn connect(ctx: &mut Ctx, server: Option<String>, relogin: bool) -> Result<i32> 
         }
     }
     drop(account);
-    account::login_with(ctx, explicit.or(saved), false)
+    account::login_with(ctx, explicit, false)
 }
