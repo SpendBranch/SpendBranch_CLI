@@ -6,7 +6,13 @@ Status: pre-release.
 
 ## Install
 
-One command installs the CLI and connects this computer (`spendbranch setup`):
+One command installs the CLI and connects this computer (`spendbranch setup`). With Node.js:
+
+```sh
+npx spendbranch
+```
+
+Without it:
 
 ```sh
 # macOS and Linux
@@ -57,6 +63,8 @@ static, against musl), and publishes the release with the archives, `install.sh`
 with a hyphen, such as `v0.2.0-rc.1`, is a pre-release).
 
 - `install/`: the install scripts; `.github/scripts/installer-test.{sh,ps1}` test them end to end.
+- `npm/`: the `spendbranch` npm package (`npx spendbranch`): it carries the install scripts and the release's
+  SHA-256 sums. `.github/scripts/npm-test.mjs` tests it. The release publishes it last, as npm's trusted publisher.
 
 - Production server: the repository variable `SPENDBRANCH_DEFAULT_SERVER` (https only) becomes
   the release's default. Without it, a release needs `--server` or `SPENDBRANCH_SERVER`.

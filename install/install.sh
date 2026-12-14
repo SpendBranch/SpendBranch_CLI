@@ -343,7 +343,9 @@ main() {
   # Both files in the background, the spinner in front; what curl said is kept for the error.
   total=""
   [ "$tty" = 1 ] && total=$(remote_size "$base/$archive")
-  (fetch "$base/$archive" "$tmp/$archive" && fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS") \
+  # The npm package brings the sums of its own version: the download must match those.
+  (fetch "$base/$archive" "$tmp/$archive" &&
+    fetch "${SPENDBRANCH_SHA256SUMS:-$base/SHA256SUMS}" "$tmp/SHA256SUMS") \
     2> "$tmp/fetch.err" &
   if ! spin $! Download "$archive" "$tmp/$archive" "${total:-0}"; then
     why=$(tail -n 1 "$tmp/fetch.err" 2> /dev/null)

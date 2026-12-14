@@ -216,3 +216,37 @@ jobs:
           .\install.ps1
           $got = & "$env:LOCALAPPDATA\Programs\spendbranch\spendbranch.exe" --version
           if ($got -ne $env:VERSION) { throw "installed '$got', expected '$env:VERSION'" }
+
+  # `npx spendbranch` for this release: the launcher, the install scripts and the release's own
+  # sums. Last, because it downloads what the jobs above published and checked. npm knows this
+  # workflow as the package's trusted publisher: there is no token.
+  npm:
+    needs: [version, verify]
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: The terms are final
+        run: |
+          if grep -q '^DRAFT' npm/TERMS.md; then
+            echo "::error::npm/TERMS.md is still a draft"
+            exit 1
+          fi
+      - name: Pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir dist \
+            --pattern install.sh --pattern install.ps1 --pattern SHA256SUMS
+          sh .github/scripts/npm-pack.sh dist "$VERSION" package
+      - name: Publish
+        run: npm publish "./package/spendbranch-$VERSION.tgz" --provenance --access public

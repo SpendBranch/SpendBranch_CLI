@@ -1,0 +1,30 @@
+{
+  "name": "spendbranch",
+  "version": "0.0.0",
+  "description": "Installs the SpendBranch CLI and connects this computer: npx spendbranch",
+  "homepage": "https://github.com/SpendBranch/SpendBranch_CLI#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SpendBranch/SpendBranch_CLI.git",
+    "directory": "npm"
+  },
+  "license": "SEE LICENSE IN TERMS.md",
+  "bin": {
+    "spendbranch": "bin/spendbranch.js"
+  },
+  "files": [
+    "bin",
+    "install.sh",
+    "install.ps1",
+    "SHA256SUMS",
+    "TERMS.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "linux",
+    "darwin",
+    "win32"
+  ]
+}

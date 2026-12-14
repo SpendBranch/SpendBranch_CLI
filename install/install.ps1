@@ -157,7 +157,13 @@ function Install-SpendBranch {
     # The archive and SHA256SUMS, side by side: https only, or copies from a local folder
     # (tests, mirrors). The spinner turns while they download.
     function Get-Release([string] $base, [string] $archive, [string] $into) {
-        $files = @($archive, 'SHA256SUMS')
+        $files = @($archive)
+        # The npm package brings the sums of its own version: the download must match those.
+        if ($env:SPENDBRANCH_SHA256SUMS) {
+            Copy-Item -LiteralPath $env:SPENDBRANCH_SHA256SUMS -Destination (Join-Path $into 'SHA256SUMS')
+        } else {
+            $files += 'SHA256SUMS'
+        }
         if ($base -match '^https://') {
             $clients = @{}
             $tasks = foreach ($name in $files) {
