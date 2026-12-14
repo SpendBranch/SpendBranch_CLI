@@ -112,9 +112,14 @@ try {
         $now = Get-RegistryPath
         ($now.Value -split ';' -contains $marker) -and $now.Kind -eq [Microsoft.Win32.RegistryValueKind]::ExpandString
     }
-    Test-Check 'only spendbranch.exe is left in the folder' {
-        $names = @(Get-ChildItem -LiteralPath $dir -Force | ForEach-Object Name)
-        $names.Count -eq 1 -and $names[0] -eq 'spendbranch.exe'
+    Test-Check 'only the two programs are left in the folder' {
+        $names = @(Get-ChildItem -LiteralPath $dir -Force | ForEach-Object Name | Sort-Object)
+        ($names -join ' ') -eq 'spendbranch.exe spendbranchw.exe'
+    }
+    Test-Check 'the one for the schedule runs the other, with its exit code' {
+        $ran = Start-Process -FilePath (Join-Path $dir 'spendbranchw.exe') -ArgumentList '--version' -Wait -PassThru
+        $bad = Start-Process -FilePath (Join-Path $dir 'spendbranchw.exe') -ArgumentList 'no-such-command' -Wait -PassThru
+        $ran.ExitCode -eq 0 -and $bad.ExitCode -eq 2
     }
 
     $other = Join-Path $work 'nopath'

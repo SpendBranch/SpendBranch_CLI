@@ -132,6 +132,16 @@ pub fn launchd_plist(job: &Job) -> String {
     )
 }
 
+/// The program next to `exe` that runs it without a window (src/bin/spendbranchw.rs).
+pub const WINDOWS_HELPER: &str = "spendbranchw.exe";
+
+/// Where `WINDOWS_HELPER` is for a program installed as `exe`. Text, so it reads the same on any
+/// system.
+pub fn windows_helper(exe: &str) -> String {
+    let dir = exe.rfind(['\\', '/']).map_or(0, |at| at + 1);
+    format!("{}{WINDOWS_HELPER}", &exe[..dir])
+}
+
 /// The Task Scheduler definition: every 30 minutes from `start`, and when this user (`sid`)
 /// logs on. Written as XML because `schtasks /SC ONLOGON` means any user, and that needs an
 /// administrator.

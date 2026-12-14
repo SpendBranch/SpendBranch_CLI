@@ -418,3 +418,49 @@ fn on_windows_uninstall_with_a_key_outside_the_profile_skips_the_revoke_and_remo
     );
     assert_eq!(rig.system.removed.borrow().as_slice(), [PathBuf::from(EXE)]);
 }
+
+/// The program, the one the schedule ran and what an update moved aside all go, and the folder
+/// with them.
+#[cfg(windows)]
+#[test]
+fn the_delete_script_leaves_nothing_of_ours_and_keeps_what_is_not() {
+    use spendbranch::infra::system::{Real, System};
+    use spendbranch::uninstall::{powershell_encoded, windows_delete_script};
+    for other in [None, Some("mine.txt")] {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("it's here");
+        fs::create_dir(&dir).unwrap();
+        let exe = dir.join("spendbranch.exe");
+        for name in [
+            "spendbranch.exe",
+            "spendbranch.exe.old",
+            "spendbranchw.exe",
+            "spendbranchw.exe.old",
+        ]
+        .into_iter()
+        .chain(other)
+        {
+            fs::write(dir.join(name), "").unwrap();
+        }
+        // No process has an odd id: the wait is over at once.
+        let script = windows_delete_script(1, exe.to_str().unwrap(), dir.to_str().unwrap());
+        let ran = Real
+            .run(
+                "powershell",
+                &[
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-EncodedCommand",
+                    &powershell_encoded(&script),
+                ],
+                None,
+            )
+            .unwrap();
+        assert_eq!(ran.code, 0, "{}", ran.stderr);
+        let left: Vec<_> = fs::read_dir(&dir)
+            .map(|d| d.map(|e| e.unwrap().file_name()).collect())
+            .unwrap_or_default();
+        assert_eq!(left, other.into_iter().collect::<Vec<_>>());
+        assert_eq!(dir.exists(), other.is_some());
+    }
+}

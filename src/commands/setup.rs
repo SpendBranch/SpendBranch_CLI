@@ -5,13 +5,13 @@
 use super::{
     Ctx, Mark, Result,
     account::{self, Enabled, Loaded},
-    captured as quiet, hooks, projects, say, show_step, sync,
+    captured as quiet, hooks, projects, repair, say, show_step, sync,
 };
 use crate::api::ServerUrl;
 use crate::cli::{messages as m, render, screen};
 use crate::contract::Source;
 use crate::env::agent_dir;
-use crate::infra::{clock, scheduler};
+use crate::infra::clock;
 use crate::sources::folders::Rule;
 use std::io::{self, Write};
 
@@ -127,9 +127,7 @@ pub(super) fn run(
         &said,
     )?;
 
-    let scheduled = hooks::exe_text(ctx)
-        .map_err(|e| e.to_string())
-        .and_then(|exe| scheduler::install(ctx.system, ctx.env, ctx.system.platform(), &exe));
+    let scheduled = repair::install_schedule(ctx);
     match &scheduled {
         Ok(method) => step(
             ctx,

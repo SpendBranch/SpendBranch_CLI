@@ -92,7 +92,8 @@ fn systemd_usable(sys: &dyn System) -> bool {
     tool(sys, "systemctl", &["--user", "show-environment"], None).is_ok()
 }
 
-pub fn install(sys: &dyn System, env: Env, platform: Platform, exe: &str) -> Result<Method> {
+/// `SPENDBRANCH_HOME`, when the person set it; refused when it or `exe` cannot be written as text.
+fn checked_home(env: Env, platform: Platform, exe: &str) -> Result<Option<String>> {
     let home_dir = env("SPENDBRANCH_HOME").filter(|h| !h.is_empty());
     if !text::fits_a_command(exe, platform == Platform::Windows)
         || home_dir
@@ -104,6 +105,11 @@ pub fn install(sys: &dyn System, env: Env, platform: Platform, exe: &str) -> Res
                 .into(),
         );
     }
+    Ok(home_dir)
+}
+
+pub fn install(sys: &dyn System, env: Env, platform: Platform, exe: &str) -> Result<Method> {
+    let home_dir = checked_home(env, platform, exe)?;
     let job = Job {
         exe,
         home: home_dir.as_deref(),
@@ -114,6 +120,35 @@ pub fn install(sys: &dyn System, env: Env, platform: Platform, exe: &str) -> Res
         Platform::MacOs => install_launchd(sys, env, &job),
         Platform::Windows => install_task(sys, env, &job),
     }
+}
+
+/// `install`, from inside a `sync` that the schedule itself or an agent may have started.
+/// - macOS: unloading the agent would end that very `sync` before the new one is loaded, so the
+///   file is written and loaded if it was not; an agent already loaded takes the new file at the
+///   next login.
+/// - Linux: an agent may run where the user's systemd does not answer (a container, `su`); the
+///   crontab must not become a second schedule beside the timer.
+pub fn reinstall(sys: &dyn System, env: Env, platform: Platform, exe: &str) -> Result<Method> {
+    if platform == Platform::Linux && has_timer(env) && !systemd_usable(sys) {
+        return Err("`systemctl --user` does not answer".into());
+    }
+    if platform != Platform::MacOs {
+        return install(sys, env, platform, exe);
+    }
+    let home_dir = checked_home(env, platform, exe)?;
+    let job = Job {
+        exe,
+        home: home_dir.as_deref(),
+    };
+    let path = plist_path(env)?;
+    write(&path, text::launchd_plist(&job))?;
+    let _ = tool(
+        sys,
+        "launchctl",
+        &["load", "-w", &path.to_string_lossy()],
+        None,
+    );
+    Ok(Method::Launchd)
 }
 
 fn install_systemd(sys: &dyn System, env: Env, job: &Job) -> Result<Method> {
@@ -160,6 +195,16 @@ fn delete_task(sys: &dyn System, name: &str) -> Result<()> {
 }
 
 fn install_task(sys: &dyn System, env: Env, job: &Job) -> Result<Method> {
+    // Without the helper (a build run from its own folder) the task still works, in a window.
+    let helper = text::windows_helper(job.exe);
+    let job = &Job {
+        exe: if Path::new(&helper).is_file() {
+            &helper
+        } else {
+            job.exe
+        },
+        home: job.home,
+    };
     let said = sys
         .run("whoami", &["/user", "/fo", "csv", "/nh"], None)
         .map_err(|e| format!("whoami: {e}"))?
@@ -245,12 +290,13 @@ fn remove_launchd(sys: &dyn System, env: Env) -> Result<bool> {
     Ok(true)
 }
 
+fn has_timer(env: Env) -> bool {
+    systemd_dir(env).is_ok_and(|d| d.join(format!("{}.timer", text::SYSTEMD_UNIT)).exists())
+}
+
 pub fn installed(sys: &dyn System, env: Env, platform: Platform) -> bool {
     match platform {
-        Platform::Linux => {
-            systemd_dir(env).is_ok_and(|d| d.join(format!("{}.timer", text::SYSTEMD_UNIT)).exists())
-                || crontab(sys).is_some_and(|c| text::has_cron(&c))
-        }
+        Platform::Linux => has_timer(env) || crontab(sys).is_some_and(|c| text::has_cron(&c)),
         Platform::MacOs => plist_path(env).is_ok_and(|p| p.exists()),
         Platform::Windows => tool(
             sys,

@@ -117,11 +117,12 @@ jobs:
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_PFX))
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
             Sort-Object FullName -Descending | Select-Object -First 1
-          & $signtool.FullName sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /f $pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD $env:BIN
+          $programs = $env:BIN, (Join-Path (Split-Path $env:BIN) 'spendbranchw.exe')
+          & $signtool.FullName sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /f $pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD $programs
           $code = $LASTEXITCODE
           Remove-Item $pfx
           if ($code) { exit $code }
-          & $signtool.FullName verify /pa $env:BIN
+          & $signtool.FullName verify /pa $programs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Say when the binary is unsigned

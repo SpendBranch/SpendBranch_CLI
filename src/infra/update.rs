@@ -3,6 +3,7 @@
 use super::http;
 use super::system::{Platform, System};
 use crate::env::Env;
+use crate::scheduler::WINDOWS_HELPER;
 use crate::update::{Archive, RELEASES, find};
 use sha2::{Digest, Sha256};
 use std::{
@@ -102,6 +103,15 @@ pub fn install(
     if !runs {
         return Err("the downloaded program does not run on this computer".into());
     }
+    // The schedule's program first: it only starts the other one, so either version of it works.
+    let (new_helper, helper) = (
+        new.with_file_name(WINDOWS_HELPER),
+        exe.with_file_name(WINDOWS_HELPER),
+    );
+    if new_helper.is_file() {
+        swap(&new_helper, &helper)
+            .map_err(|e| format!("cannot write {}: {e}", helper.display()))?;
+    }
     swap(&new, exe).map_err(|e| format!("cannot write {}: {e}", exe.display()))
 }
 
@@ -131,7 +141,7 @@ pub fn swap(new: &Path, exe: &Path) -> io::Result<()> {
     fs::rename(new, exe)
 }
 
-/// Puts `new` where `exe` is. A running .exe cannot be overwritten, but it can be renamed: it is
+/// Puts `new` where `exe` is, or will be. A running .exe cannot be overwritten, but it can be renamed: it is
 /// moved aside, and deleted by whoever comes after it stopped running (the next update, the
 /// installer or `uninstall`).
 #[cfg(windows)]
@@ -140,9 +150,14 @@ pub fn swap(new: &Path, exe: &Path) -> io::Result<()> {
     old.push(".old");
     let old = PathBuf::from(old);
     let _ = fs::remove_file(&old);
-    fs::rename(exe, &old)?;
+    let there = exe.exists();
+    if there {
+        fs::rename(exe, &old)?;
+    }
     if let Err(e) = fs::rename(new, exe) {
-        fs::rename(&old, exe)?;
+        if there {
+            fs::rename(&old, exe)?;
+        }
         return Err(e);
     }
     let _ = fs::remove_file(&old);

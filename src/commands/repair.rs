@@ -1,0 +1,98 @@
+//! What `sync` puts back on its own: the schedule and the hooks this program installed, when they
+//! are gone or were written by another version. `setup` and `hooks install` leave a note of what
+//! they installed, and what the person takes out (`hooks uninstall`, `logout`) loses its note:
+//! only what has a note is ever put back.
+use super::{Ctx, Result, hooks};
+use crate::cli::VERSION;
+use crate::contract::Source;
+use crate::hooks::State;
+use crate::infra::{paths, scheduler, store::Store};
+
+const SCHEDULE: &str = "installed_schedule";
+
+fn hook_key(source: Source) -> String {
+    format!("installed_hook_{}", source.name())
+}
+
+/// Without its note a thing is only not repaired: failing to write one is not worth a word.
+fn note(ctx: &Ctx, key: &str, value: &str) {
+    if let Ok(dir) = paths::data_dir(ctx.env)
+        && let Ok(store) = Store::open(&dir)
+    {
+        let _ = store.meta_set(key, value);
+    }
+}
+
+/// Never creates the database to find out that nothing was noted.
+fn forget(ctx: &Ctx, key: &str) -> Result<()> {
+    let dir = paths::data_dir(ctx.env)?;
+    if Store::exists(&dir) {
+        Store::open(&dir)?.meta_delete(key)?;
+    }
+    Ok(())
+}
+
+/// The note of the schedule: this program, at this version. Another version may write it
+/// differently, so it is installed again once.
+fn schedule_note(exe: &str) -> String {
+    format!("{VERSION} {exe}")
+}
+
+pub(super) fn install_schedule(ctx: &Ctx) -> std::result::Result<scheduler::Method, String> {
+    let exe = hooks::exe_text(ctx).map_err(|e| e.to_string())?;
+    let method = scheduler::install(ctx.system, ctx.env, ctx.system.platform(), &exe)?;
+    note(ctx, SCHEDULE, &schedule_note(&exe));
+    Ok(method)
+}
+
+pub(super) fn schedule_removed(ctx: &Ctx) -> Result<()> {
+    forget(ctx, SCHEDULE)
+}
+
+pub(super) fn hook_installed(ctx: &Ctx, source: Source, exe: &str) {
+    note(ctx, &hook_key(source), exe);
+}
+
+pub(super) fn hook_removed(ctx: &Ctx, source: Source) -> Result<()> {
+    forget(ctx, &hook_key(source))
+}
+
+/// Puts back what is missing or old. Says nothing and never fails: the sync goes on either way,
+/// and the next one tries again.
+pub(super) fn run(ctx: &mut Ctx, store: &Store) {
+    let Ok(exe) = hooks::exe_text(ctx) else {
+        return;
+    };
+    let on = |source: &Source| {
+        store
+            .source_facts(*source)
+            .is_ok_and(|f| f.enabled_since.is_some())
+    };
+    let on: Vec<Source> = super::sync::BOTH.into_iter().filter(on).collect();
+    for &source in &on {
+        // The note names the program: another copy of it, run by hand, takes nothing over.
+        let ours = store.meta_get(&hook_key(source)).ok().flatten().as_deref() == Some(&*exe);
+        if ours
+            && matches!(
+                hooks::state(ctx, source),
+                State::NotInstalled | State::Outdated
+            )
+        {
+            let _ = hooks::put(ctx, source, &exe);
+        }
+    }
+    let Some(note) = store.meta_get(SCHEDULE).ok().flatten() else {
+        return;
+    };
+    let ours = note.split_once(' ').is_some_and(|(_, path)| path == exe);
+    let platform = ctx.system.platform();
+    if on.is_empty()
+        || !ours
+        || (note == schedule_note(&exe) && scheduler::installed(ctx.system, ctx.env, platform))
+    {
+        return;
+    }
+    if scheduler::reinstall(ctx.system, ctx.env, platform, &exe).is_ok() {
+        let _ = store.meta_set(SCHEDULE, &schedule_note(&exe));
+    }
+}

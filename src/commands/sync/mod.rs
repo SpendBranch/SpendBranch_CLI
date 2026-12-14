@@ -1,7 +1,7 @@
 //! `sync`: read what is new from the sources that are on, then send the buffer in batches.
 //! Nothing leaves the buffer until the server answered for it, so a crash loses nothing.
 use super::account::{self, Loaded, now, open};
-use super::{Ctx, Mark, Result, captured, say, show_step};
+use super::{Ctx, Mark, Result, captured, repair, say, show_step};
 use crate::cli::{messages as m, render};
 use crate::contract::{Iso, Source};
 use crate::infra::{clock, hook_log, lock, store::LAST_GRANTS};
@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const INGEST: &str = "/api/ingest/v1/events";
 pub(super) const MAX_PASSES: usize = 100_000;
-pub(super) const BOTH: [Source; 2] = [Source::ClaudeCode, Source::Codex];
+pub(in crate::commands) const BOTH: [Source; 2] = [Source::ClaudeCode, Source::Codex];
 
 /// What this run did, for the last lines.
 #[derive(Default)]
@@ -122,6 +122,8 @@ pub fn run(ctx: &mut Ctx) -> Result<i32> {
         } = &mut opened;
         return steps(ctx, &mut account.store, connection, &mut tally);
     }
+    // The schedule and the hooks run it like this, with nobody there to see what is missing.
+    repair::run(ctx, &opened.account.store);
     if let Some(code) = read_and_send(ctx, &mut opened, &mut tally)? {
         return Ok(code);
     }

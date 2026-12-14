@@ -7,6 +7,7 @@ mod hooks;
 mod otel;
 mod projects;
 mod relay;
+mod repair;
 mod setup;
 mod sync;
 mod uninstall;

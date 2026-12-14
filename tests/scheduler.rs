@@ -214,6 +214,44 @@ fn windows_gets_one_task_of_this_user_every_half_hour_and_at_logon() {
 }
 
 #[test]
+fn on_windows_the_task_runs_the_program_without_a_window_when_it_is_there() {
+    let rig = Rig::new();
+    let home = rig.dir.path().to_str().unwrap();
+    let env = rig.env_of(&[("SPENDBRANCH_HOME", home)]);
+    let exe = rig.dir.path().join("spendbranch.exe");
+    let helper = rig.dir.path().join("spendbranchw.exe");
+    for there in [false, true] {
+        if there {
+            fs::write(&helper, "").unwrap();
+        }
+        scheduler::install(
+            &rig.system,
+            &|k| env.get(k).cloned(),
+            Platform::Windows,
+            exe.to_str().unwrap(),
+        )
+        .unwrap();
+        let calls = rig.system.ran.borrow();
+        let (_, _, task) = calls.iter().rfind(|(_, a, _)| a[0] == "/Create").unwrap();
+        let runs = if there { &helper } else { &exe };
+        let line = format!("<Command>{}</Command>", runs.display());
+        assert!(task.as_deref().unwrap().contains(&line), "{task:?}");
+    }
+}
+
+#[test]
+fn the_program_without_a_window_is_next_to_the_other() {
+    use spendbranch::scheduler::windows_helper;
+    for (exe, helper) in [
+        (r"C:\a b\spendbranch.exe", r"C:\a b\spendbranchw.exe"),
+        ("C:/a/other.exe", "C:/a/spendbranchw.exe"),
+        ("spendbranch.exe", "spendbranchw.exe"),
+    ] {
+        assert_eq!(windows_helper(exe), helper);
+    }
+}
+
+#[test]
 fn on_windows_a_refused_task_or_an_unknown_user_is_an_error() {
     let rig = Rig::new();
     rig.system.answer("schtasks /Create", 1, "");

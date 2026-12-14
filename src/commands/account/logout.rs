@@ -1,5 +1,5 @@
 //! `logout`: revoke the device on the server and delete what is local.
-use super::super::{Ctx, Result, say};
+use super::super::{Ctx, Result, repair, say};
 use super::{Loaded, load, open, revoke};
 use crate::cli::messages as m;
 use crate::infra::{
@@ -86,6 +86,7 @@ pub fn logout(ctx: &mut Ctx) -> Result<i32> {
         writeln!(ctx.out, "Could not delete the stored key: {why}")?;
     }
     say(ctx, m::LOGOUT_LOCAL_DELETED, 0)?;
+    repair::schedule_removed(ctx)?;
     match scheduler::remove(ctx.system, ctx.env, ctx.system.platform()) {
         Ok(true) => say(ctx, m::SCHEDULER_REMOVED, 0),
         Ok(false) => Ok(0),

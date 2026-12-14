@@ -33,6 +33,11 @@ struct Release {
 impl Release {
     /// A release of `version` holding a program whose bytes are `new program`.
     fn of(version: &str) -> Self {
+        Self::with(version, &[])
+    }
+
+    /// The same, with `more` files next to the program.
+    fn with(version: &str, more: &[&str]) -> Self {
         let mut rig = Rig::new();
         let bin = rig.dir.path().join("bin");
         fs::create_dir(&bin).unwrap();
@@ -47,25 +52,29 @@ impl Release {
         let stage = rig.dir.path().join("stage");
         let archive = if cfg!(windows) {
             fs::create_dir(&stage).unwrap();
-            fs::write(stage.join(exe_name()), "new program").unwrap();
+            for file in more.iter().chain(&[exe_name()]) {
+                fs::write(stage.join(file), "new program").unwrap();
+            }
             format!("{name}.zip")
         } else {
             fs::create_dir_all(stage.join(&name)).unwrap();
             fs::write(stage.join(&name).join(exe_name()), "new program").unwrap();
             format!("{name}.tar.gz")
         };
-        let what = if cfg!(windows) { exe_name() } else { &name };
+        let target = folder.join(&archive);
+        let mut args = vec![
+            "-a",
+            "-cf",
+            target.to_str().unwrap(),
+            "-C",
+            stage.to_str().unwrap(),
+            if cfg!(windows) { exe_name() } else { &name },
+        ];
+        args.extend(more);
         let packed = Real
             .run(
                 &spendbranch::infra::update::tar(&|k| std::env::var(k).ok()),
-                &[
-                    "-a",
-                    "-cf",
-                    folder.join(&archive).to_str().unwrap(),
-                    "-C",
-                    stage.to_str().unwrap(),
-                    what,
-                ],
+                &args,
                 None,
             )
             .unwrap();
@@ -139,6 +148,25 @@ fn a_newer_release_is_checked_and_takes_the_place_of_the_program() {
         format!("· {NEW} (was {VERSION})"),
     ] {
         assert!(out.text.contains(&line), "no {line:?} in\n{}", out.text);
+    }
+}
+
+/// The program the schedule runs on Windows comes along, whether or not it was there before.
+#[cfg(windows)]
+#[test]
+fn the_program_of_the_schedule_is_updated_too() {
+    const HELPER: &str = "spendbranchw.exe";
+    for before in [None, Some("old helper")] {
+        let r = Release::with(NEW, &[HELPER]);
+        let helper = r.rig.system.exe.with_file_name(HELPER);
+        if let Some(text) = before {
+            fs::write(&helper, text).unwrap();
+        }
+        let out = r.update();
+        assert_eq!(out.code, 0, "{}", out.text);
+        assert_eq!(r.program(), "new program");
+        assert_eq!(fs::read_to_string(&helper).unwrap(), "new program");
+        assert_eq!(r.beside().len(), 2, "{:?}", r.beside());
     }
 }
 

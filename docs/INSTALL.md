@@ -137,7 +137,8 @@ If `spendbranch` is not found, add `~/.local/bin` to your `PATH` (for example, a
 `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` or `~/.zshrc`) and open a new terminal.
 
 **Windows** (PowerShell): into `%LOCALAPPDATA%\Programs\spendbranch`. The zip holds
-`spendbranch.exe` at its root.
+`spendbranch.exe` at its root, and `spendbranchw.exe`, which runs it on a schedule without opening
+a window: keep the two together.
 
 ```powershell
 $dir = "$env:LOCALAPPDATA\Programs\spendbranch"
@@ -195,6 +196,10 @@ spendbranch sync --dry-run                # what would be uploaded now; sends no
   the buffer until the server has answered for it.
 - The end of a session starts a sync at most every 2 minutes; any other hook event at most every
   10 minutes.
+- A sync started by the schedule or by a hook also puts back the schedule and the hooks that `setup`
+  installed, when they are gone or were written by an older version. What you took out with
+  `spendbranch hooks uninstall <agent>` or `spendbranch logout`, or turned off with
+  `spendbranch disable <agent>`, stays out.
 - During a sync, what the company authorized is asked at most every 10 minutes, or on every sync
   while it keeps an agent from being read; `spendbranch status` always asks the server.
 - A batch the server refuses as out of contract, or as too large, is split until the item at

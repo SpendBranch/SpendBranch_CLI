@@ -4,9 +4,9 @@
 #
 # What it does, in order: picks the archive for this PC (x64 or ARM64), downloads it and
 # SHA256SUMS from the same GitHub release, checks the SHA-256 (nothing is installed if it
-# differs), installs spendbranch.exe into %LOCALAPPDATA%\Programs\spendbranch (no admin), adds
-# that folder to your user Path, and, in an interactive window, runs `spendbranch setup` to
-# connect this device.
+# differs), installs spendbranch.exe, and the spendbranchw.exe that runs it on a schedule without a
+# window, into %LOCALAPPDATA%\Programs\spendbranch (no admin), adds that folder to your user Path,
+# and, in an interactive window, runs `spendbranch setup` to connect this device.
 #
 # Optional settings (environment variables, e.g. $env:SPENDBRANCH_NO_SETUP = '1'):
 #   SPENDBRANCH_VERSION=1.2.3         install this version instead of the one this script is for
@@ -185,6 +185,29 @@ function Install-SpendBranch {
         }
     }
 
+    # Puts $new where $exe is, or will be. A running .exe cannot be overwritten, but it can be
+    # renamed: it is moved aside, and deleted when nothing uses it.
+    function Install-Program([string] $new, [string] $exe) {
+        $old = "$exe.old"
+        if (Test-Path -LiteralPath $old) {
+            Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+        }
+        if (Test-Path -LiteralPath $exe) {
+            Move-Item -LiteralPath $exe -Destination $old -Force
+        }
+        try {
+            Move-Item -LiteralPath $new -Destination $exe
+        } catch {
+            if (Test-Path -LiteralPath $old) {
+                Move-Item -LiteralPath $old -Destination $exe -Force
+            }
+            throw "cannot write $exe; nothing was changed ($_)"
+        }
+        if (Test-Path -LiteralPath $old) {
+            Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     # The user Path as stored (REG_EXPAND_SZ with %VARIABLES% kept), not expanded.
     function Get-UserPath {
         $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
@@ -285,26 +308,13 @@ function Install-SpendBranch {
             }
 
             New-Item -ItemType Directory -Force -Path $dir | Out-Null
-            # A running spendbranch.exe cannot be overwritten, but it can be renamed: move it
-            # aside, put the new one in its place, and delete the old one when nothing uses it.
-            $old = "$exe.old"
-            if (Test-Path -LiteralPath $old) {
-                Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+            # The program the schedule runs, first: it only starts the other one, so either version
+            # of it works. Releases before 0.3.0 do not have it.
+            $helper = Join-Path $unpacked 'spendbranchw.exe'
+            if (Test-Path -LiteralPath $helper -PathType Leaf) {
+                Install-Program $helper (Join-Path $dir 'spendbranchw.exe')
             }
-            if (Test-Path -LiteralPath $exe) {
-                Move-Item -LiteralPath $exe -Destination $old -Force
-            }
-            try {
-                Move-Item -LiteralPath $new -Destination $exe
-            } catch {
-                if (Test-Path -LiteralPath $old) {
-                    Move-Item -LiteralPath $old -Destination $exe -Force
-                }
-                throw "cannot write $exe; nothing was changed ($_)"
-            }
-            if (Test-Path -LiteralPath $old) {
-                Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
-            }
+            Install-Program $new $exe
             # The version already checked: no second run of the program just to print it (in Windows
             # Terminal every program started between two lines is a chance to lose one on screen).
             $installed = $version

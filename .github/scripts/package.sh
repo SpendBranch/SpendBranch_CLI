@@ -7,6 +7,7 @@
 #   inside (install.sh knows the path).
 # - Windows: <out>/spendbranch-<version>-<target>.zip, flat: spendbranch.exe at the root, so a
 #   folder installed into keeps no version in its path (the hooks and schedule hold that path).
+#   With it goes spendbranchw.exe, which the schedule runs, from the folder <binary> is in.
 set -eu
 
 bin=$1 version=$2 target=$3 out=$4
@@ -21,6 +22,7 @@ trap 'rm -rf "$stage"' EXIT
 case "$target" in
   windows-*)
     cp "$bin" "$stage/spendbranch.exe"
+    cp "$(dirname "$bin")/spendbranchw.exe" "$stage/"
     cp "$root/LICENSE" "$root/README.md" "$root/docs/INSTALL.md" "$stage/"
     rm -f "$out/$name.zip"
     if command -v 7z > /dev/null; then
