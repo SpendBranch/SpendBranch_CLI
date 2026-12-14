@@ -50,6 +50,7 @@ pub enum Command {
         port: Option<u16>,
     },
     Logout,
+    Update,
     /// `--yes`: no question first (for scripts).
     Uninstall {
         yes: bool,
@@ -62,9 +63,16 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
     let (mut relogin, mut version, mut help, mut yes) = (false, false, false, false);
     let mut dry_run = false;
     let mut positionals = Vec::new();
+    // Every option given, to refuse the ones the command does not take.
+    let mut given: Vec<&'static str> = Vec::new();
     let mut p = lexopt::Parser::from_args(args);
     let e = |e: lexopt::Error| e.to_string();
     while let Some(arg) = p.next().map_err(e)? {
+        given.extend(match &arg {
+            Long(name) => OPTIONS.into_iter().find(|o| o[2..] == **name),
+            Short('y') => Some("--yes"),
+            _ => None,
+        });
         match arg {
             Long("server") => server = Some(p.value().map_err(e)?.string().map_err(e)?),
             Long("source") => source = Some(p.value().map_err(e)?.string().map_err(e)?),
@@ -81,6 +89,8 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
     if version {
         return Ok(Parsed::Version);
     }
+    let extra = |most: usize| positionals.get(most + 1).cloned();
+    let refused = refused(positionals.first().map(String::as_str), &given, extra);
     let mut pos = positionals.into_iter();
     let (command, a1, a2) = (pos.next(), pos.next(), pos.next());
     if help {
@@ -88,9 +98,8 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
             .and_then(|c| COMMANDS.into_iter().find(|k| *k == c))
             .map_or(Parsed::Help, Parsed::CommandHelp));
     }
-    // Taken as nothing by another command, it would do for real what was only to be shown.
-    if dry_run && command.as_deref() != Some("sync") {
-        return Err("--dry-run only works with `sync`".into());
+    if let Some(why) = refused {
+        return Err(why);
     }
     let run = match command.as_deref() {
         Some("login") => Command::Login { server },
@@ -122,6 +131,7 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
                 .transpose()?,
         },
         Some("logout") => Command::Logout,
+        Some("update") => Command::Update,
         Some("uninstall") => Command::Uninstall { yes },
         Some(other) => return Ok(Parsed::Unknown(other.to_string())),
         None => return Ok(Parsed::Home),
@@ -129,8 +139,48 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
     Ok(Parsed::Run(run))
 }
 
+const OPTIONS: [&str; 6] = [
+    "--server",
+    "--source",
+    "--port",
+    "--relogin",
+    "--dry-run",
+    "--yes",
+];
+
+/// What the command would leave unused: `sync --source codex` must not look like a filter, nor
+/// `setup --dry-run` do for real what was only to be shown. `extra(n)` is the first word past
+/// the `n` the command takes. `hook` takes anything: the agents run it, and it never fails.
+fn refused(
+    command: Option<&str>,
+    given: &[&'static str],
+    extra: impl Fn(usize) -> Option<String>,
+) -> Option<String> {
+    let Some(command) = command else {
+        return given.first().map(|o| format!("`{o}` needs a command"));
+    };
+    let (options, words): (&[&str], usize) = match command {
+        "setup" => (&["--server", "--source", "--relogin"], 0),
+        "login" => (&["--server"], 0),
+        "sync" => (&["--dry-run"], 0),
+        "uninstall" => (&["--yes"], 0),
+        "relay" => (&["--port"], 0),
+        "status" | "logout" | "update" => (&[], 0),
+        "enable" | "disable" | "otel" => (&[], 1),
+        "hooks" => (&[], 2),
+        "projects" => (&[], usize::MAX - 1),
+        _ => return None,
+    };
+    let wrong = given
+        .iter()
+        .find(|o| !options.contains(o))
+        .map(|o| (*o).to_owned())
+        .or_else(|| extra(words))?;
+    Some(format!("`{command}` does not take `{wrong}`"))
+}
+
 /// The commands a person types (`hook` is the agents' own, so it is left out).
-pub const COMMANDS: [&str; 12] = [
+pub const COMMANDS: [&str; 13] = [
     "setup",
     "projects",
     "login",
@@ -142,6 +192,7 @@ pub const COMMANDS: [&str; 12] = [
     "otel",
     "relay",
     "logout",
+    "update",
     "uninstall",
 ];
 

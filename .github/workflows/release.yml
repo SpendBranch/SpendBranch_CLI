@@ -30,6 +30,14 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      # Before anything is built or published: the npm package goes out with these terms.
+      - name: The terms are final
+        if: ${{ !contains(github.ref_name, '-') }}
+        run: |
+          if grep -q '^DRAFT' npm/TERMS.md; then
+            echo "::error::npm/TERMS.md is still a draft"
+            exit 1
+          fi
 
   test:
     uses: ./.github/workflows/ci.yml
@@ -117,11 +125,12 @@ jobs:
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_PFX))
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
             Sort-Object FullName -Descending | Select-Object -First 1
-          & $signtool.FullName sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /f $pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD $env:BIN
+          $programs = $env:BIN, (Join-Path (Split-Path $env:BIN) 'spendbranchw.exe')
+          & $signtool.FullName sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /f $pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD $programs
           $code = $LASTEXITCODE
           Remove-Item $pfx
           if ($code) { exit $code }
-          & $signtool.FullName verify /pa $env:BIN
+          & $signtool.FullName verify /pa $programs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Say when the binary is unsigned
@@ -184,3 +193,64 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --title "SpendBranch CLI $GITHUB_REF_NAME" \
             --generate-notes --verify-tag $pre
+
+  # What a person does next: the addresses in the README and on the website must install this
+  # very release. A pre-release never becomes "latest", so it has nothing to check here.
+  verify:
+    name: verify ${{ matrix.os }}
+    needs: [version, release]
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      LATEST: https://github.com/${{ github.repository }}/releases/latest/download
+      SPENDBRANCH_NO_SETUP: '1'
+    steps:
+      - name: install.sh from the latest release
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors "$LATEST/install.sh" -o install.sh
+          sh install.sh
+          test "$("$HOME/.local/bin/spendbranch" --version)" = "$VERSION"
+      - name: install.ps1 from the latest release
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Invoke-RestMethod "$env:LATEST/install.ps1" -OutFile install.ps1
+          .\install.ps1
+          $got = & "$env:LOCALAPPDATA\Programs\spendbranch\spendbranch.exe" --version
+          if ($got -ne $env:VERSION) { throw "installed '$got', expected '$env:VERSION'" }
+
+  # `npx spendbranch` for this release: the launcher, the install scripts and the release's own
+  # sums. Last, because it downloads what the jobs above published and checked. npm knows this
+  # workflow as the package's trusted publisher: there is no token. The version is only staged: it
+  # goes live when a maintainer approves it on npm.
+  npm:
+    needs: [version, verify]
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir dist \
+            --pattern install.sh --pattern install.ps1 --pattern SHA256SUMS
+          sh .github/scripts/npm-pack.sh dist "$VERSION" package
+      - name: Stage
+        run: npm stage publish "./package/spendbranch-$VERSION.tgz" --provenance --access public

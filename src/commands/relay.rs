@@ -2,7 +2,7 @@
 //! signed with the device key. Keeps nothing: no file, no log, no buffer.
 use super::{
     Ctx, Result,
-    account::{self, Loaded},
+    account::{self, CHANGING_KEY, Connection, Loaded},
     otel::{PORT_KEY, TOKEN_KEY},
     say,
     sync::outdated_here,
@@ -11,6 +11,7 @@ use crate::cli::{VERSION, messages as m, render};
 use crate::contract::Source;
 use crate::infra::{
     http::{Client, Signer},
+    keys::KeyStore,
     relay_server::{self, Event},
     store::Store,
 };
@@ -19,6 +20,7 @@ use crate::sources::folders::Rule;
 use serde_json::Value;
 use std::{
     sync::{
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -62,20 +64,35 @@ pub(super) fn run(ctx: &mut Ctx, port: Option<u16>) -> Result<i32> {
     )?;
     ctx.out.flush()?;
 
-    let (server, device, key) = (&connection.server, &connection.device, &connection.key);
+    let server = connection.server.clone();
+    let organization = store.meta_get("org_id")?;
+    let using = Mutex::new(Using {
+        connection: Arc::from(connection),
+        organization,
+        stamp: Default::default(), // of nothing yet: the first batch reads it
+        read_at: 0,
+    });
     let (events, seen) = mpsc::channel();
-    let (dir, held) = (&account.dir, events.clone());
+    let (dir, keys, held) = (&account.dir, &*account.keys, events.clone());
     // One client for every batch, so the connection to the server is reused; each batch is
     // still signed afresh, over the gzipped bytes that go on the wire.
-    let client = Client::with_timeout(server.clone(), VERSION, FORWARD_WAIT);
+    let client = Client::with_timeout(server, VERSION, FORWARD_WAIT);
     let forward = move |payload: &Value| -> std::result::Result<u64, String> {
-        // Asked for every batch: it may change while the relay runs.
-        if let Some(why) = kept_here(dir) {
+        // Asked for every batch: both may change while the relay runs.
+        let store = Store::open(dir);
+        if let Some(why) = kept_here(&store) {
             let _ = held.send(Event::Held(why));
             // Answered as taken, so the agent does not send it again.
             return Ok(relay::records_in(payload));
         }
-        let signer = Signer { device, key };
+        let c = using
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .now(&store, keys)?;
+        let signer = Signer {
+            device: &c.device,
+            key: &c.key,
+        };
         client
             .post_gzip::<_, Value>(OTLP_LOGS, payload, Some(&signer))
             .map(|answer| relay::refused_by_server(&answer))
@@ -104,18 +121,76 @@ pub(super) fn run(ctx: &mut Ctx, port: Option<u16>) -> Result<i32> {
     }
 }
 
-/// Why nothing may leave now. A state that cannot be read is a reason too.
-fn kept_here(dir: &std::path::Path) -> Option<String> {
-    why_kept(dir).unwrap_or_else(|_| Some(m::RELAY_STATE_UNREADABLE.into()))
+/// What the batches are signed with. Read again only when it changed: a `sync` may have changed
+/// the key since the relay started, and only the newest one signs.
+struct Using {
+    connection: Arc<Connection>,
+    /// The one this relay was started for.
+    organization: Option<String>,
+    /// The device, until when it is valid and whether its key is changing, when it was read.
+    stamp: [Option<String>; 3],
+    /// By the wall clock: it goes on while the machine sleeps.
+    read_at: i64,
 }
 
-fn why_kept(dir: &std::path::Path) -> Result<Option<String>> {
-    let store = Store::open(dir)?;
+impl Using {
+    /// While a key is changing, how long the last look at which one the server has is good for.
+    const CHANGING_FOR_MS: i64 = 60_000;
+
+    fn stamp(store: &Store) -> Result<[Option<String>; 3]> {
+        Ok([
+            store.meta_get("device_id")?,
+            store.meta_get("expires_at")?,
+            store.meta_get(CHANGING_KEY)?,
+        ])
+    }
+
+    fn now(
+        &mut self,
+        store: &crate::infra::store::Result<Store>,
+        keys: &dyn KeyStore,
+    ) -> std::result::Result<Arc<Connection>, String> {
+        let unreadable = || m::RELAY_STATE_UNREADABLE.to_owned();
+        let store = store.as_ref().map_err(|_| unreadable())?;
+        let stamp = Self::stamp(store).map_err(|_| unreadable())?;
+        let changing = stamp[2].is_some();
+        let read_at = account::now().millis();
+        let recent = (read_at - self.read_at).abs() < Self::CHANGING_FOR_MS;
+        if stamp == self.stamp && (!changing || recent) {
+            return Ok(self.connection.clone());
+        }
+        let now = match account::load_from(store, keys).map_err(|_| unreadable())? {
+            Loaded::Ready(c) => c,
+            Loaded::NotConnected => return Err(m::NOT_CONNECTED.into()),
+            Loaded::Broken(text) => return Err(text),
+        };
+        // This relay still sends to the server it started with, and only for the organization the
+        // person started it for.
+        if now.server.base() != self.connection.server.base()
+            || store.meta_get("org_id").map_err(|_| unreadable())? != self.organization
+        {
+            return Err(m::RELAY_RESTART.into());
+        }
+        (self.connection, self.stamp, self.read_at) = (Arc::from(now), stamp, read_at);
+        Ok(self.connection.clone())
+    }
+}
+
+/// Why nothing may leave now. A state that cannot be read is a reason too.
+fn kept_here(store: &crate::infra::store::Result<Store>) -> Option<String> {
+    let unreadable = || Some(m::RELAY_STATE_UNREADABLE.into());
+    match store {
+        Ok(store) => why_kept(store).unwrap_or_else(|_| unreadable()),
+        Err(_) => unreadable(),
+    }
+}
+
+fn why_kept(store: &Store) -> Result<Option<String>> {
     if store.is_paused(Source::ClaudeCode)? {
         return Ok(Some(m::RELAY_PAUSED.into()));
     }
     // The server would refuse it; the transcripts are read once the company renews.
-    if outdated_here(&store, Source::ClaudeCode)? {
+    if outdated_here(store, Source::ClaudeCode)? {
         let agent = render::agent_name(Source::ClaudeCode);
         return Ok(Some(m::different_fields(agent)));
     }

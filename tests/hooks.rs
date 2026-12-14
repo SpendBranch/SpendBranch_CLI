@@ -30,12 +30,12 @@ fn installed(source: Source, original: Option<&str>) -> String {
 fn claude_gets_session_end_and_stop_in_the_documented_shape() {
     let text = installed(CLAUDE, None);
     let line = format!("'{EXE}' hook claude-code");
-    let entry = json!({"type": "command", "command": line, "async": true, "timeout": 10});
+    // Claude Code never runs a background hook at the end of a session: it is already leaving.
     assert_eq!(
         json_of(&text),
         json!({"hooks": {
-            "SessionEnd": [{"hooks": [entry.clone()]}],
-            "Stop": [{"hooks": [entry]}],
+            "SessionEnd": [{"hooks": [{"type": "command", "command": line, "timeout": 3}]}],
+            "Stop": [{"hooks": [{"type": "command", "command": line, "async": true, "timeout": 10}]}],
         }})
     );
     assert!(
@@ -191,6 +191,18 @@ fn the_line_the_typescript_cli_wrote_is_replaced_not_duplicated() {
 }
 
 #[test]
+fn the_background_session_end_older_versions_wrote_is_outdated() {
+    let text = installed(CLAUDE, None);
+    let mut old = json_of(&text);
+    let entry = &mut old["hooks"]["SessionEnd"][0]["hooks"][0];
+    entry["async"] = json!(true);
+    entry["timeout"] = json!(10);
+    let old = old.to_string();
+    assert_eq!(state(CLAUDE, Some(&old), EXE, false), State::Outdated);
+    assert_eq!(json_of(&installed(CLAUDE, Some(&old))), json_of(&text));
+}
+
+#[test]
 fn a_moved_binary_is_an_outdated_hook_and_installing_fixes_it() {
     let text = installed(CLAUDE, None);
     assert_eq!(
@@ -323,6 +335,36 @@ fn only_our_command_lines_are_recognised() {
 }
 
 #[test]
+fn on_windows_the_line_codex_could_not_run_in_powershell_is_replaced() {
+    let exe = r"C:\Users\me\spendbranch.exe";
+    let old = r#"{"hooks": {"Stop": [{"hooks": [
+        {"type": "command", "command": "\"C:/Users/me/spendbranch.exe\" hook codex Stop"}
+    ]}]}}"#;
+    assert_eq!(state(CODEX, Some(old), exe, true), State::Outdated);
+    let new = written(install(CODEX, Some(old), exe, true));
+    let value = json_of(&new);
+    assert_eq!(value["hooks"]["Stop"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        value["hooks"]["Stop"][0]["hooks"][0]["command"],
+        command(exe, true, "hook codex Stop")
+    );
+    assert_eq!(state(CODEX, Some(&new), exe, true), State::Installed);
+    // Another install of ours is replaced too, and someone else's `cmd` line is not ours.
+    assert_eq!(
+        state(CODEX, Some(&new), r"D:\spendbranch.exe", true),
+        State::Outdated
+    );
+    assert_eq!(json_of(&written(uninstall(CODEX, Some(&new)))), json!({}));
+    for other in [
+        r#"C:\Windows\System32\cmd.exe /d /c "C:\x\audit.exe" hook codex Stop"#,
+        r#"C:\Windows\System32\cmd.exe /d /c "C:\x\spendbranch.exe" status"#,
+        r#"C:\x\audit.exe /d /c "C:\x\spendbranch.exe" hook codex Stop"#,
+    ] {
+        assert!(!is_ours(CODEX, other), "{other}");
+    }
+}
+
+#[test]
 fn the_command_is_quoted_for_the_shell_of_each_system() {
     assert_eq!(
         command("/home/o'neil/bin/spendbranch", false, "hook codex Stop"),
@@ -334,7 +376,7 @@ fn the_command_is_quoted_for_the_shell_of_each_system() {
             true,
             "hook claude-code"
         ),
-        "\"C:/Users/me/AppData/spendbranch.exe\" hook claude-code"
+        r#"C:\Windows\System32\cmd.exe /d /c "C:\Users\me\AppData\spendbranch.exe" hook claude-code"#
     );
 }
 

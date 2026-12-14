@@ -16,6 +16,33 @@ use ureq::{
 const MAX_RESPONSE: u64 = 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(15);
 
+/// A whole release file takes longer than a call to the API.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// `GET` of a public file, unsigned and bound to no server: what `update` downloads. It follows
+/// redirects (GitHub keeps release files on another host), each of them https too.
+pub fn download(url: &str, max: u64) -> Result<Vec<u8>, String> {
+    let config = Config::builder()
+        .timeout_global(Some(DOWNLOAD_TIMEOUT))
+        .timeout_connect(Some(TIMEOUT))
+        .https_only(true)
+        .user_agent("spendbranch-cli")
+        .tls_config(tls());
+    let failed = |e: ureq::Error| match e {
+        ureq::Error::StatusCode(404) => "no release was found".to_owned(),
+        e => format!("the download failed ({e})"),
+    };
+    Agent::new_with_config(config.build())
+        .get(url)
+        .call()
+        .map_err(failed)?
+        .into_body()
+        .with_config()
+        .limit(max)
+        .read_to_vec()
+        .map_err(failed)
+}
+
 /// Who signs: the paired device and its key.
 pub struct Signer<'a> {
     pub device: &'a DeviceId,
@@ -30,6 +57,16 @@ fn tls13_only() -> Arc<rustls::crypto::CryptoProvider> {
         .cipher_suites
         .retain(|suite| matches!(suite, rustls::SupportedCipherSuite::Tls13(_)));
     Arc::new(provider)
+}
+
+fn tls() -> TlsConfig {
+    TlsConfig::builder()
+        .provider(TlsProvider::Rustls)
+        // TLS 1.3 only: a provider with no older suites cannot negotiate an older version.
+        .unversioned_rustls_crypto_provider(tls13_only())
+        // The system's trusted roots, so a company's own CA keeps working.
+        .root_certs(RootCerts::PlatformVerifier)
+        .build()
 }
 
 pub struct Client {
@@ -62,15 +99,7 @@ impl Client {
             // Belt and braces: `ServerUrl` already refuses plain http to a remote host.
             .https_only(!server.is_loopback())
             .user_agent(format!("spendbranch-cli/{cli_version}"))
-            .tls_config(
-                TlsConfig::builder()
-                    .provider(TlsProvider::Rustls)
-                    // TLS 1.3 only: a provider with no older suites cannot negotiate an older version.
-                    .unversioned_rustls_crypto_provider(tls13_only())
-                    // The system's trusted roots, so a company's own CA keeps working.
-                    .root_certs(RootCerts::PlatformVerifier)
-                    .build(),
-            );
+            .tls_config(tls());
         // A proxy variable in the environment must not capture a request to this machine.
         let config = if server.is_loopback() {
             config.proxy(None)

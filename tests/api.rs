@@ -1,7 +1,7 @@
 //! What may be said to the server, and how its answers are read.
 use spendbranch::api::{
     ApiFailure, CliStatus, PairingStarted, PollOutcome, Polled, ServerUrl, ServerUrlError,
-    StatusView, UsageView, is_plain_code,
+    StatusView, UsageSum, UsageView, is_plain_code,
 };
 
 fn parse(text: &str) -> Result<ServerUrl, ServerUrlError> {
@@ -360,12 +360,81 @@ fn the_usage_of_the_month_is_read_and_a_server_without_it_still_answers() {
         view.usage,
         Some(UsageView {
             month: "2026-11-01".into(),
-            sessions: 3,
-            unpriced: 1,
-            estimated_nano_usd: 400_000
+            sum: UsageSum {
+                sessions: 3,
+                unpriced: 1,
+                estimated_nano_usd: 400_000
+            },
+            today: None
         })
     );
     assert_eq!(status_with("").unwrap().usage, None);
+}
+
+#[test]
+fn today_is_read_apart_so_a_bad_one_never_costs_the_month() {
+    let with = |today: &str| {
+        status_with(&format!(
+            r#","usage":{{"month":"2026-11-01","sessions":3,"unpriced":1,"estimatedNanoUsd":"400000"{today}}}"#
+        ))
+        .unwrap()
+        .usage
+        .unwrap()
+    };
+    let good = with(
+        r#","today":{"day":"2026-11-12","sessions":2,"unpriced":1,"estimatedNanoUsd":"70000"}"#,
+    );
+    let today = good.today.unwrap();
+    assert_eq!(
+        (today.sessions, today.unpriced, today.estimated_nano_usd),
+        (2, 1, 70_000)
+    );
+    for bad in [
+        "",
+        r#","today":null"#,
+        r#","today":"x""#,
+        r#","today":{}"#,
+        r#","today":{"sessions":1,"unpriced":2,"estimatedNanoUsd":"1"}"#,
+        r#","today":{"sessions":-1,"unpriced":0,"estimatedNanoUsd":"1"}"#,
+        r#","today":{"sessions":1,"unpriced":0,"estimatedNanoUsd":1}"#,
+        r#","today":{"sessions":1,"unpriced":0,"estimatedNanoUsd":"1.5"}"#,
+    ] {
+        let usage = with(bad);
+        assert_eq!(usage.today, None, "{bad}");
+        assert_eq!(usage.sum.sessions, 3, "{bad}");
+    }
+}
+
+#[test]
+fn the_estimate_says_today_then_the_month() {
+    use spendbranch::cli::render::usage_lines;
+    let sum = |(sessions, unpriced, estimated_nano_usd)| UsageSum {
+        sessions,
+        unpriced,
+        estimated_nano_usd,
+    };
+    let usage = |today: Option<(u32, u32, u64)>, sessions| UsageView {
+        month: "2026-11-01".into(),
+        sum: sum((sessions, 0, 5_000_000_000)),
+        today: today.map(sum),
+    };
+    let month = "US$ 5.0000 in 2026-11, 9 sessions";
+    for (today, first) in [
+        ((1, 0, 120_000_000), "US$ 0.1200 today, 1 session"),
+        (
+            (3, 1, 120_000_000),
+            "at least US$ 0.1200 today, 1 of 3 sessions unpriced",
+        ),
+        ((0, 0, 0), "no sessions sent today yet"),
+    ] {
+        assert_eq!(usage_lines(&usage(Some(today), 9)), [first, month]);
+    }
+    assert_eq!(usage_lines(&usage(None, 9)), [month], "an older server");
+    assert_eq!(
+        usage_lines(&usage(Some((0, 0, 0)), 0)),
+        ["no sessions sent in 2026-11 yet"],
+        "nothing at all is said once"
+    );
 }
 
 #[test]
@@ -375,7 +444,7 @@ fn the_estimated_usage_is_decimal_text_beyond_two_to_the_53() {
     )
     .unwrap();
     assert_eq!(
-        view.usage.unwrap().estimated_nano_usd,
+        view.usage.unwrap().sum.estimated_nano_usd,
         9_007_199_254_740_993
     );
 }

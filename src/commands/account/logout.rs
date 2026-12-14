@@ -1,6 +1,6 @@
 //! `logout`: revoke the device on the server and delete what is local.
-use super::super::{Ctx, Result, say};
-use super::{Loaded, load, open, revoke};
+use super::super::{Ctx, Result, repair, say};
+use super::{CHANGING_KEY, Loaded, load, open, revoke};
 use crate::cli::messages as m;
 use crate::infra::{
     keys::{self, Slot},
@@ -41,10 +41,12 @@ pub fn disconnect(ctx: &mut Ctx, wait: Wait) -> Result<Disconnected> {
     if !account.store.is_connected()? {
         return Ok(Disconnected::NotConnected);
     }
+    // While a key is changing, "not this key" may be about the key and not the device.
+    let changing = account.store.meta_get(CHANGING_KEY)?.is_some();
     let revoked = match load(&account)? {
         Loaded::Ready(c) => wait(ctx, &|| match revoke(&c) {
             Ok(()) => Revoked::Yes,
-            Err(f) if f.code == "UNAUTHENTICATED" => Revoked::Already,
+            Err(f) if f.code == "UNAUTHENTICATED" && !changing => Revoked::Already,
             Err(_) => Revoked::No,
         })?,
         _ => match account.keys.load(Slot::Active) {
@@ -55,12 +57,12 @@ pub fn disconnect(ctx: &mut Ctx, wait: Wait) -> Result<Disconnected> {
     // Whatever the server said, this device stops being able to sign. The organization's id
     // and the server stay, so a later login to another organization is noticed.
     let mut kept = Vec::new();
-    for slot in [Slot::Active, Slot::Pending] {
+    for slot in Slot::ALL {
         if let Err(e) = account.keys.delete(slot) {
             kept.push(e.to_string());
         }
     }
-    for key in ["device_id", "org_name", "expires_at"] {
+    for key in ["device_id", "org_name", "expires_at", CHANGING_KEY] {
         account.store.meta_delete(key)?;
     }
     account.store.forget_grants()?;
@@ -86,6 +88,7 @@ pub fn logout(ctx: &mut Ctx) -> Result<i32> {
         writeln!(ctx.out, "Could not delete the stored key: {why}")?;
     }
     say(ctx, m::LOGOUT_LOCAL_DELETED, 0)?;
+    repair::schedule_removed(ctx)?;
     match scheduler::remove(ctx.system, ctx.env, ctx.system.platform()) {
         Ok(true) => say(ctx, m::SCHEDULER_REMOVED, 0),
         Ok(false) => Ok(0),

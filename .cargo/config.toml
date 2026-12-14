@@ -1,0 +1,4 @@
+# A clean Windows has no Visual C++ runtime (VCRUNTIME140.dll): without this the program does not
+# start there. package.sh refuses a build that needs it.
+[target.'cfg(target_env = "msvc")']
+rustflags = ["-C", "target-feature=+crt-static"]

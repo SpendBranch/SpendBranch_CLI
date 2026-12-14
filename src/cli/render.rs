@@ -1,9 +1,10 @@
 //! The text of `status`: pure functions from facts to lines.
 use super::messages as m;
 use super::screen::{DIVIDER, Style, WIDTH, boxed, fit, section, width, wrap};
-use crate::api::{SourceState, StatusView};
+use crate::api::{SourceState, StatusView, UsageSum, UsageView};
 use crate::contract::{Iso, Source};
 use crate::sources::{folders::Rule, outcome::SourceFacts};
+use crate::update::Version;
 
 pub fn agent_name(source: Source) -> &'static str {
     match source {
@@ -38,6 +39,8 @@ pub struct HookView {
 pub struct LocalSource {
     pub source: Source,
     pub facts: SourceFacts,
+    /// When the last event read from it happened.
+    pub last_used: Option<Iso>,
     pub hook: HookView,
     /// The folder that is read: shown here, never sent.
     pub folder: String,
@@ -127,14 +130,23 @@ fn dollars(nano: u64) -> String {
     )
 }
 
-/// The month's estimate for this device. With sessions still without a price, the sum is a floor.
-pub fn usage_text(u: &crate::api::UsageView) -> String {
-    let month = &u.month[..7];
+/// The estimate for this device: today, then the month, each naming its period.
+pub fn usage_lines(u: &UsageView) -> Vec<String> {
+    let month = usage_text(&u.sum, &format!("in {}", &u.month[..7]));
+    match &u.today {
+        Some(today) if u.sum.sessions > 0 => vec![usage_text(today, "today"), month],
+        _ => vec![month],
+    }
+}
+
+/// With sessions still without a price, the sum is a floor.
+fn usage_text(u: &UsageSum, when: &str) -> String {
     let sum = dollars(u.estimated_nano_usd);
     let text = match (u.unpriced, u.sessions) {
-        (0, 1) => format!("{sum} in {month}, 1 session"),
-        (0, n) => format!("{sum} in {month}, {n} sessions"),
-        (unpriced, n) => format!("at least {sum} in {month}, {unpriced} of {n} sessions unpriced"),
+        (_, 0) => format!("no sessions sent {when} yet"),
+        (0, 1) => format!("{sum} {when}, 1 session"),
+        (0, n) => format!("{sum} {when}, {n} sessions"),
+        (unpriced, n) => format!("at least {sum} {when}, {unpriced} of {n} sessions unpriced"),
     };
     fit(&text, 60)
 }
@@ -157,11 +169,18 @@ fn device_lines(st: Style, r: &Remote, now: Iso, warnings: &mut Vec<String>) -> 
     ));
     out.push(row("Server", &format!("{} {}", st.ok(), fit(r.server, 56))));
     if let Some(usage) = &view.usage {
-        out.push(row("Estimated", &usage_text(usage)));
+        for (i, line) in usage_lines(usage).iter().enumerate() {
+            out.push(row(if i == 0 { "Estimated" } else { "" }, line));
+        }
+    }
+    if let Some(new) = &view.latest_version
+        && Version::parse(super::VERSION).is_some_and(|current| *new > current)
+    {
+        out.push(row("New version", &m::update_available(&new.to_string())));
     }
     if view.device.key_fingerprint != r.local_fingerprint {
         warnings.push(format!(
-            "This device's key is {}, not the one the server has ({}). Run `spendbranch login`.",
+            "This device's key is {}, not the one the server has ({}). Run `spendbranch setup --relogin`.",
             r.local_fingerprint, view.device.key_fingerprint
         ));
     }
@@ -170,7 +189,7 @@ fn device_lines(st: Style, r: &Remote, now: Iso, warnings: &mut Vec<String>) -> 
     }
     if expires.millis() - now.millis() <= 7 * DAY_MS {
         warnings.push(format!(
-            "This device expires soon ({}): run `spendbranch login` to renew it.",
+            "This device expires soon ({}): run `spendbranch setup --relogin` to renew it.",
             day(expires)
         ));
     }
@@ -253,13 +272,9 @@ fn agent_lines(
         if let Some(at) = s.hook.last_firing {
             detail.push(format!("hook ran {}", ago(at, now)));
         }
-        let silent = s
-            .hook
-            .last_firing
-            .is_none_or(|at| now.millis() - at.millis() > DAY_MS);
-        if reading && silent {
+        if hook_missed(s) {
             warnings.push(format!(
-                "{name} has not run the hook in 24 hours; it may not have trusted it: open {name} and review it under /hooks."
+                "{name} was used and its hook did not run; it may not have trusted it: open {name} and review it under /hooks."
             ));
         }
     }
@@ -289,6 +304,17 @@ fn agent_lines(
     )];
     out.extend(detail.iter().map(|d| row("", &st.dim(d))));
     out
+}
+
+/// Codex was used after its hook last ran, or after it was turned on if the hook never ran.
+/// An hour of slack: the hook only runs when a turn ends.
+fn hook_missed(s: &LocalSource) -> bool {
+    let on = s.facts.enabled_since.as_deref().and_then(Iso::parse);
+    let (Some(on), Some(used)) = (on, s.last_used) else {
+        return false;
+    };
+    let since = s.hook.last_firing.map_or(on, |at| at.max(on));
+    used.millis() - since.millis() > HOUR_MS
 }
 
 /// Which folders are collected. In the box a long path keeps its end, which names it.
@@ -333,7 +359,7 @@ fn source_warnings(s: &LocalSource, now: Iso, outdated: bool) -> Vec<String> {
         .last_read_at
         .as_deref()
         .and_then(Iso::parse)
-        .is_none_or(|at| now.millis() - at.millis() > DAY_MS);
+        .is_some_and(|at| now.millis() - at.millis() > DAY_MS);
     if s.facts.enabled_since.is_some() && stale && !outdated {
         out.push(format!(
             "{name} was last read more than 24 hours ago: run `spendbranch sync`."

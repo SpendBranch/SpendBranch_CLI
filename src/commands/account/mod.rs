@@ -10,10 +10,14 @@ use crate::infra::{
     keys::{self, KeyStore, Slot},
     store::Store,
 };
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 const LOGOUT: &str = "/api/cli/v1/logout";
 const STATUS: &str = "/api/cli/v1/status";
+/// Noted while `Slot::Next` may hold a key: with it absent, nobody has to look there.
+pub(super) const CHANGING_KEY: &str = "changing_key";
+/// How long to wait for the server to say whether it has the new key.
+const PROBE_WAIT: Duration = Duration::from_secs(5);
 
 pub(super) fn now() -> Iso {
     Iso::from_millis(clock::now_ms()).unwrap_or(Iso::EPOCH)
@@ -56,21 +60,45 @@ pub(super) enum Loaded {
 }
 
 pub(super) fn load(account: &Account) -> Result<Loaded> {
-    let Some(device) = account.store.meta_get("device_id")? else {
+    load_from(&account.store, &*account.keys)
+}
+
+pub(super) fn load_from(store: &Store, keys: &dyn KeyStore) -> Result<Loaded> {
+    let Some(device) = store.meta_get("device_id")? else {
         return Ok(Loaded::NotConnected);
     };
     let broken =
-        || Loaded::Broken("The saved connection is not valid. Run `spendbranch login`.".into());
+        || Loaded::Broken("The saved connection is not valid. Run `spendbranch setup`.".into());
     let (Some(server), Some(device)) = (
-        account
-            .store
+        store
             .meta_get("server")?
             .and_then(|s| ServerUrl::parse(&s).ok()),
         DeviceId::new(&device),
     ) else {
         return Ok(broken());
     };
-    Ok(match account.keys.load(Slot::Active) {
+    // A change of key that did not finish: once the server has the new key, only that one signs.
+    // So the new one goes first, and only a clear "not this key" goes back to the old one.
+    if store.meta_get(CHANGING_KEY)?.is_some() {
+        match keys.load(Slot::Next) {
+            Ok(None) => {}
+            Err(keys::Error::Corrupt) => return Ok(Loaded::Broken(m::KEY_MISSING.into())),
+            Err(e) => return Ok(Loaded::Broken(e.to_string())),
+            Ok(Some(key)) => {
+                let next = Connection {
+                    server: server.clone(),
+                    device: device.clone(),
+                    key,
+                };
+                let client = Client::with_timeout(server.clone(), VERSION, PROBE_WAIT);
+                let refused = raw_status(&next, client).is_err_and(|f| f.code == "UNAUTHENTICATED");
+                if !refused {
+                    return Ok(Loaded::Ready(Box::new(next)));
+                }
+            }
+        }
+    }
+    Ok(match keys.load(Slot::Active) {
         Ok(Some(key)) => Loaded::Ready(Box::new(Connection {
             server,
             device,
@@ -123,13 +151,15 @@ pub(super) fn revoke(c: &Connection) -> std::result::Result<(), ApiFailure> {
 
 mod login;
 mod logout;
+mod renew;
 mod sources;
 mod status;
 
 pub use login::login;
-pub(in crate::commands) use login::login_with;
+pub(in crate::commands) use login::{login_with, server_address};
 pub use logout::logout;
 pub(super) use logout::{Disconnected, Revoked, disconnect};
-pub(in crate::commands) use sources::enable_with;
+pub(super) use renew::renew;
+pub(in crate::commands) use sources::{Enabled, enable_with};
 pub use sources::{disable, enable};
 pub use status::status;

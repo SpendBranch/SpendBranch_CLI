@@ -90,16 +90,22 @@ pub fn windows_path_script(dir: &str) -> String {
     )
 }
 
-/// The script that deletes the program once process `pid` (this one) has exited: a running
-/// .exe cannot be deleted. Then its folder, only if that is now empty.
+/// The script that deletes the program, and the one the schedule ran, once process `pid` (this
+/// one) has exited: a running .exe cannot be deleted. Then the folder, only if it is now empty.
 pub fn windows_delete_script(pid: u32, exe: &str, dir: &str) -> String {
+    let helper = crate::scheduler::windows_helper(exe);
+    let files = [
+        exe,
+        &format!("{exe}.old"),
+        &helper,
+        &format!("{helper}.old"),
+    ]
+    .map(ps_literal)
+    .join(", ");
     format!(
         "Wait-Process -Id {pid} -ErrorAction SilentlyContinue\n\
-         Remove-Item -LiteralPath {exe} -Force -ErrorAction SilentlyContinue\n\
-         Remove-Item -LiteralPath {old} -Force -ErrorAction SilentlyContinue\n\
+         Remove-Item -LiteralPath {files} -Force -ErrorAction SilentlyContinue\n\
          if (-not (Get-ChildItem -LiteralPath {dir} -Force -ErrorAction SilentlyContinue)) {{ Remove-Item -LiteralPath {dir} -Force -ErrorAction SilentlyContinue }}\n",
-        exe = ps_literal(exe),
-        old = ps_literal(&format!("{exe}.old")),
         dir = ps_literal(dir),
     )
 }

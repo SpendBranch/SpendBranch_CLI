@@ -2,11 +2,16 @@
 
 Collects only company-authorized metadata (IDs, model, token counts, speed tier, inference region, normalized repository, branch and the provider account identifier that pays) from local AI coding agent sessions and uploads it to SpendBranch. Prompts, responses, code and local paths never leave the device.
 
-Status: pre-release.
-
 ## Install
 
-One command installs the CLI and connects this computer (`spendbranch setup`):
+One command installs the CLI and connects this computer (`spendbranch setup`). "My devices" in SpendBranch shows it with your
+server address already in it. With Node.js:
+
+```sh
+npx spendbranch --server https://<your SpendBranch address>
+```
+
+Without Node.js, the script installs the CLI and says how to connect:
 
 ```sh
 # macOS and Linux
@@ -27,7 +32,8 @@ If the computer also holds personal work, [choose which folders are collected](d
 
 ## License
 
-This repository is **source-available for auditing, not open source**. It is public so anyone can see exactly what the CLI does before installing it. You may read the code, and build it unmodified to verify an official binary. Copying or reusing any part of it, commercial use, forks, modification and redistribution are not allowed, and the code may not be used to train or improve any AI or machine learning model. See [LICENSE](LICENSE).
+This repository is **source-available for auditing, not open source**. It is public so anyone can see exactly what the CLI does before installing it. You may read the code, and build it unmodified to verify an official binary. Copying or reusing any part of it, commercial use, forks, modification and redistribution are not allowed, and the code may not be used to train or improve any AI or machine learning model. See [LICENSE](LICENSE). The official program and the npm package are installed and used under
+[npm/TERMS.md](npm/TERMS.md), which follow the same rules.
 
 ## Develop
 
@@ -57,6 +63,9 @@ static, against musl), and publishes the release with the archives, `install.sh`
 with a hyphen, such as `v0.2.0-rc.1`, is a pre-release).
 
 - `install/`: the install scripts; `.github/scripts/installer-test.{sh,ps1}` test them end to end.
+- `npm/`: the `spendbranch` npm package (`npx spendbranch`): it carries the install scripts and the release's
+  SHA-256 sums. `.github/scripts/npm-test.mjs` tests it. The release stages it last, as npm's
+  trusted publisher, and a maintainer approves it on npm.
 
 - Production server: the repository variable `SPENDBRANCH_DEFAULT_SERVER` (https only) becomes
   the release's default. Without it, a release needs `--server` or `SPENDBRANCH_SERVER`.

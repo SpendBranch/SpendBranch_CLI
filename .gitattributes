@@ -3,3 +3,4 @@ tests/fixtures/** -text
 
 # Shell scripts run with sh/bash everywhere, Windows runners included: LF only.
 *.sh text eol=lf
+npm/bin/*.js text eol=lf

@@ -15,3 +15,4 @@ pub mod scheduler;
 pub mod store;
 pub mod system;
 pub mod uninstall;
+pub mod update;

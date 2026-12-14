@@ -7,6 +7,16 @@ responses, code and local paths never leave your computer.
 
 ## Install: one command
 
+**With Node.js** (macOS, Linux and Windows):
+
+```sh
+npx spendbranch --server https://<your SpendBranch address>
+```
+
+The [npm package](../npm) has no dependencies and no install scripts of its own. It carries the two scripts below and
+the SHA-256 sums of its version, runs the one for your system, and the program stays installed after npx clears its cache.
+Without Node.js, run the script directly:
+
 **macOS and Linux** (Terminal):
 
 ```sh
@@ -19,7 +29,7 @@ curl -fsSL https://github.com/SpendBranch/SpendBranch_CLI/releases/latest/downlo
 irm https://github.com/SpendBranch/SpendBranch_CLI/releases/latest/download/install.ps1 | iex
 ```
 
-That is all. The script:
+That is all. Either way, the script:
 
 1. picks the build for your system and processor;
 2. downloads it and `SHA256SUMS` from the same GitHub release and checks the SHA-256: if it does
@@ -31,7 +41,8 @@ That is all. The script:
 5. runs `spendbranch setup`, which connects this computer to your organization: you approve a code
    in the browser.
 
-If your company gave you a server address, set it first:
+The address is the one of your SpendBranch: "My devices" there shows this command with it already in
+place. Without it, the CLI is installed and `setup` says how to connect. To give it to the scripts:
 
 ```sh
 curl -fsSL https://github.com/SpendBranch/SpendBranch_CLI/releases/latest/download/install.sh | SPENDBRANCH_SERVER=https://... sh
@@ -41,10 +52,11 @@ curl -fsSL https://github.com/SpendBranch/SpendBranch_CLI/releases/latest/downlo
 $env:SPENDBRANCH_SERVER = 'https://...'; irm https://github.com/SpendBranch/SpendBranch_CLI/releases/latest/download/install.ps1 | iex
 ```
 
-**To update**, run the same command again. It replaces the program in place, so the hooks and the
+**To update**, run `spendbranch update` (`status` says when there is a new version), or the same
+command again. Both check the SHA-256 and replace the program in place, so the hooks and the
 scheduled sync keep working. If Claude Code sends its logs through `spendbranch relay`, also run
 `spendbranch otel claude-code` again and reload the file it writes: the settings it hands Claude
-Code can change between versions (since this one, Claude Code sends its logs once a minute).
+Code can change between versions.
 
 ### Options
 
@@ -125,7 +137,8 @@ If `spendbranch` is not found, add `~/.local/bin` to your `PATH` (for example, a
 `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` or `~/.zshrc`) and open a new terminal.
 
 **Windows** (PowerShell): into `%LOCALAPPDATA%\Programs\spendbranch`. The zip holds
-`spendbranch.exe` at its root.
+`spendbranch.exe` at its root, and `spendbranchw.exe`, which runs it on a schedule without opening
+a window: keep the two together.
 
 ```powershell
 $dir = "$env:LOCALAPPDATA\Programs\spendbranch"
@@ -135,16 +148,16 @@ Expand-Archive .\spendbranch-<version>-windows-x64.zip -DestinationPath $dir -Fo
 
 Open a new terminal, run `spendbranch --version`, then `spendbranch setup`.
 
-If a release note says a build is **unsigned**, a program downloaded with the browser may be
-stopped the first time it runs: on macOS, run `xattr -d com.apple.quarantine ~/.local/bin/spendbranch`
-once; on Windows, choose "More info" then "Run anyway" in SmartScreen. The install script is not
-affected.
+The builds are **not signed** yet, so a program downloaded with the browser may be stopped the
+first time it runs: on macOS, run `xattr -d com.apple.quarantine ~/.local/bin/spendbranch` once; on
+Windows, choose "More info" then "Run anyway" in SmartScreen. The install script is not affected.
 
 ## After installing
 
 `setup` connects this device to your organization, finds Claude Code and Codex, asks which folders
-to collect, turns on reading, installs their session-end hooks and schedules a sync every 30
-minutes and at login. It is safe to run again.
+to collect, turns on reading, installs their session-end hooks, schedules a sync every 30 minutes
+and at login, and sends what is already there. An agent your company did not authorize is left out.
+It is safe to run again.
 
 ```sh
 spendbranch status    # what is connected, what is waiting, and what to fix
@@ -182,6 +195,10 @@ spendbranch sync --dry-run                # what would be uploaded now; sends no
   the buffer until the server has answered for it.
 - The end of a session starts a sync at most every 2 minutes; any other hook event at most every
   10 minutes.
+- A sync started by the schedule or by a hook also puts back the schedule and the hooks that `setup`
+  installed, when they are gone or were written by an older version. What you took out with
+  `spendbranch hooks uninstall <agent>` or `spendbranch logout`, or turned off with
+  `spendbranch disable <agent>`, stays out.
 - During a sync, what the company authorized is asked at most every 10 minutes, or on every sync
   while it keeps an agent from being read; `spendbranch status` always asks the server.
 - A batch the server refuses as out of contract, or as too large, is split until the item at
@@ -220,6 +237,6 @@ If the program is already gone, remove what is left:
 | PATH | the line marked `# added by the SpendBranch CLI installer` in `~/.profile`, `~/.bashrc`, `~/.bash_profile`, `~/.zshrc`, and `~/.config/fish/conf.d/spendbranch.fish` | that folder in your user `Path` |
 | Data | `~/.config/spendbranch` (or `$XDG_CONFIG_HOME/spendbranch`) | `%APPDATA%\spendbranch` |
 | Hooks | the `spendbranch hook` entries in `~/.claude/settings.json` and `~/.codex/hooks.json` | the same, under your user folder |
-| Schedule | `systemctl --user disable --now spendbranch-sync.timer` (or the `# spendbranch-sync` crontab lines); macOS: `launchctl remove com.spendbranch.sync` | `schtasks /Delete /TN SpendBranchSync /F` and `SpendBranchSyncLogon` |
+| Schedule | `systemctl --user disable --now spendbranch-sync.timer` (or the `# spendbranch-sync` crontab lines); macOS: `launchctl remove com.spendbranch.sync` | `schtasks /Delete /TN SpendBranchSync /F` |
 
 The device stays registered until it expires; revoke it in "My devices" on the web.

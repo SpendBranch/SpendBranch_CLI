@@ -2,7 +2,7 @@
 use crate::sources::folders::{Mode, Rule};
 
 pub const NOT_CONNECTED: &str =
-    "This device is not connected to an organization. Run `spendbranch login`.";
+    "This device is not connected to an organization. Run `spendbranch setup`.";
 pub const ALREADY_DISCONNECTED: &str = "This device was already disconnected.";
 pub const SYNC_RUNNING: &str = "Another `spendbranch sync` is running on this device.";
 pub const NOT_AVAILABLE: &str = "This command is not available in this build yet.";
@@ -60,6 +60,7 @@ pub const HELP_GROUPS: [Group; 4] = [
         &[
             ("login [--server URL]", "connect to your organization"),
             ("logout", "revoke this device, delete credentials"),
+            ("update", "install the newest version"),
             ("uninstall [--yes]", "remove SpendBranch from this computer"),
         ],
     ),
@@ -87,13 +88,14 @@ pub struct CommandHelp {
 
 const AGENT_ARG: (&str, &str) = ("<agent>", "claude-code | codex");
 
-pub const COMMAND_HELP: [CommandHelp; 12] = [
+pub const COMMAND_HELP: [CommandHelp; 13] = [
     CommandHelp {
         name: "setup",
         usage: "[--server URL] [--source AGENT] [--relogin]",
         about: &[
             "Connects this device, finds Claude Code and Codex, turns on reading",
-            "and installs their hooks, then schedules a sync. Safe to run again.",
+            "and installs their hooks, schedules a sync and runs the first one. Safe",
+            "to run again.",
         ],
         options: &[
             (
@@ -127,7 +129,8 @@ pub const COMMAND_HELP: [CommandHelp; 12] = [
         usage: "[--server URL]",
         about: &[
             "Connects this device to your organization: you approve a code in the",
-            "browser, and the device key is kept in the system keychain.",
+            "browser, and the device key is kept in the system keychain. On a terminal",
+            "the steps of `setup` follow.",
         ],
         options: &[(
             "--server URL",
@@ -201,6 +204,15 @@ pub const COMMAND_HELP: [CommandHelp; 12] = [
         options: &[],
     },
     CommandHelp {
+        name: "update",
+        usage: "",
+        about: &[
+            "Installs the newest version in place of this one, after checking its",
+            "SHA-256. The connection, the hooks and the schedule stay as they are.",
+        ],
+        options: &[],
+    },
+    CommandHelp {
         name: "uninstall",
         usage: "[--yes]",
         about: &[
@@ -236,7 +248,7 @@ use crate::api::{ApiFailure, is_plain_code};
 pub fn failure_message(code: &str) -> String {
     match code {
         "NETWORK" => "Could not reach the server. Check your network and server address (--server).".into(),
-        "UNAUTHENTICATED" => "This device was revoked, expired, or lost access. Run `spendbranch login`.".into(),
+        "UNAUTHENTICATED" => "This device was revoked, expired, or lost access. Run `spendbranch setup`.".into(),
         "COLLECTION_NOT_AUTHORIZED" => "The company has not authorized collection. Ask the organization owner.".into(),
         "FIELDS_NOT_AUTHORIZED" => "The company authorized a different field list for this source. Ask the owner to renew authorization.".into(),
         "PLAN_REQUIRED" => "The organization has no active plan.".into(),
@@ -246,7 +258,7 @@ pub fn failure_message(code: &str) -> String {
         "BEFORE_COLLECTION_WINDOW" => "Events are from before the collection window.".into(),
         "SESSION_OWNED" => "This session already belongs to another member. Only the person who ran it can send its usage.".into(),
         "INTERNAL" => "The server failed to receive the data.".into(),
-        "VALIDATION_FAILED" => "The server refused the data as out of contract. Install the latest spendbranch; if it keeps happening, report it.".into(),
+        "VALIDATION_FAILED" => "The server refused the data as out of contract. Run `spendbranch update`; if it keeps happening, report it.".into(),
         "PAYLOAD_TOO_LARGE" => "The data sent was too large for the server.".into(),
         "UNSUPPORTED_MEDIA_TYPE" => "The server did not accept the upload format. A proxy in between may be changing requests; check the server address (--server).".into(),
         "UNAVAILABLE" => "The server is temporarily unavailable. Try again later.".into(),
@@ -271,15 +283,17 @@ pub fn failure_text(failure: &ApiFailure, local_now_ms: i64) -> String {
 }
 
 pub const BAD_STATUS: &str = "The server's status answer was not valid.";
-pub const KEY_MISSING: &str = "The device key is missing or unreadable. Run `spendbranch login` to connect this device again.";
+pub const KEY_MISSING: &str = "The device key is missing or unreadable. Run `spendbranch setup` to connect this device again.";
 pub const KEY_IN_FILE: &str = "No system keychain was found: the device key is kept in a file in the data folder (less safe).";
 pub const LOGIN_BAD_PAIRING: &str = "The server's pairing answer was not valid (for example, a verification address on another domain); sign-in was stopped.";
 pub const LOGIN_DENIED: &str = "Sign-in was denied in the browser, or your role does not allow collection, or the company has not authorized collection.";
-pub const LOGIN_EXPIRED: &str = "The code expired before approval. Run `spendbranch login` again. If the browser refused the approval, the company may not have authorized collection yet.";
+pub const LOGIN_EXPIRED: &str = "The code expired before approval. Run `spendbranch setup` again. If the browser refused the approval, the company may not have authorized collection yet.";
 pub const LOGIN_CANCELLED: &str = "Cancelled. This device was not connected.";
-pub const LOGIN_LOCK_BUSY: &str = "The new access was approved, but another `spendbranch sync` kept running and it was not saved. Run `spendbranch login` again after the sync ends.";
+pub const LOGIN_LOCK_BUSY: &str = "The new access was approved, but another `spendbranch sync` kept running and it was not saved. Run `spendbranch setup` again after the sync ends.";
 pub const OLD_DEVICE_NOT_REVOKED: &str = "The previous device could not be revoked on the server. Revoke it in \"My devices\" on the web.";
-pub const BUFFER_DISCARDED: &str = "This is a different organization: the buffer from the previous one was discarded, and collection was turned off. Run `spendbranch enable <source>` again.";
+pub const BUFFER_DISCARDED: &str = "This is a different organization: the buffer from the previous one was discarded, and collection was turned off.";
+/// After [`BUFFER_DISCARDED`], when nothing turns the agents on again by itself.
+pub const ENABLE_AGAIN: &str = "Turn it on again with `spendbranch enable <agent>`.";
 pub const LOGOUT_REVOKED: &str = "Device revoked on the server.";
 pub const LOGOUT_ALREADY_REVOKED: &str =
     "The device was already revoked, expired, or without access.";
@@ -290,6 +304,8 @@ pub const DISABLED: &str = "Collection turned off. What was waiting to upload wa
 pub const RELAY_FILTERED: &str =
     "a folder filter is set and OpenTelemetry does not say the folder (`spendbranch projects`)";
 pub const RELAY_STATE_UNREADABLE: &str = "the local state could not be read";
+pub const RELAY_RESTART: &str =
+    "this device was connected to another server or organization; start the relay again";
 pub const RELAY_PAUSED: &str =
     "collection of Claude Code is off (`spendbranch enable claude-code`)";
 pub const NOT_AUTHORIZED_PREFIX: &str = "The company has not authorized";
@@ -313,6 +329,14 @@ pub fn different_fields(agent: &str) -> String {
     format!(
         "The company authorized a different {agent} field list. Ask the owner to renew authorization."
     )
+}
+
+/// Files of an agent `sync` could not read: said every time, so the number is never taken for all.
+pub fn files_not_read(agent: &str, n: u64) -> String {
+    match n {
+        1 => format!("{agent}: 1 file could not be read; its usage is missing, not zero."),
+        n => format!("{agent}: {n} files could not be read; their usage is missing, not zero."),
+    }
 }
 
 pub const NO_SOURCE_ON: &str =
@@ -343,6 +367,32 @@ pub fn stuck_line(n: u64) -> String {
     format!(
         "{n} items keep failing on the server: they stay in the buffer and are tried again on the next upload."
     )
+}
+
+// --- update ---------------------------------------------------------------------------
+
+pub const UPDATE_CHECKING: &str = "looking for the newest version";
+pub const UPDATE_VERIFIED: &str = "checksum verified (SHA-256)";
+pub const UPDATE_BAD_CHECKSUM: &str = "the download does not match its checksum";
+
+pub fn update_not_checked(why: &str) -> String {
+    format!("Could not look for a new version: {why}. Try again later.")
+}
+
+pub fn update_not_needed(current: &str) -> String {
+    format!("spendbranch {current} is the newest version.")
+}
+
+pub fn update_stopped(why: &str) -> String {
+    format!("{why}; nothing was changed")
+}
+
+pub fn updated(place: &str, new: &str, old: &str) -> String {
+    format!("{place} · {new} (was {old})")
+}
+
+pub fn update_available(new: &str) -> String {
+    format!("{new} is available: run `spendbranch update`")
 }
 
 // --- folders --------------------------------------------------------------------------
@@ -523,6 +573,7 @@ pub fn schedule_every(method: &str) -> String {
     )
 }
 
+pub const SETUP_SYNC_LATER: &str = "The scheduled sync tries again by itself.";
 pub const SETUP_READY: &str = "Ready. Run `spendbranch status` anytime.";
 pub const SETUP_PROBLEMS: &str =
     "Finished with problems: see the marks above, then run `spendbranch status`.";
@@ -592,8 +643,9 @@ pub const OTEL_WARNING: &str = "Do not turn on OTEL_LOG_USER_PROMPTS, OTEL_LOG_T
 
 pub const EXE_PATH_UNSAFE: &str = "The path of this program or SPENDBRANCH_HOME has a line break or a character the system would expand (on Windows: \" % $ `). Move it to a plain path and run this again.";
 
-pub const NO_SERVER: &str =
-    "No server to pair with: pass `--server URL` or set SPENDBRANCH_SERVER.";
+pub const CODEX_PATH: &str = "On Windows, Codex cannot run a hook from a path with `&`, `^` or `@`, so it was not installed. The scheduled sync still collects Codex. To have the hook too, install in another folder (SPENDBRANCH_INSTALL_DIR).";
+
+pub const NO_SERVER: &str = "This computer does not know your SpendBranch address yet. Copy the command from\n\"My devices\" on the web, or run:\n  spendbranch setup --server https://<your SpendBranch address>";
 
 pub const MEMBER_UNKNOWN: &str = "Member: unknown (the server did not say who). Whoever approved the code may not be you: answer yes only if you just approved it yourself.";
 

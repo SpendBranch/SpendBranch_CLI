@@ -1,7 +1,9 @@
 //! Installs and removes the system's periodic `sync`: a systemd user timer (or the crontab
-//! where there is no systemd), a LaunchAgent, or Task Scheduler tasks. Idempotent.
+//! where there is no systemd), a LaunchAgent, or a Task Scheduler task. Idempotent.
 pub use super::system::Platform;
 use super::system::System;
+use super::{clock::now_ms, paths::data_dir};
+use crate::contract::Iso;
 use crate::env::{Env, user_home};
 use crate::scheduler::{self as text, Job};
 use std::{
@@ -68,29 +70,35 @@ fn tool(sys: &dyn System, program: &str, args: &[&str], stdin: Option<&str>) -> 
     })
 }
 
-fn write(path: &Path, content: &str) -> Result<()> {
+fn write(path: &Path, content: impl AsRef<[u8]>) -> Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     fs::write(path, content).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// The crontab as it is, or empty. `None` when there is no `crontab` tool at all.
-fn crontab(sys: &dyn System) -> Option<String> {
-    let ran = sys.run("crontab", &["-l"], None).ok()?;
-    // No crontab yet exits non-zero: that is an empty one.
-    Some(if ran.code == 0 {
-        ran.stdout
-    } else {
-        String::new()
-    })
+/// The crontab as it is, or empty. Writing replaces all of it, so one that could not be read is
+/// an error and never an empty one: the person's own lines would be lost.
+fn crontab(sys: &dyn System) -> Result<String> {
+    let ran = sys.run("crontab", &["-l"], None).map_err(|_| {
+        "neither `systemctl --user` nor `crontab` is available on this system".to_owned()
+    })?;
+    // No crontab yet exits non-zero ("no crontab for me"; BusyBox: "No such file or directory").
+    let said = ran.stderr.trim().to_ascii_lowercase();
+    let none = ["no crontab", "no such file"];
+    match ran.code {
+        0 => Ok(ran.stdout),
+        _ if said.is_empty() || none.iter().any(|n| said.contains(n)) => Ok(String::new()),
+        _ => Err(format!("crontab: {}", ran.stderr.trim())),
+    }
 }
 
 fn systemd_usable(sys: &dyn System) -> bool {
     tool(sys, "systemctl", &["--user", "show-environment"], None).is_ok()
 }
 
-pub fn install(sys: &dyn System, env: Env, platform: Platform, exe: &str) -> Result<Method> {
+/// `SPENDBRANCH_HOME`, when the person set it; refused when it or `exe` cannot be written as text.
+fn checked_home(env: Env, platform: Platform, exe: &str) -> Result<Option<String>> {
     let home_dir = env("SPENDBRANCH_HOME").filter(|h| !h.is_empty());
     if !text::fits_a_command(exe, platform == Platform::Windows)
         || home_dir
@@ -102,6 +110,11 @@ pub fn install(sys: &dyn System, env: Env, platform: Platform, exe: &str) -> Res
                 .into(),
         );
     }
+    Ok(home_dir)
+}
+
+pub fn install(sys: &dyn System, env: Env, platform: Platform, exe: &str) -> Result<Method> {
+    let home_dir = checked_home(env, platform, exe)?;
     let job = Job {
         exe,
         home: home_dir.as_deref(),
@@ -110,8 +123,37 @@ pub fn install(sys: &dyn System, env: Env, platform: Platform, exe: &str) -> Res
         Platform::Linux if systemd_usable(sys) => install_systemd(sys, env, &job),
         Platform::Linux => install_cron(sys, &job),
         Platform::MacOs => install_launchd(sys, env, &job),
-        Platform::Windows => install_tasks(sys, &job),
+        Platform::Windows => install_task(sys, env, &job),
     }
+}
+
+/// `install`, from inside a `sync` that the schedule itself or an agent may have started.
+/// - macOS: unloading the agent would end that very `sync` before the new one is loaded, so the
+///   file is written and loaded if it was not; an agent already loaded takes the new file at the
+///   next login.
+/// - Linux: an agent may run where the user's systemd does not answer (a container, `su`); the
+///   crontab must not become a second schedule beside the timer.
+pub fn reinstall(sys: &dyn System, env: Env, platform: Platform, exe: &str) -> Result<Method> {
+    if platform == Platform::Linux && has_timer(env) && !systemd_usable(sys) {
+        return Err("`systemctl --user` does not answer".into());
+    }
+    if platform != Platform::MacOs {
+        return install(sys, env, platform, exe);
+    }
+    let home_dir = checked_home(env, platform, exe)?;
+    let job = Job {
+        exe,
+        home: home_dir.as_deref(),
+    };
+    let path = plist_path(env)?;
+    write(&path, text::launchd_plist(&job))?;
+    let _ = tool(
+        sys,
+        "launchctl",
+        &["load", "-w", &path.to_string_lossy()],
+        None,
+    );
+    Ok(Method::Launchd)
 }
 
 fn install_systemd(sys: &dyn System, env: Env, job: &Job) -> Result<Method> {
@@ -119,9 +161,9 @@ fn install_systemd(sys: &dyn System, env: Env, job: &Job) -> Result<Method> {
     let timer = format!("{}.timer", text::SYSTEMD_UNIT);
     write(
         &dir.join(format!("{}.service", text::SYSTEMD_UNIT)),
-        &text::systemd_service(job),
+        text::systemd_service(job),
     )?;
-    write(&dir.join(&timer), &text::systemd_timer())?;
+    write(&dir.join(&timer), text::systemd_timer())?;
     tool(sys, "systemctl", &["--user", "daemon-reload"], None)?;
     tool(
         sys,
@@ -133,8 +175,7 @@ fn install_systemd(sys: &dyn System, env: Env, job: &Job) -> Result<Method> {
 }
 
 fn install_cron(sys: &dyn System, job: &Job) -> Result<Method> {
-    let current = crontab(sys)
-        .ok_or("neither `systemctl --user` nor `crontab` is available on this system")?;
+    let current = crontab(sys)?;
     tool(
         sys,
         "crontab",
@@ -147,17 +188,48 @@ fn install_cron(sys: &dyn System, job: &Job) -> Result<Method> {
 fn install_launchd(sys: &dyn System, env: Env, job: &Job) -> Result<Method> {
     let path = plist_path(env)?;
     let file = path.to_string_lossy().into_owned();
-    write(&path, &text::launchd_plist(job))?;
+    write(&path, text::launchd_plist(job))?;
     let _ = tool(sys, "launchctl", &["unload", &file], None); // not loaded yet is fine
     tool(sys, "launchctl", &["load", "-w", &file], None)?;
     Ok(Method::Launchd)
 }
 
-fn install_tasks(sys: &dyn System, job: &Job) -> Result<Method> {
-    for args in text::schtasks_create(job) {
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        tool(sys, "schtasks", &args, None)?;
-    }
+fn delete_task(sys: &dyn System, name: &str) -> Result<()> {
+    tool(sys, "schtasks", &["/Delete", "/TN", name, "/F"], None)
+}
+
+fn install_task(sys: &dyn System, env: Env, job: &Job) -> Result<Method> {
+    // Without the helper (a build run from its own folder) the task still works, in a window.
+    let helper = text::windows_helper(job.exe);
+    let job = &Job {
+        exe: if Path::new(&helper).is_file() {
+            &helper
+        } else {
+            job.exe
+        },
+        home: job.home,
+    };
+    let said = sys
+        .run("whoami", &["/user", "/fo", "csv", "/nh"], None)
+        .map_err(|e| format!("whoami: {e}"))?
+        .stdout;
+    let sid = text::sid(&said).ok_or("whoami did not say who the user is")?;
+    let start = Iso::from_millis(now_ms()).unwrap_or(Iso::EPOCH).to_string();
+    let file = data_dir(env)
+        .map_err(|e| e.to_string())?
+        .join("schedule.xml");
+    // Task Scheduler reads UTF-16 with its mark, whatever is in the path.
+    let definition: Vec<u8> = std::iter::once(0xFEFF)
+        .chain(text::windows_task(job, sid, &start).encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    write(&file, definition)?;
+    let path = file.to_string_lossy();
+    let args = ["/Create", "/TN", text::WINDOWS_TASK, "/XML", &path, "/F"];
+    let made = tool(sys, "schtasks", &args, None);
+    let _ = fs::remove_file(&file);
+    made?;
+    let _ = delete_task(sys, text::WINDOWS_OLD_TASK);
     Ok(Method::TaskScheduler)
 }
 
@@ -169,9 +241,10 @@ pub fn remove(sys: &dyn System, env: Env, platform: Platform) -> Result<bool> {
             Ok(remove_cron(sys)? | systemd)
         }
         Platform::MacOs => remove_launchd(sys, env),
-        Platform::Windows => Ok(text::WINDOWS_TASKS.iter().fold(false, |was, name| {
-            was | tool(sys, "schtasks", &["/Delete", "/TN", name, "/F"], None).is_ok()
-        })),
+        Platform::Windows => {
+            let old = delete_task(sys, text::WINDOWS_OLD_TASK).is_ok();
+            Ok(delete_task(sys, text::WINDOWS_TASK).is_ok() | old)
+        }
     }
 }
 
@@ -204,7 +277,7 @@ fn remove_systemd(sys: &dyn System, env: Env) -> Result<bool> {
 }
 
 fn remove_cron(sys: &dyn System) -> Result<bool> {
-    let Some(current) = crontab(sys).filter(|c| text::has_cron(c)) else {
+    let Some(current) = crontab(sys).ok().filter(|c| text::has_cron(c)) else {
         return Ok(false);
     };
     tool(sys, "crontab", &["-"], Some(&text::cron_remove(&current)))?;
@@ -221,17 +294,18 @@ fn remove_launchd(sys: &dyn System, env: Env) -> Result<bool> {
     Ok(true)
 }
 
+fn has_timer(env: Env) -> bool {
+    systemd_dir(env).is_ok_and(|d| d.join(format!("{}.timer", text::SYSTEMD_UNIT)).exists())
+}
+
 pub fn installed(sys: &dyn System, env: Env, platform: Platform) -> bool {
     match platform {
-        Platform::Linux => {
-            systemd_dir(env).is_ok_and(|d| d.join(format!("{}.timer", text::SYSTEMD_UNIT)).exists())
-                || crontab(sys).is_some_and(|c| text::has_cron(&c))
-        }
+        Platform::Linux => has_timer(env) || crontab(sys).is_ok_and(|c| text::has_cron(&c)),
         Platform::MacOs => plist_path(env).is_ok_and(|p| p.exists()),
         Platform::Windows => tool(
             sys,
             "schtasks",
-            &["/Query", "/TN", text::WINDOWS_TASKS[0]],
+            &["/Query", "/TN", text::WINDOWS_TASK],
             None,
         )
         .is_ok(),

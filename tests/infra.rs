@@ -1,6 +1,6 @@
 //! The local state: `state.db`, the `sync` lock and `hook.log`.
 use rusqlite::Connection;
-use spendbranch::infra::{hook_log, lock, store::Store};
+use spendbranch::infra::{browser, hook_log, lock, store::Store};
 use std::{
     fs,
     path::Path,
@@ -737,4 +737,24 @@ fn migration_3_counts_what_was_already_buffered() {
         .query_row("SELECT items FROM spool_size", [], |r| r.get(0))
         .unwrap();
     assert_eq!(items, 2);
+}
+
+#[test]
+fn windows_gets_the_address_to_open_in_quotes_and_nothing_that_could_leave_them() {
+    // Without them `explorer` takes a `?code=` for options of its own and opens Documents.
+    assert_eq!(
+        browser::quoted("https://spend.example/devices/pair?code=BCDF-GHJK").as_deref(),
+        Some(r#""https://spend.example/devices/pair?code=BCDF-GHJK""#)
+    );
+    for url in [
+        r#"https://spend.example/"/select,C:"#,
+        "https://spend.example/a b",
+        "https://spend.example/a\tb",
+        "https://spend.example/a\nb",
+        "https://spend.example/a\u{0}b",
+        "file:///C:/Windows",
+        "calc.exe",
+    ] {
+        assert_eq!(browser::quoted(url), None, "{url:?}");
+    }
 }

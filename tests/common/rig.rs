@@ -8,7 +8,7 @@ use spendbranch::cli::{self, Io};
 use spendbranch::infra::{
     keys::{KeyFiles, KeyStore, Slot},
     store::Store,
-    system::{Platform, Ran, System},
+    system::{Platform, Ran, Real, System},
 };
 use spendbranch::sources::{claude_code, codex};
 use std::{
@@ -39,7 +39,8 @@ pub struct FakeSystem {
     pub spawned: RefCell<Vec<(PathBuf, Vec<String>, PathBuf)>>,
     /// (program, arguments, stdin) of every tool run.
     pub ran: RefCell<Vec<ToolCall>>,
-    /// Answers by the start of `"program arguments"`.
+    /// Answers by the start of `"program arguments"`: the code and what it says, on standard
+    /// error when it fails.
     pub answers: RefCell<HashMap<String, (i32, String)>>,
     /// Programs that do not exist on this machine.
     pub missing: RefCell<HashSet<String>>,
@@ -57,7 +58,10 @@ impl FakeSystem {
             stdin_reads: Cell::new(0),
             spawned: RefCell::default(),
             ran: RefCell::default(),
-            answers: RefCell::default(),
+            answers: RefCell::new(HashMap::from([(
+                "whoami /user".to_owned(),
+                (0, format!("\"pc\\\\me\",\"{SID}\"\r\n")),
+            )])),
             missing: RefCell::default(),
             platform: Platform::Linux,
             removed: RefCell::default(),
@@ -79,6 +83,9 @@ impl FakeSystem {
             .collect()
     }
 }
+
+/// The Windows user this pretends to be.
+pub const SID: &str = "S-1-5-21-1-2-3-1001";
 
 impl System for FakeSystem {
     fn platform(&self) -> Platform {
@@ -110,13 +117,26 @@ impl System for FakeSystem {
         if self.missing.borrow().contains(program) {
             return Err(io::Error::new(io::ErrorKind::NotFound, "not found"));
         }
+        // A task definition is a file that is gone afterwards: what it held is kept as the input.
+        let task = args
+            .iter()
+            .position(|a| *a == "/XML")
+            .map(|at| utf16(&std::fs::read(args[at + 1]).unwrap()));
         self.ran.borrow_mut().push((
             program.to_owned(),
             args.iter().map(|a| a.to_string()).collect(),
-            stdin.map(str::to_owned),
+            task.or(stdin.map(str::to_owned)),
         ));
-        // The longest key that starts the command line wins.
-        let line = format!("{program} {}", args.join(" "));
+        // Unpacking is the one tool that really runs: what it leaves on disk is what is tested.
+        if args.first() == Some(&"-xf") {
+            return Real.run(program, args, stdin);
+        }
+        // The longest key that starts the command line wins; a program asked only for its
+        // version answers to "--version", since its path is not known beforehand.
+        let line = match args {
+            ["--version"] => "--version".to_owned(),
+            _ => format!("{program} {}", args.join(" ")),
+        };
         let (code, stdout) = self
             .answers
             .borrow()
@@ -124,12 +144,28 @@ impl System for FakeSystem {
             .filter(|(k, _)| line.starts_with(k.as_str()))
             .max_by_key(|(k, _)| k.len())
             .map_or((0, String::new()), |(_, v)| v.clone());
+        let (stdout, stderr) = match code {
+            0 => (stdout, String::new()),
+            _ => (String::new(), stdout),
+        };
         Ok(Ran {
             code,
             stdout,
-            stderr: String::new(),
+            stderr,
         })
     }
+}
+
+/// The text of a UTF-16 file with its mark, as Windows reads a task definition.
+fn utf16(bytes: &[u8]) -> String {
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| u16::from_le_bytes(*b))
+        .collect();
+    assert_eq!(units.first(), Some(&0xFEFF), "no UTF-16 mark");
+    String::from_utf16(&units[1..]).unwrap()
 }
 
 pub struct Rig {

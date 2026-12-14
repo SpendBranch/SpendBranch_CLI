@@ -21,6 +21,27 @@ pub struct PollToken<'a> {
     pub device_code: &'a str,
 }
 
+/// `POST /api/cli/v1/key`, signed with the key it takes over from.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewKey<'a> {
+    /// The new public key, base64url of 32 bytes.
+    pub public_key: &'a str,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyTaken {
+    expires_at: String,
+}
+
+impl KeyTaken {
+    /// Until when the device is valid now.
+    pub fn expires_at(&self) -> Option<Iso> {
+        Iso::parse(&self.expires_at)
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PairingStarted {

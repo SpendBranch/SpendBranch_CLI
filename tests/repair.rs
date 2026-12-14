@@ -1,0 +1,275 @@
+//! What a `sync` nobody is looking at puts back: the schedule and the hooks this program
+//! installed, and nothing the person took out or never asked for.
+use crate::rig;
+
+use rig::{EXE, Rig, authorize};
+use spendbranch::{cli::VERSION, infra::system::Platform};
+use std::{fs, path::PathBuf};
+
+fn claude(rig: &Rig) -> PathBuf {
+    rig.dir.path().join(".claude/settings.json")
+}
+
+fn codex(rig: &Rig) -> PathBuf {
+    rig.dir.path().join(".codex/hooks.json")
+}
+
+fn timer(rig: &Rig) -> PathBuf {
+    rig.unit_dir().join("spendbranch-sync.timer")
+}
+
+/// `setup` done with both agents on this machine.
+fn set_up() -> Rig {
+    let rig = Rig::new();
+    authorize(&rig);
+    for dir in [".claude", ".codex"] {
+        fs::create_dir_all(rig.dir.path().join(dir)).unwrap();
+    }
+    let out = rig.run(&["setup"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    rig.system.ran.borrow_mut().clear();
+    rig
+}
+
+fn lose_everything(rig: &Rig) {
+    fs::remove_file(claude(rig)).unwrap();
+    fs::remove_file(codex(rig)).unwrap();
+    fs::remove_dir_all(rig.unit_dir()).unwrap();
+}
+
+fn sync(rig: &Rig) -> String {
+    let out = rig.run(&["sync"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    out.text
+}
+
+#[test]
+fn what_went_missing_comes_back_without_a_word() {
+    let rig = set_up();
+    let said = sync(&rig);
+    let before = [claude(&rig), codex(&rig), timer(&rig)].map(|f| fs::read(f).unwrap());
+    lose_everything(&rig);
+    assert_eq!(sync(&rig), said);
+    assert_eq!(
+        [claude(&rig), codex(&rig), timer(&rig)].map(|f| fs::read(f).unwrap()),
+        before
+    );
+}
+
+#[test]
+fn with_nothing_wrong_nothing_is_written() {
+    let rig = set_up();
+    sync(&rig);
+    assert!(rig.system.ran.borrow().is_empty());
+    for file in [claude(&rig), codex(&rig)] {
+        let mut backup = file.into_os_string();
+        backup.push(".spendbranch.bak");
+        assert!(!PathBuf::from(backup).exists());
+    }
+}
+
+#[test]
+fn a_hook_another_version_wrote_is_written_again_and_the_rest_of_the_file_stays() {
+    let rig = set_up();
+    let file = claude(&rig);
+    let good = fs::read_to_string(&file).unwrap();
+    let old = good
+        .replacen('{', "{\n  \"model\": \"opus\",", 1)
+        .replace("\"timeout\": 10", "\"timeout\": 99");
+    assert!(old.contains("99"), "{old}");
+    fs::write(&file, &old).unwrap();
+    sync(&rig);
+    let now = fs::read_to_string(&file).unwrap();
+    assert!(now.contains("\"opus\"") && !now.contains("99"), "{now}");
+}
+
+#[test]
+fn a_hook_the_person_took_out_stays_out_until_it_is_installed_again() {
+    let rig = set_up();
+    assert_eq!(rig.run(&["hooks", "uninstall", "claude-code"]).code, 0);
+    let without = fs::read_to_string(claude(&rig)).unwrap_or_default();
+    fs::remove_file(codex(&rig)).unwrap();
+    sync(&rig);
+    assert_eq!(
+        fs::read_to_string(claude(&rig)).unwrap_or_default(),
+        without
+    );
+    assert!(codex(&rig).exists(), "the other agent's is still repaired");
+    assert_eq!(rig.run(&["hooks", "install", "claude-code"]).code, 0);
+    fs::remove_file(claude(&rig)).unwrap();
+    sync(&rig);
+    assert!(claude(&rig).exists());
+}
+
+#[test]
+fn an_agent_that_is_off_is_left_alone_and_with_none_on_so_is_the_schedule() {
+    let rig = set_up();
+    assert_eq!(rig.run(&["disable", "codex"]).code, 0);
+    lose_everything(&rig);
+    rig.run(&["sync"]);
+    assert!(claude(&rig).exists() && !codex(&rig).exists() && timer(&rig).exists());
+    assert_eq!(rig.run(&["disable", "claude-code"]).code, 0);
+    fs::remove_file(claude(&rig)).unwrap();
+    fs::remove_dir_all(rig.unit_dir()).unwrap();
+    rig.run(&["sync"]);
+    assert!(!claude(&rig).exists() && !timer(&rig).exists());
+}
+
+#[test]
+fn after_a_logout_a_plain_login_does_not_bring_the_schedule_back() {
+    let rig = set_up();
+    assert_eq!(rig.run(&["logout"]).code, 0);
+    assert_eq!(rig.run(&["login"]).code, 0);
+    assert_eq!(rig.run(&["enable", "claude-code"]).code, 0);
+    sync(&rig);
+    assert!(!timer(&rig).exists());
+}
+
+#[test]
+fn what_was_never_installed_is_not_installed() {
+    let rig = Rig::ready();
+    sync(&rig);
+    assert!(!claude(&rig).exists() && !codex(&rig).exists() && !timer(&rig).exists());
+}
+
+#[test]
+fn another_copy_of_the_program_takes_nothing_over() {
+    let mut rig = set_up();
+    rig.system.exe = "/home/me/build/spendbranch".into();
+    let before = fs::read(claude(&rig)).unwrap();
+    fs::remove_dir_all(rig.unit_dir()).unwrap();
+    sync(&rig);
+    assert_eq!(fs::read(claude(&rig)).unwrap(), before);
+    assert!(!timer(&rig).exists());
+}
+
+#[test]
+fn a_hook_is_only_put_back_where_it_was_installed() {
+    // The folder came from a variable of the person's terminal, which the schedule does not have.
+    let rig = Rig::new();
+    authorize(&rig);
+    let work = rig.dir.path().join("work-claude");
+    for dir in [&work, &rig.dir.path().join(".claude")] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let var = [("CLAUDE_CONFIG_DIR", work.to_str().unwrap())];
+    let out = rig.run_with(&["setup"], "y\n", false, &var);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(work.join("settings.json").exists());
+    sync(&rig);
+    assert!(!claude(&rig).exists());
+}
+
+#[test]
+fn the_folder_of_an_agent_that_was_removed_does_not_come_back() {
+    let rig = set_up();
+    fs::remove_dir_all(rig.dir.path().join(".codex")).unwrap();
+    sync(&rig);
+    assert!(!rig.dir.path().join(".codex").exists());
+}
+
+#[test]
+fn on_a_terminal_a_sync_repairs_nothing() {
+    let rig = set_up();
+    lose_everything(&rig);
+    let tty = [("COLORTERM", "truecolor"), ("TERM", "xterm-256color")];
+    assert_eq!(rig.run_with(&["sync"], "", true, &tty).code, 0);
+    assert!(!claude(&rig).exists() && !timer(&rig).exists());
+}
+
+/// The note `setup` leaves, as another version would have left it.
+fn installed_by(rig: &Rig, version: &str) {
+    rig.store()
+        .meta_set("installed_schedule", &format!("{version} {EXE}"))
+        .unwrap();
+}
+
+#[test]
+fn the_schedule_of_another_version_is_installed_again_once() {
+    let rig = set_up();
+    installed_by(&rig, "0.0.9");
+    fs::write(timer(&rig), "old").unwrap();
+    sync(&rig);
+    assert!(
+        fs::read_to_string(timer(&rig))
+            .unwrap()
+            .contains("OnUnitActiveSec=30min")
+    );
+    assert_eq!(
+        rig.store().meta_get("installed_schedule").unwrap(),
+        Some(format!("{VERSION} {EXE}"))
+    );
+    rig.system.ran.borrow_mut().clear();
+    sync(&rig);
+    assert!(rig.system.ran.borrow().is_empty());
+}
+
+#[test]
+fn a_repair_that_fails_leaves_the_sync_alone_and_is_tried_again() {
+    let rig = set_up();
+    let said = sync(&rig);
+    installed_by(&rig, "0.0.9");
+    rig.system.answer("systemctl --user enable", 1, "");
+    fs::write(claude(&rig), "{ nope").unwrap();
+    assert_eq!(sync(&rig), said);
+    assert_eq!(fs::read_to_string(claude(&rig)).unwrap(), "{ nope");
+    rig.system.answer("systemctl --user enable", 0, "");
+    sync(&rig);
+    assert_eq!(
+        rig.store().meta_get("installed_schedule").unwrap(),
+        Some(format!("{VERSION} {EXE}"))
+    );
+}
+
+#[test]
+fn where_systemd_does_not_answer_the_crontab_is_not_a_second_schedule() {
+    let rig = set_up();
+    installed_by(&rig, "0.0.9");
+    rig.system.answer("systemctl --user", 1, "");
+    sync(&rig);
+    assert!(rig.system.tool_calls("crontab").is_empty());
+    assert!(timer(&rig).exists());
+}
+
+#[test]
+fn on_macos_the_running_agent_is_never_unloaded_by_its_own_sync() {
+    let mut rig = Rig::new();
+    rig.system.platform = Platform::MacOs;
+    authorize(&rig);
+    fs::create_dir_all(rig.dir.path().join(".claude")).unwrap();
+    assert_eq!(rig.run(&["setup"]).code, 0);
+    let plist = rig
+        .dir
+        .path()
+        .join("Library/LaunchAgents/com.spendbranch.sync.plist");
+    let before = fs::read(&plist).unwrap();
+    fs::remove_file(&plist).unwrap();
+    rig.system.ran.borrow_mut().clear();
+    // Already loaded: `load` fails, and that is fine.
+    rig.system.answer("launchctl load", 1, "");
+    sync(&rig);
+    assert_eq!(fs::read(&plist).unwrap(), before);
+    let calls = rig.system.tool_calls("launchctl");
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0][0], "load");
+}
+
+#[test]
+fn on_windows_a_task_that_is_gone_is_created_again() {
+    let mut rig = Rig::new();
+    rig.system.platform = Platform::Windows;
+    authorize(&rig);
+    fs::create_dir_all(rig.dir.path().join(".claude")).unwrap();
+    assert_eq!(rig.run(&["setup"]).code, 0);
+    for (there, created) in [(0, false), (1, true)] {
+        rig.system.ran.borrow_mut().clear();
+        rig.system.answer("schtasks /Query", there, "");
+        sync(&rig);
+        let calls = rig.system.tool_calls("schtasks");
+        assert_eq!(
+            calls.iter().any(|c| c[0] == "/Create"),
+            created,
+            "{calls:?}"
+        );
+    }
+}

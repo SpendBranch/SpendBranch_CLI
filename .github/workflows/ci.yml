@@ -87,6 +87,9 @@ jobs:
       - name: install.sh
         if: runner.os == 'macOS'
         run: cargo build --locked && sh .github/scripts/installer-test.sh target/debug/spendbranch ${{ matrix.name }}
+      - name: npx spendbranch
+        if: runner.os == 'macOS'
+        run: node .github/scripts/npm-test.mjs target/debug/spendbranch ${{ matrix.name }}
       # The performance budget on the release build (tests/perf.rs): the hook under 200 ms, a
       # sync with nothing new under 300 ms, a first sync under 30 MB (Linux) and the read speed.
       - name: Performance budget
@@ -100,6 +103,17 @@ jobs:
           size=$(wc -c < "$bin")
           echo "release binary: $size bytes"
           test "$size" -lt 10000000
+      # Built without a default server, setup says which command connects instead of failing dry.
+      # Only a release build has no default: the tests run on a debug one.
+      - name: Without a server, setup says what to run
+        shell: bash
+        run: |
+          bin="target/release/spendbranch${{ runner.os == 'Windows' && '.exe' || '' }}"
+          code=0
+          out=$(SPENDBRANCH_HOME="$RUNNER_TEMP/no-server" SPENDBRANCH_KEY_STORE=file "$bin" setup) || code=$?
+          echo "$out"
+          test "$code" = 2
+          grep -qF 'spendbranch setup --server https://' <<< "$out"
 
   # Apple silicon runs on main and before a release, not on pull requests: GitHub often cannot
   # hand out that runner and cancels the job after 15 minutes. The code only differs by system,
@@ -159,6 +173,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: .\.github\scripts\installer-test.ps1 -Package "$env:RUNNER_TEMP\pkg"
+      # The npm package, packed and run as `npx spendbranch` (nothing is published here).
+      - name: npx spendbranch
+        shell: bash
+        run: node .github/scripts/npm-test.mjs "target/debug/spendbranch${{ runner.os == 'Windows' && '.exe' || '' }}" ${{ matrix.name }}
       - name: PSScriptAnalyzer
         if: runner.os == 'Windows'
         shell: pwsh

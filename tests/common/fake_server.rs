@@ -35,13 +35,29 @@ pub struct Seen {
 
 pub struct Device {
     key: VerifyingKey,
+    /// The key the last change took out.
+    previous: Option<VerifyingKey>,
     pub active: bool,
     pub revoked_reason: Option<String>,
     installation_id: String,
 }
 
+/// How `POST /api/cli/v1/key` behaves, and what it did.
+#[derive(Default)]
+pub struct Keys {
+    /// Every key this route made the device's, in order.
+    pub taken: Vec<String>,
+    /// Refuse the next calls with these, changing nothing: (status, code).
+    pub fail_next: VecDeque<(u16, String)>,
+    /// Change the key, and answer 503: the answer was lost on the way.
+    pub lose_next_answer: bool,
+    /// Requests signed with a key already taken out. The CLI must never send one.
+    pub old_key_used: usize,
+}
+
 #[derive(Default)]
 pub struct State {
+    pub keys: Keys,
     pub devices: HashMap<String, Device>,
     /// (device, nonce): what the nonce check remembers.
     nonces: Vec<(String, String)>,
@@ -141,6 +157,8 @@ pub struct Script {
     /// What `status` says about the device, instead of the real fingerprint and expiry.
     pub fingerprint: Option<String>,
     pub device_expires_at: Option<String>,
+    /// The `cli` part of the status answer; `None` leaves it out, like an older server.
+    pub cli: Option<serde_json::Value>,
 }
 
 pub struct FakeServer {
@@ -179,6 +197,7 @@ impl FakeServer {
         let state = Arc::new(Mutex::new(State {
             base: format!("http://127.0.0.1:{}", addr.port()),
             organization_name: "Acme Inc.".into(),
+            keys: Keys::default(),
             ..State::default()
         }));
         let stop = Arc::new(AtomicBool::new(false));
@@ -218,6 +237,7 @@ impl FakeServer {
             id.into(),
             Device {
                 key: VerifyingKey::from_bytes(&bytes).unwrap(),
+                previous: None,
                 active: true,
                 revoked_reason: None,
                 installation_id: String::new(),
@@ -341,9 +361,13 @@ fn route(s: &mut State, req: Seen) -> Reply {
     match (req.method.as_str(), req.path.as_str()) {
         ("POST", "/api/cli/v1/device-codes") => start_pairing(s, &req.body),
         ("POST", "/api/cli/v1/tokens") => poll(s, &req.body),
+        ("GET", "/api/cli/v1/status") if s.status_down => error(503, "UNAVAILABLE"),
         ("GET", "/api/cli/v1/status") => match authenticate(s, &req) {
-            Ok(_) if s.status_down => error(503, "UNAVAILABLE"),
             Ok(id) => status(s, &id),
+            Err(reply) => reply,
+        },
+        ("POST", "/api/cli/v1/key") => match authenticate(s, &req) {
+            Ok(id) => change_key(s, &id, &req.body),
             Err(reply) => reply,
         },
         ("POST", "/api/cli/v1/logout") => match authenticate(s, &req) {
@@ -377,6 +401,35 @@ fn route(s: &mut State, req: Seen) -> Reply {
         ("GET", "/huge") => (200, vec![], vec![b'x'; 2 * 1024 * 1024]),
         _ => error(404, "NOT_FOUND"),
     }
+}
+
+/// The device's new key counts at once; asking again for the key it already has changes nothing.
+fn change_key(s: &mut State, id: &str, body: &[u8]) -> Reply {
+    if let Some((status, code)) = s.keys.fail_next.pop_front() {
+        return error(status, &code);
+    }
+    let body: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+    let new = body["publicKey"]
+        .as_str()
+        .and_then(|k| B64.decode(k).ok())
+        .and_then(|k| <[u8; 32]>::try_from(k).ok())
+        .and_then(|k| VerifyingKey::from_bytes(&k).ok());
+    let (Some(new), Some(1)) = (new, body.as_object().map(serde_json::Map::len)) else {
+        return error(400, "VALIDATION_FAILED");
+    };
+    let device = s.devices.get_mut(id).unwrap();
+    if device.key != new {
+        device.previous = Some(device.key);
+        device.key = new;
+        s.keys.taken.push(B64.encode(new.as_bytes()));
+    }
+    if std::mem::take(&mut s.keys.lose_next_answer) {
+        return error(503, "UNAVAILABLE");
+    }
+    json(
+        200,
+        serde_json::json!({"expiresAt": "2099-06-01T00:00:00Z"}),
+    )
 }
 
 fn start_pairing(s: &mut State, body: &[u8]) -> Reply {
@@ -457,7 +510,7 @@ fn poll(s: &mut State, body: &[u8]) -> Reply {
             200,
             serde_json::json!({
                 "status": "approved", "deviceId": id,
-                "expiresAt": "2027-02-08T00:00:00Z",
+                "expiresAt": "2099-01-01T00:00:00Z",
                 "organizationId": s.script.organization_id.clone().unwrap_or("org_1".into()),
                 "organizationName": s.script.organization_name.clone().unwrap_or(s.organization_name.clone())
             }),
@@ -484,6 +537,7 @@ fn approve_pending(s: &mut State, id: &str) {
         id.to_owned(),
         Device {
             key,
+            previous: None,
             active: true,
             revoked_reason: None,
             installation_id,
@@ -506,22 +560,24 @@ fn status(s: &State, id: &str) -> Reply {
         &hex[8..12],
         &hex[12..16]
     );
-    json(
-        200,
-        serde_json::json!({
+    let mut answer = serde_json::json!({
             "organizationName": s.organization_name,
             "memberName": "Jane Doe",
             "device": {
                 "label": "test-laptop",
                 "keyFingerprint": s.script.fingerprint.clone().unwrap_or(fingerprint),
                 "createdAt": "2026-11-12T10:00:00Z",
-                "expiresAt": s.script.device_expires_at.clone().unwrap_or("2027-02-08T00:00:00Z".into())
+                "expiresAt": s.script.device_expires_at.clone().unwrap_or("2099-01-01T00:00:00Z".into())
             },
             "sources": s.sources,
             "collection": if s.collection.is_empty() { collection(s) } else { s.collection.clone() },
-            "usage": { "month": "2026-11-01", "sessions": 2, "unpriced": 1, "estimatedNanoUsd": "200000" }
-        }),
-    )
+            "usage": { "month": "2026-11-01", "sessions": 2, "unpriced": 1, "estimatedNanoUsd": "200000",
+                       "today": { "day": "2026-11-12", "sessions": 1, "unpriced": 0, "estimatedNanoUsd": "100000" } }
+    });
+    if let Some(cli) = &s.script.cli {
+        answer["cli"] = cli.clone();
+    }
+    json(200, answer)
 }
 
 /// The checks of the spec, in its order. Returns the device id or the reply to send.
@@ -546,17 +602,18 @@ fn authenticate(s: &mut State, req: &Seen) -> Result<String, Reply> {
         hash.push_str(&format!("{b:02x}"));
     }
     let text = format!("sb-v1\n{}\n{}\n{ts}\n{nonce}\n{hash}", req.method, req.path);
-    let valid = B64
+    let signature = B64
         .decode(sig)
         .ok()
         .and_then(|b| <[u8; 64]>::try_from(b).ok())
-        .is_some_and(|b| {
-            device
-                .key
-                .verify_strict(text.as_bytes(), &Signature::from_bytes(&b))
-                .is_ok()
-        });
-    if !valid {
+        .map(|b| Signature::from_bytes(&b));
+    let signed_by = |key: &VerifyingKey| {
+        signature.is_some_and(|sig| key.verify_strict(text.as_bytes(), &sig).is_ok())
+    };
+    if !signed_by(&device.key) {
+        if device.previous.is_some_and(|key| signed_by(&key)) {
+            s.keys.old_key_used += 1;
+        }
         return Err(unauth());
     }
     // 3. the timestamp is within 5 minutes of the server's clock (no revocation)

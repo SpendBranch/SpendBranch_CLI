@@ -92,7 +92,8 @@ fn login_status_and_logout_work_end_to_end() {
         "Member         Jane Doe",
         "Device         [ok] test-laptop · valid to ",
         "Server         [ok] http://",
-        "Estimated      at least US$ 0.0002 in 2026-11, 1 of 2 sessions unpriced",
+        "Estimated      US$ 0.0001 today, 1 session",
+        "               at least US$ 0.0002 in 2026-11, 1 of 2 sessions unpriced",
         "Claude Code    [-] off       [!] no hook   [ok] authorized",
         "Upload         0 waiting",
     ] {
@@ -191,7 +192,7 @@ fn a_person_who_does_not_confirm_the_organization_leaves_nothing_behind() {
 
 #[test]
 fn the_confirmation_names_the_member_the_device_is_paired_to_before_asking() {
-    // RED-04: whoever approved the code may not be the person at this keyboard.
+    // Whoever approved the code may not be the person at this keyboard.
     let rig = Rig::new();
     let out = rig.run_with(&["login"], "n\n", false, &[]);
     let member = out.text.find("Member: Jane Doe").expect(&out.text);
@@ -360,14 +361,15 @@ fn a_server_that_cannot_be_reached_is_one_clear_message() {
 fn on_a_terminal_login_shows_the_code_and_turns_until_the_approval() {
     let rig = Rig::new();
     authorize(&rig);
+    std::fs::create_dir_all(rig.dir.path().join(".claude")).unwrap();
     let out = rig.run_with(&["login"], "y\n", true, &[("SPENDBRANCH_NO_BROWSER", "1")]);
     assert_eq!(out.code, 0, "{}", out.text);
     let screen = on_screen(&out.text);
     // The code in its rounded pill.
     for line in [
-        "  ╭───────────╮",
-        "  │ BCDF-GHJK │  type it on the page · expires in 10 min",
-        "  ╰───────────╯",
+        "│     ╭───────────╮",
+        "│     │ BCDF-GHJK │  type it on the page · expires in 10 min",
+        "│     ╰───────────╯",
     ] {
         assert!(screen.iter().any(|l| l == line), "{line}\n{screen:#?}");
     }
@@ -378,7 +380,7 @@ fn on_a_terminal_login_shows_the_code_and_turns_until_the_approval() {
         assert!(out.text.contains(&line), "{left}");
     }
     assert!(
-        screen.iter().any(|l| l == "Organization: Acme Inc."),
+        screen.iter().any(|l| l == "│   Organization: Acme Inc."),
         "{screen:#?}"
     );
     assert!(!screen.iter().any(|l| l.contains("Waiting")), "{screen:#?}");
@@ -394,7 +396,7 @@ fn the_browser_opens_only_on_a_terminal_and_when_not_switched_off() {
     );
     let rig = Rig::new();
     let off = rig.run_with(&["login"], "y\n", true, &[("SPENDBRANCH_NO_BROWSER", "1")]);
-    assert!(off.opened.is_empty() && off.code == 0);
+    assert!(off.opened.is_empty() && rig.store().is_connected().unwrap());
     let rig = Rig::new();
     assert!(
         rig.run_with(&["login"], "y\n", false, &[])
@@ -829,7 +831,7 @@ fn status_says_when_an_agent_that_is_on_was_authorized_for_something_else() {
 
 #[test]
 fn status_does_not_send_to_sync_for_an_agent_it_cannot_read() {
-    let rig = Rig::ready(); // both on, never read
+    let rig = Rig::ready(); // both on
     let told = || {
         let text = rig.run(&["status"]).text;
         ["Claude Code", "Codex"]
@@ -843,6 +845,14 @@ fn status_does_not_send_to_sync_for_an_agent_it_cannot_read() {
             }
         });
     };
+    assert_eq!(told(), [false, false], "not read yet is not late");
+    let late = spendbranch::contract::Iso::from_millis(rig::now_ms() - 25 * 3_600_000).unwrap();
+    for source in [Source::ClaudeCode, Source::Codex] {
+        let outcome = spendbranch::sources::outcome::ReadOutcome::empty(source, late);
+        rig.store()
+            .commit_read(&outcome, Default::default())
+            .unwrap();
+    }
     assert_eq!(told(), [true, true]);
     rig.server.configure(|s| {
         s.sources[0]["parserVersion"] = json!("claude-code/v2");
@@ -1006,7 +1016,7 @@ fn on_windows_a_key_file_already_outside_the_profile_stops_sync_and_status_befor
         assert!(
             out.text.contains("outside your user profile")
                 && out.text.contains("SPENDBRANCH_HOME")
-                && out.text.contains("spendbranch login"),
+                && out.text.contains("spendbranch setup"),
             "{command:?}: {}",
             out.text
         );

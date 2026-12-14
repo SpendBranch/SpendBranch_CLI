@@ -1,11 +1,12 @@
 [package]
 name = "spendbranch"
-version = "0.2.0-rc.2"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.89" # File::try_lock (stable in 1.89)
 description = "SpendBranch CLI: collects only authorized AI agent session metadata"
 publish = false
 license-file = "LICENSE"
+default-run = "spendbranch"
 # Test binaries are listed below: one for all integration tests (tests/integration.rs), and one
 # each for the tests that need a process of their own (a global allocation counter, timings).
 autotests = false
@@ -13,6 +14,11 @@ autotests = false
 [[bin]]
 name = "spendbranch"
 path = "src/main.rs"
+
+# The schedule's way in on Windows, with no window. It builds everywhere and does nothing elsewhere.
+[[bin]]
+name = "spendbranchw"
+path = "src/bin/spendbranchw.rs"
 
 [[test]]
 name = "integration"

@@ -82,7 +82,7 @@ fn path_label(ctx: &Ctx) -> &'static str {
 }
 
 /// A path for the screen: `~` for the home folder.
-fn shown(ctx: &Ctx, path: &str) -> String {
+pub(super) fn shown(ctx: &Ctx, path: &str) -> String {
     let home = if ctx.system.platform() == Platform::Windows {
         (ctx.env)("USERPROFILE")
     } else {

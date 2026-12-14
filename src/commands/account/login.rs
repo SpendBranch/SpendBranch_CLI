@@ -1,16 +1,20 @@
 //! `login`: pair this device with the person's organization.
-use super::super::{Ctx, Result, captured, confirm, redraw, say, wipe};
+use super::super::{Ctx, Result, captured, confirm_typed, redraw, say, wipe};
+use super::renew::forget_next;
 use super::status::local_status;
-use super::{Account, Connection, failure, fetch_status, now, open, raw_status, revoke};
+use super::{
+    Account, Connection, Loaded, failure, fetch_status, load, now, open, raw_status, revoke,
+};
 use crate::api::{
     ApiFailure, PairingStarted, PollOutcome, PollToken, Polled, ServerUrl, StartPairing,
 };
-use crate::auth::{DeviceId, DeviceKey};
+use crate::auth::DeviceKey;
 use crate::cli::{VERSION, messages as m, render, screen};
 use crate::infra::{
     http::Client,
     keys::{self, Backend, Slot},
     lock,
+    store::Store,
 };
 use std::time::Duration;
 /// The longest the polling interval grows to after repeated `slow_down` answers.
@@ -27,8 +31,34 @@ enum Paired {
     Stopped(i32),
 }
 
+/// The last server that handed out a code: an approval that did not happen must not make the
+/// person type the address again.
+const LAST_SERVER: &str = "last_server";
+
 pub fn login(ctx: &mut Ctx, server: Option<String>) -> Result<i32> {
     login_with(ctx, server, true)
+}
+
+/// Where to connect: the address asked for, the last one that answered, the one this device was
+/// connected to, the build's own. `None` when nobody ever said.
+pub(in crate::commands) fn server_address(
+    ctx: &Ctx,
+    store: &Store,
+    asked: Option<String>,
+) -> Result<Option<String>> {
+    if let Some(text) = asked.or_else(|| (ctx.env)("SPENDBRANCH_SERVER").filter(|s| !s.is_empty()))
+    {
+        return Ok(Some(text));
+    }
+    for key in [LAST_SERVER, "server"] {
+        if let Some(text) = store.meta_get(key)? {
+            return Ok(Some(text));
+        }
+    }
+    Ok(
+        crate::api::default_server(cfg!(debug_assertions), crate::api::RELEASE_SERVER)
+            .map(Into::into),
+    )
 }
 
 /// `show_status`: end with the status screen (`setup` shows its own steps instead).
@@ -37,20 +67,14 @@ pub(in crate::commands) fn login_with(
     server: Option<String>,
     show_status: bool,
 ) -> Result<i32> {
-    let Some(text) = server
-        .or_else(|| (ctx.env)("SPENDBRANCH_SERVER").filter(|s| !s.is_empty()))
-        .or_else(|| {
-            crate::api::default_server(cfg!(debug_assertions), crate::api::RELEASE_SERVER)
-                .map(Into::into)
-        })
-    else {
+    let mut account = open(ctx)?;
+    let Some(text) = server_address(ctx, &account.store, server)? else {
         return say(ctx, m::NO_SERVER, 2);
     };
     let server = match ServerUrl::parse(&text) {
         Ok(s) => s,
         Err(e) => return say(ctx, &format!("{}: {e}", m::INVALID_SERVER), 2),
     };
-    let mut account = open(ctx)?;
     // The new key waits in its own slot: a login that fails leaves the working key alone.
     let key = keys::generate()?;
     match account.keys.save(Slot::Pending, &key) {
@@ -71,8 +95,7 @@ fn connect(
     key: &DeviceKey,
     show: bool,
 ) -> Result<i32> {
-    let installation_id = account.store.installation_id()?;
-    let approval = match pair(ctx, server, key, &installation_id)? {
+    let approval = match pair(ctx, server, key, &account.store)? {
         Paired::Approved(a) => a,
         Paired::Stopped(code) => return Ok(code),
     };
@@ -103,6 +126,9 @@ fn connect(
         account.store.discard_buffer()?;
         account.store.disable_all_sources()?;
         say(ctx, m::BUFFER_DISCARDED, 0)?;
+        if show {
+            say(ctx, m::ENABLE_AGAIN, 0)?;
+        }
     }
     save(ctx, account, server, key, &approval)?;
     if show {
@@ -119,7 +145,7 @@ fn confirmed(ctx: &mut Ctx, organization: &str, member: Option<&str>) -> Result<
         Some(member) => writeln!(ctx.out, "Member: {member}")?,
         None => writeln!(ctx.out, "{}", m::MEMBER_UNKNOWN)?,
     }
-    confirm(ctx, &m::confirm_organization(organization))
+    confirm_typed(ctx, &m::confirm_organization(organization))
 }
 
 fn wait_for_lock(ctx: &mut Ctx, dir: &std::path::Path) -> Result<Option<lock::SyncLock>> {
@@ -147,22 +173,15 @@ fn leave_previous(
         account.store.meta_get("org_id")?,
         account.store.meta_get("server")?,
     );
-    if let Some(old) = old_device.filter(|d| *d != approval.device_id.as_str()) {
-        let previous = old_server
-            .as_deref()
-            .and_then(|s| ServerUrl::parse(s).ok())
-            .zip(DeviceId::new(&old))
-            .zip(account.keys.load(Slot::Active).ok().flatten())
-            .map(|((server, device), key)| Connection {
-                server,
-                device,
-                key,
-            });
+    if old_device.is_some_and(|d| d != approval.device_id.as_str()) {
         // "Already revoked" is fine: the server replaces the old device when the new one is approved.
-        let gone = previous.is_some_and(|p| match revoke(&p) {
-            Ok(()) => true,
-            Err(f) => f.code == "UNAUTHENTICATED",
-        });
+        let gone = match load(account)? {
+            Loaded::Ready(previous) => match revoke(&previous) {
+                Ok(()) => true,
+                Err(f) => f.code == "UNAUTHENTICATED",
+            },
+            _ => false,
+        };
         if !gone {
             say(ctx, m::OLD_DEVICE_NOT_REVOKED, 0)?;
         }
@@ -180,11 +199,14 @@ fn save(
     key: &DeviceKey,
     approval: &crate::api::Approval,
 ) -> Result<()> {
+    // Of the device before.
+    forget_next(account)?;
     account.keys.save(Slot::Active, key)?;
     let store = &account.store;
-    store.meta_set("device_id", approval.device_id.as_str())?;
-    store.meta_set("server", &server.base())?;
+    // Before the device: a relay that is running must never see the new one under the old name.
     store.meta_set("org_id", &approval.organization_id)?;
+    store.meta_set("server", &server.base())?;
+    store.meta_set("device_id", approval.device_id.as_str())?;
     store.meta_set("org_name", &approval.organization_name)?;
     store.meta_set("expires_at", &approval.expires_at.to_string())?;
     store.forget_grants()?;
@@ -228,12 +250,8 @@ enum Step {
     Done(Paired),
 }
 
-fn pair(
-    ctx: &mut Ctx,
-    server: &ServerUrl,
-    key: &DeviceKey,
-    installation_id: &str,
-) -> Result<Paired> {
+fn pair(ctx: &mut Ctx, server: &ServerUrl, key: &DeviceKey, store: &Store) -> Result<Paired> {
+    let installation_id = &store.installation_id()?;
     let client = Client::new(server.clone(), VERSION);
     let start = StartPairing {
         installation_id,
@@ -247,6 +265,7 @@ fn pair(
     let Some(started) = started.checked(server) else {
         return Ok(Paired::Stopped(say(ctx, m::LOGIN_BAD_PAIRING, 1)?));
     };
+    store.meta_set(LAST_SERVER, &server.base())?;
     writeln!(
         ctx.out,
         "{}",

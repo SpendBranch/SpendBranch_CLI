@@ -1,6 +1,7 @@
 //! The `status` answer, validated and cut down to what is shown.
 use super::pairing::printable;
 use crate::contract::Iso;
+use crate::update::Version;
 use serde::Deserialize;
 
 /// Where the API is when no address is given. A development build: the local origin. A release:
@@ -26,15 +27,29 @@ pub struct CliStatus {
     device: RawDevice,
     sources: Vec<RawSource>,
     collection: Vec<RawCollection>,
-    /// Absent from a server older than D-29.10: the status shows no estimate then.
+    /// Absent from an older server: the status shows no estimate then.
     #[serde(default)]
     usage: Option<RawUsage>,
+    /// About the CLI itself. Anything that is not what is expected counts as absent: news of a
+    /// version must never cost the person their status.
+    #[serde(default)]
+    cli: serde_json::Value,
 }
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawUsage {
     month: String,
+    #[serde(flatten)]
+    sum: RawSum,
+    /// Absent from an older server. Read on its own: a bad one leaves the month standing.
+    #[serde(default)]
+    today: serde_json::Value,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawSum {
     sessions: i64,
     unpriced: i64,
     /// Decimal text: the API sends nano-USD as a string, since a sum can pass 2^53.
@@ -120,12 +135,20 @@ pub struct CollectionView {
     pub open_gaps: Vec<GapView>,
 }
 
-/// This device's sessions this month, as the API estimated them (D-29.10). The sum leaves out the
-/// sessions without a price (`unpriced`), so it is a floor when `unpriced > 0`.
+/// This device's sessions this month and today, as the API estimated them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UsageView {
     /// `2026-11-01`.
     pub month: String,
+    pub sum: UsageSum,
+    /// The part of it that ended today, in the organization's time zone, when the server says.
+    pub today: Option<UsageSum>,
+}
+
+/// The sum leaves out the sessions without a price (`unpriced`), so it is a floor when
+/// `unpriced > 0`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UsageSum {
     pub sessions: u32,
     pub unpriced: u32,
     pub estimated_nano_usd: u64,
@@ -140,6 +163,8 @@ pub struct StatusView {
     pub sources: Vec<SourceView>,
     pub collection: Vec<CollectionView>,
     pub usage: Option<UsageView>,
+    /// The newest CLI there is, when the server says.
+    pub latest_version: Option<Version>,
 }
 
 const MAX_LISTED: usize = 8;
@@ -243,16 +268,28 @@ fn usage_view(u: RawUsage) -> Option<UsageView> {
                 b.is_ascii_digit()
             }
         });
-    let sessions = u32::try_from(u.sessions).ok()?;
-    let unpriced = u32::try_from(u.unpriced).ok()?;
-    if !month_ok || unpriced > sessions {
+    if !month_ok {
         return None;
     }
     Some(UsageView {
         month: u.month,
+        sum: usage_sum(&u.sum)?,
+        today: serde_json::from_value::<RawSum>(u.today)
+            .ok()
+            .and_then(|today| usage_sum(&today)),
+    })
+}
+
+fn usage_sum(s: &RawSum) -> Option<UsageSum> {
+    let sessions = u32::try_from(s.sessions).ok()?;
+    let unpriced = u32::try_from(s.unpriced).ok()?;
+    if unpriced > sessions {
+        return None;
+    }
+    Some(UsageSum {
         sessions,
         unpriced,
-        estimated_nano_usd: decimal(&u.estimated_nano_usd)?,
+        estimated_nano_usd: decimal(&s.estimated_nano_usd)?,
     })
 }
 
@@ -301,6 +338,7 @@ impl CliStatus {
             sources,
             collection,
             usage,
+            latest_version: self.cli["latestVersion"].as_str().and_then(Version::parse),
         })
     }
 }

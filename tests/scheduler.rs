@@ -122,6 +122,23 @@ fn without_systemd_the_crontab_gets_our_lines_and_the_others_stay() {
 }
 
 #[test]
+fn a_crontab_that_cannot_be_read_is_never_replaced() {
+    for (said, empty) in [
+        ("no crontab for me", true),
+        ("crontab: can't open 'me': No such file or directory", true),
+        ("cannot access the spool: Permission denied", false),
+    ] {
+        let rig = Rig::new();
+        rig.system.answer("systemctl --user", 1, "");
+        rig.system.answer("crontab -l", 1, said);
+        let installed = rig.install_schedule(Platform::Linux, &[]);
+        assert_eq!(installed.is_ok(), empty, "{said}: {installed:?}");
+        let written = rig.system.tool_calls("crontab").iter().any(|a| a == &["-"]);
+        assert_eq!(written, empty, "{said}");
+    }
+}
+
+#[test]
 fn with_neither_systemd_nor_cron_it_says_so() {
     let rig = Rig::new();
     rig.system
@@ -170,27 +187,162 @@ fn macos_gets_a_launch_agent_that_runs_at_load_and_every_half_hour() {
 }
 
 #[test]
-fn windows_gets_two_tasks_one_every_half_hour_and_one_at_logon() {
+fn windows_gets_one_task_of_this_user_every_half_hour_and_at_logon() {
     let rig = Rig::new();
+    let home = rig.dir.path().to_str().unwrap();
     assert_eq!(
-        rig.install_schedule(Platform::Windows, &[]),
+        rig.install_schedule(Platform::Windows, &[("SPENDBRANCH_HOME", home)]),
         Ok(Method::TaskScheduler)
     );
-    let calls = rig.system.tool_calls("schtasks");
-    assert_eq!(calls.len(), 2);
-    let all = calls.iter().map(|c| c.join(" ")).collect::<Vec<_>>();
+    let calls = rig.system.ran.borrow();
+    let (_, args, task) = calls
+        .iter()
+        .find(|(p, a, _)| p == "schtasks" && a[0] == "/Create")
+        .unwrap();
+    assert_eq!(args[..3], ["/Create", "/TN", "SpendBranchSync"]);
+    assert_eq!(args.last().unwrap(), "/F");
+    let task = task.as_deref().unwrap();
+    let user = format!("<UserId>{}</UserId>", rig::SID);
+    // A logon trigger for everyone needs an administrator; one for this user does not.
     assert!(
-        all[0].contains(
-            "/TN SpendBranchSync /TR \"/opt/spend branch/spendbranch\" sync /SC MINUTE /MO 30 /F"
-        ),
-        "{}",
-        all[0]
+        task.contains(&format!("<LogonTrigger>{user}</LogonTrigger>")),
+        "{task}"
+    );
+    assert!(task.contains(&format!("<Principal>{user}")), "{task}");
+    assert!(task.contains("<Interval>PT30M</Interval>"), "{task}");
+    assert!(
+        task.contains("<Command>/opt/spend branch/spendbranch</Command>"),
+        "{task}"
+    );
+    assert!(task.contains("<Arguments>sync</Arguments>"), "{task}");
+    // A laptop on battery syncs too.
+    assert!(
+        task.contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"),
+        "{task}"
+    );
+    // The definition is not left behind, and the second task of older versions goes away.
+    assert!(!std::path::Path::new(&args[4]).exists());
+    assert!(
+        calls
+            .iter()
+            .any(|(p, a, _)| p == "schtasks"
+                && a == &["/Delete", "/TN", "SpendBranchSyncLogon", "/F"])
+    );
+}
+
+#[test]
+fn on_windows_the_task_runs_the_program_without_a_window_when_it_is_there() {
+    let rig = Rig::new();
+    let home = rig.dir.path().to_str().unwrap();
+    let env = rig.env_of(&[("SPENDBRANCH_HOME", home)]);
+    let exe = rig.dir.path().join("spendbranch.exe");
+    let helper = rig.dir.path().join("spendbranchw.exe");
+    for there in [false, true] {
+        if there {
+            fs::write(&helper, "").unwrap();
+        }
+        scheduler::install(
+            &rig.system,
+            &|k| env.get(k).cloned(),
+            Platform::Windows,
+            exe.to_str().unwrap(),
+        )
+        .unwrap();
+        let calls = rig.system.ran.borrow();
+        let (_, _, task) = calls.iter().rfind(|(_, a, _)| a[0] == "/Create").unwrap();
+        let runs = if there { &helper } else { &exe };
+        let line = format!("<Command>{}</Command>", runs.display());
+        assert!(task.as_deref().unwrap().contains(&line), "{task:?}");
+    }
+}
+
+#[test]
+fn the_program_without_a_window_is_next_to_the_other() {
+    use spendbranch::scheduler::windows_helper;
+    for (exe, helper) in [
+        (r"C:\a b\spendbranch.exe", r"C:\a b\spendbranchw.exe"),
+        ("C:/a/other.exe", "C:/a/spendbranchw.exe"),
+        ("spendbranch.exe", "spendbranchw.exe"),
+    ] {
+        assert_eq!(windows_helper(exe), helper);
+    }
+}
+
+#[test]
+fn on_windows_a_refused_task_or_an_unknown_user_is_an_error() {
+    let rig = Rig::new();
+    rig.system.answer("schtasks /Create", 1, "");
+    let home = rig.dir.path().to_str().unwrap();
+    let why = rig
+        .install_schedule(Platform::Windows, &[("SPENDBRANCH_HOME", home)])
+        .unwrap_err();
+    assert!(why.contains("schtasks"), "{why}");
+    let rig = Rig::new();
+    rig.system.answer("whoami /user", 0, "nothing useful");
+    let why = rig.install_schedule(Platform::Windows, &[]).unwrap_err();
+    assert!(why.contains("whoami"), "{why}");
+    assert!(rig.system.tool_calls("schtasks").is_empty());
+}
+
+#[test]
+fn a_path_with_xml_characters_stays_text_in_the_task() {
+    let task = spendbranch::scheduler::windows_task(
+        &spendbranch::scheduler::Job {
+            exe: r"C:\a & <b>\spendbranch.exe",
+            home: None,
+        },
+        rig::SID,
+        "2026-01-01T00:00:00Z",
     );
     assert!(
-        all[1].contains("/TN SpendBranchSyncLogon") && all[1].contains("/SC ONLOGON"),
-        "{}",
-        all[1]
+        task.contains(r"<Command>C:\a &amp; &lt;b&gt;\spendbranch.exe</Command>"),
+        "{task}"
     );
+}
+
+/// On Windows, without an administrator: the real Task Scheduler takes the task and gives it
+/// back. Touches the real tasks (briefly), so it only runs when asked:
+/// `cargo test --test integration -- --ignored real_task_scheduler`.
+#[cfg(windows)]
+#[test]
+#[ignore = "installs a real scheduled task for a moment"]
+fn real_task_scheduler_takes_the_task_without_an_administrator() {
+    use spendbranch::infra::system::{Real, System};
+    struct Cleanup(String);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let env = |k: &str| (k == "SPENDBRANCH_HOME").then(|| self.0.clone());
+            let _ = scheduler::remove(&Real, &env, Platform::Windows);
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().to_str().unwrap().to_owned();
+    let env = |k: &str| (k == "SPENDBRANCH_HOME").then(|| home.clone());
+    assert!(
+        !scheduler::installed(&Real, &env, Platform::Windows),
+        "this machine has the real schedule: not touching it"
+    );
+    let _cleanup = Cleanup(home.clone());
+    let exe = r"C:\Windows\System32\whoami.exe";
+    for _ in 0..2 {
+        assert_eq!(
+            scheduler::install(&Real, &env, Platform::Windows, exe),
+            Ok(Method::TaskScheduler)
+        );
+    }
+    assert!(scheduler::installed(&Real, &env, Platform::Windows));
+    let said = Real
+        .run(
+            "schtasks",
+            &["/Query", "/TN", "SpendBranchSync", "/XML"],
+            None,
+        )
+        .unwrap()
+        .stdout;
+    assert!(said.contains(exe) && said.contains("PT30M"), "{said}");
+    assert!(said.contains("<LogonTrigger>"), "{said}");
+    assert_eq!(scheduler::remove(&Real, &env, Platform::Windows), Ok(true));
+    assert!(!scheduler::installed(&Real, &env, Platform::Windows));
 }
 
 #[test]

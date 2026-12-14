@@ -5,7 +5,9 @@
 pub const INTERVAL_MIN: u32 = 30;
 pub const SYSTEMD_UNIT: &str = "spendbranch-sync";
 pub const LAUNCHD_LABEL: &str = "com.spendbranch.sync";
-pub const WINDOWS_TASKS: [&str; 2] = ["SpendBranchSync", "SpendBranchSyncLogon"];
+pub const WINDOWS_TASK: &str = "SpendBranchSync";
+/// A second task that versions before 0.3.0 made: only ever removed.
+pub const WINDOWS_OLD_TASK: &str = "SpendBranchSyncLogon";
 /// Marks the crontab lines that are ours, so only they are replaced or removed.
 pub const CRON_TAG: &str = "# spendbranch-sync";
 
@@ -130,24 +132,45 @@ pub fn launchd_plist(job: &Job) -> String {
     )
 }
 
-/// `schtasks /Create` arguments for the two tasks: every 30 minutes, and at logon.
-pub fn schtasks_create(job: &Job) -> [Vec<String>; 2] {
-    let run = format!("\"{}\" sync", job.exe);
-    let task = |name: &str, when: &[&str]| {
-        let mut args: Vec<String> = ["/Create", "/TN", name, "/TR"]
-            .into_iter()
-            .map(String::from)
-            .collect();
-        args.push(run.clone());
-        args.extend(when.iter().map(|s| s.to_string()));
-        args.extend(["/F".to_string()]);
-        args
-    };
-    [
-        task(
-            WINDOWS_TASKS[0],
-            &["/SC", "MINUTE", "/MO", &INTERVAL_MIN.to_string()],
-        ),
-        task(WINDOWS_TASKS[1], &["/SC", "ONLOGON"]),
-    ]
+/// The program next to `exe` that runs it without a window (src/bin/spendbranchw.rs).
+pub const WINDOWS_HELPER: &str = "spendbranchw.exe";
+
+/// Where `WINDOWS_HELPER` is for a program installed as `exe`. Text, so it reads the same on any
+/// system.
+pub fn windows_helper(exe: &str) -> String {
+    let dir = exe.rfind(['\\', '/']).map_or(0, |at| at + 1);
+    format!("{}{WINDOWS_HELPER}", &exe[..dir])
+}
+
+/// The Task Scheduler definition: every 30 minutes from `start`, and when this user (`sid`)
+/// logs on. Written as XML because `schtasks /SC ONLOGON` means any user, and that needs an
+/// administrator.
+pub fn windows_task(job: &Job, sid: &str, start: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers>
+    <TimeTrigger><Repetition><Interval>PT{INTERVAL_MIN}M</Interval></Repetition><StartBoundary>{start}</StartBoundary></TimeTrigger>
+    <LogonTrigger><UserId>{sid}</UserId></LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal><UserId>{sid}</UserId><LogonType>InteractiveToken</LogonType></Principal>
+  </Principals>
+  <Settings>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+  </Settings>
+  <Actions>
+    <Exec><Command>{}</Command><Arguments>sync</Arguments></Exec>
+  </Actions>
+</Task>
+"#,
+        xml(job.exe)
+    )
+}
+
+/// The user's SID in what `whoami /user` prints.
+pub fn sid(said: &str) -> Option<&str> {
+    said.split(['"', ',', ' ', '\r', '\n'])
+        .find(|word| word.starts_with("S-1-") && word.len() > 4)
 }

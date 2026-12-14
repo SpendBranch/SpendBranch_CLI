@@ -1,16 +1,17 @@
-//! `setup`: connect, find the agents, turn collection on, install the hooks and the schedule.
+//! `setup`: connect, find the agents, turn collection on, install the hooks and the schedule,
+//! send what is already here.
 //! Running it again changes nothing that is already right. Each step shows how it ended, with
 //! what it said nested under it.
 use super::{
     Ctx, Mark, Result,
-    account::{self, Loaded},
-    captured as quiet, hooks, projects, say, show_step,
+    account::{self, Enabled, Loaded},
+    captured as quiet, hooks, projects, repair, say, show_step, sync,
 };
 use crate::api::ServerUrl;
 use crate::cli::{messages as m, render, screen};
 use crate::contract::Source;
 use crate::env::agent_dir;
-use crate::infra::{clock, scheduler};
+use crate::infra::clock;
 use crate::sources::folders::Rule;
 use std::io::{self, Write};
 
@@ -22,6 +23,11 @@ pub(super) fn run(
     only: Option<Source>,
     relogin: bool,
 ) -> Result<i32> {
+    let account = account::open(ctx)?;
+    if account::server_address(ctx, &account.store, server.clone())?.is_none() {
+        return say(ctx, m::NO_SERVER, 2);
+    }
+    drop(account);
     // The login talks to the person (a code, a question), so its lines show as they come.
     say(ctx, &screen::step_start(ctx.style, "Connect"), 0)?;
     let code = live(ctx, |ctx| connect(ctx, server, relogin))?;
@@ -74,22 +80,35 @@ pub(super) fn run(
     // Before anything is turned on, so nothing is read ahead of the choice.
     folders(ctx)?;
 
-    let (on, said) = quiet(ctx, |ctx| {
-        let mut on = Vec::new();
+    let ((on, failed), said) = quiet(ctx, |ctx| {
+        let (mut on, mut failed) = (Vec::new(), false);
         for &source in &found {
-            if account::enable_with(ctx, source, false)? == 0 {
-                on.push(source);
+            match account::enable_with(ctx, source, false)? {
+                Enabled::On => on.push(source),
+                // The company's choice, not a problem, as long as another agent is collected.
+                Enabled::NotAuthorized => {}
+                Enabled::Failed => failed = true,
             }
         }
-        Ok(on)
+        Ok((on, failed))
     })?;
-    step(
+    let mark = match on.len() {
+        0 => Mark::Bad,
+        _ if failed => Mark::Warn,
+        _ => Mark::Ok,
+    };
+    // With no agent on there is nothing to hook, schedule or send.
+    show_step(
         ctx,
-        Mark::of(on.len(), found.len()),
+        mark,
         "Reading",
         &names(&on, &found),
         &said,
+        !on.is_empty(),
     )?;
+    if on.is_empty() {
+        return finish(ctx, false);
+    }
 
     let (hooked, said) = quiet(ctx, |ctx| {
         let mut hooked = Vec::new();
@@ -102,15 +121,13 @@ pub(super) fn run(
     })?;
     step(
         ctx,
-        Mark::of(hooked.len(), found.len()),
+        Mark::of(hooked.len(), on.len()),
         "Hooks",
-        &names(&hooked, &found),
+        &names(&hooked, &on),
         &said,
     )?;
 
-    let scheduled = hooks::exe_text(ctx)
-        .map_err(|e| e.to_string())
-        .and_then(|exe| scheduler::install(ctx.system, ctx.env, ctx.system.platform(), &exe));
+    let scheduled = repair::install_schedule(ctx);
     match &scheduled {
         Ok(method) => step(
             ctx,
@@ -127,7 +144,16 @@ pub(super) fn run(
             &m::scheduler_failed(why),
         )?,
     };
-    let all = hooked.len() == found.len() && scheduled.is_ok();
+    let (mark, detail, said) = sync::first(ctx);
+    show_step(ctx, mark, "Sync", &detail, &said, false)?;
+    finish(
+        ctx,
+        !failed && hooked.len() == on.len() && scheduled.is_ok(),
+    )
+}
+
+/// The last line: ready, or what to look at.
+fn finish(ctx: &mut Ctx, all: bool) -> Result<i32> {
     writeln!(ctx.out)?;
     let st = ctx.style;
     let (mark, text) = if all {
@@ -180,10 +206,9 @@ fn names(done: &[Source], all: &[Source]) -> String {
     parts.join(" · ")
 }
 
-/// A step's line, what it said nested under it, and the joint to the next step (the schedule
-/// is the last).
+/// A step's line, what it said nested under it, and the joint to the next step.
 fn step(ctx: &mut Ctx, mark: Mark, label: &str, detail: &str, said: &str) -> Result<()> {
-    show_step(ctx, mark, label, detail, said, label != "Schedule")
+    show_step(ctx, mark, label, detail, said, true)
 }
 
 /// Runs `f` with its output nested as it is written.
@@ -245,7 +270,6 @@ impl Write for Nested<'_> {
 fn connect(ctx: &mut Ctx, server: Option<String>, relogin: bool) -> Result<i32> {
     let explicit = server.or_else(|| (ctx.env)("SPENDBRANCH_SERVER").filter(|s| !s.is_empty()));
     let account = account::open(ctx)?;
-    let saved = account.store.meta_get("server")?;
     if !relogin {
         match account::load(&account)? {
             Loaded::Ready(c) => {
@@ -276,5 +300,5 @@ fn connect(ctx: &mut Ctx, server: Option<String>, relogin: bool) -> Result<i32> 
         }
     }
     drop(account);
-    account::login_with(ctx, explicit.or(saved), false)
+    account::login_with(ctx, explicit, false)
 }

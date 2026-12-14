@@ -24,7 +24,7 @@ pub(super) fn dropped_item(ctx: &mut Ctx, store: &Store) -> Result<()> {
 }
 
 pub(super) fn summary(ctx: &mut Ctx, tally: &Tally) -> Result<()> {
-    for line in warnings(tally) {
+    for line in not_read(tally).into_iter().chain(warnings(tally)) {
         writeln!(ctx.out, "{line}")?;
     }
     let line = if tally.accepted > 0 {
@@ -36,6 +36,15 @@ pub(super) fn summary(ctx: &mut Ctx, tally: &Tally) -> Result<()> {
     };
     writeln!(ctx.out, "{line}")?;
     Ok(())
+}
+
+/// The files this run could not read, by agent.
+pub(super) fn not_read(tally: &Tally) -> Vec<String> {
+    tally
+        .unread
+        .iter()
+        .map(|(source, n)| m::files_not_read(render::agent_name(*source), *n))
+        .collect()
 }
 
 /// What did not go: refused, held back for want of authorization, or stuck on the server.
@@ -80,7 +89,16 @@ pub(super) fn read_step(tally: &Tally) -> (Mark, String) {
         .map(|&source| {
             let name = render::agent_name(source);
             match tally.read.iter().find(|(s, _)| *s == source).map(|r| r.1) {
-                Some(Read::New(n)) => format!("{name} {n} new"),
+                Some(Read::New(n)) => {
+                    match tally.unread.iter().find(|(s, _)| *s == source).map(|u| u.1) {
+                        None => format!("{name} {n} new"),
+                        Some(files) => {
+                            mark = Mark::Warn;
+                            let s = if files == 1 { "" } else { "s" };
+                            format!("{name} {n} new, {files} file{s} not read")
+                        }
+                    }
+                }
                 Some(Read::Full) => {
                     mark = Mark::Warn;
                     format!("{name} buffer full")

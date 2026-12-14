@@ -4,9 +4,9 @@
 #
 # What it does, in order: picks the archive for this PC (x64 or ARM64), downloads it and
 # SHA256SUMS from the same GitHub release, checks the SHA-256 (nothing is installed if it
-# differs), installs spendbranch.exe into %LOCALAPPDATA%\Programs\spendbranch (no admin), adds
-# that folder to your user Path, and, in an interactive window, runs `spendbranch setup` to
-# connect this device.
+# differs), installs spendbranch.exe, and the spendbranchw.exe that runs it on a schedule without a
+# window, into %LOCALAPPDATA%\Programs\spendbranch (no admin), adds that folder to your user Path,
+# and, in an interactive window, runs `spendbranch setup` to connect this device.
 #
 # Optional settings (environment variables, e.g. $env:SPENDBRANCH_NO_SETUP = '1'):
 #   SPENDBRANCH_VERSION=1.2.3         install this version instead of the one this script is for
@@ -14,7 +14,7 @@
 #   SPENDBRANCH_NO_MODIFY_PATH=1      do not change the user Path
 #   SPENDBRANCH_NO_SETUP=1            do not run `spendbranch setup` at the end
 #   SPENDBRANCH_DOWNLOAD_URL=<url>    download from this https:// address or local folder instead
-#   SPENDBRANCH_SERVER=https://...    not read here: `spendbranch setup` uses it
+#   SPENDBRANCH_SERVER=https://...    the address `spendbranch setup` connects to
 #
 # Works on Windows PowerShell 5.1 and PowerShell 7. Everything runs inside a function called on
 # the last line: a download cut short runs nothing. It never calls `exit` when pasted (that would
@@ -157,7 +157,13 @@ function Install-SpendBranch {
     # The archive and SHA256SUMS, side by side: https only, or copies from a local folder
     # (tests, mirrors). The spinner turns while they download.
     function Get-Release([string] $base, [string] $archive, [string] $into) {
-        $files = @($archive, 'SHA256SUMS')
+        $files = @($archive)
+        # The npm package brings the sums of its own version: the download must match those.
+        if ($env:SPENDBRANCH_SHA256SUMS) {
+            Copy-Item -LiteralPath $env:SPENDBRANCH_SHA256SUMS -Destination (Join-Path $into 'SHA256SUMS')
+        } else {
+            $files += 'SHA256SUMS'
+        }
         if ($base -match '^https://') {
             $clients = @{}
             $tasks = foreach ($name in $files) {
@@ -176,6 +182,29 @@ function Install-SpendBranch {
             foreach ($name in $files) {
                 Copy-Item -LiteralPath (Join-Path $base $name) -Destination (Join-Path $into $name)
             }
+        }
+    }
+
+    # Puts $new where $exe is, or will be. A running .exe cannot be overwritten, but it can be
+    # renamed: it is moved aside, and deleted when nothing uses it.
+    function Install-Program([string] $new, [string] $exe) {
+        $old = "$exe.old"
+        if (Test-Path -LiteralPath $old) {
+            Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+        }
+        if (Test-Path -LiteralPath $exe) {
+            Move-Item -LiteralPath $exe -Destination $old -Force
+        }
+        try {
+            Move-Item -LiteralPath $new -Destination $exe
+        } catch {
+            if (Test-Path -LiteralPath $old) {
+                Move-Item -LiteralPath $old -Destination $exe -Force
+            }
+            throw "cannot write $exe; nothing was changed ($_)"
+        }
+        if (Test-Path -LiteralPath $old) {
+            Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
         }
     }
 
@@ -217,6 +246,7 @@ function Install-SpendBranch {
         return $added
     }
 
+    $added = $false
     try {
         $version = if ($env:SPENDBRANCH_VERSION) { $env:SPENDBRANCH_VERSION } else { $releaseVersion }
         if (-not $version) {
@@ -279,26 +309,13 @@ function Install-SpendBranch {
             }
 
             New-Item -ItemType Directory -Force -Path $dir | Out-Null
-            # A running spendbranch.exe cannot be overwritten, but it can be renamed: move it
-            # aside, put the new one in its place, and delete the old one when nothing uses it.
-            $old = "$exe.old"
-            if (Test-Path -LiteralPath $old) {
-                Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+            # The program the schedule runs, first: it only starts the other one, so either version
+            # of it works. Releases before 0.3.0 do not have it.
+            $helper = Join-Path $unpacked 'spendbranchw.exe'
+            if (Test-Path -LiteralPath $helper -PathType Leaf) {
+                Install-Program $helper (Join-Path $dir 'spendbranchw.exe')
             }
-            if (Test-Path -LiteralPath $exe) {
-                Move-Item -LiteralPath $exe -Destination $old -Force
-            }
-            try {
-                Move-Item -LiteralPath $new -Destination $exe
-            } catch {
-                if (Test-Path -LiteralPath $old) {
-                    Move-Item -LiteralPath $old -Destination $exe -Force
-                }
-                throw "cannot write $exe; nothing was changed ($_)"
-            }
-            if (Test-Path -LiteralPath $old) {
-                Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
-            }
+            Install-Program $new $exe
             # The version already checked: no second run of the program just to print it (in Windows
             # Terminal every program started between two lines is a chance to lose one on screen).
             $installed = $version
@@ -311,6 +328,7 @@ function Install-SpendBranch {
         if ($env:SPENDBRANCH_NO_MODIFY_PATH -eq '1') {
             Write-Step $ui.Warn 'Path' "not changed (SPENDBRANCH_NO_MODIFY_PATH): add $(Format-Path $dir) yourself"
         } elseif (Add-UserPath $dir) {
+            $added = $true
             Write-Step $ui.Ok 'Path' "added $(Format-Path $dir) to your user Path"
         } else {
             Write-Step $ui.Ok 'Path' "$(Format-Path $dir) is already on your user Path"
@@ -326,23 +344,35 @@ function Install-SpendBranch {
         return
     }
 
+    # Run as a file, this is another process (npx): the window it was typed in keeps its old Path.
+    $reopen = if ($added -and $PSCommandPath) { 'Open a new terminal to use spendbranch.' }
+    # The command that connects this device, with the server this run was given. An address with
+    # anything a shell could read as more than text is left out: the line is there to be copied.
+    $next = 'spendbranch setup'
+    if ($env:SPENDBRANCH_SERVER -match '\Ahttps?://[A-Za-z0-9.:/_-]+\z') {
+        $next = "$next --server $env:SPENDBRANCH_SERVER"
+    }
     if ($env:SPENDBRANCH_NO_SETUP -eq '1') {
         Write-Host ''
-        Write-Host "Next: run $(Format-Command 'spendbranch setup') to connect this device."
+        Write-Host "Next: run $(Format-Command $next) to connect this device."
     } elseif (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) {
         Write-Host ''
-        Write-Host "Next: run $(Format-Command 'spendbranch setup') in a terminal to connect this device."
+        Write-Host "Next: run $(Format-Command $next) in a terminal to connect this device."
     } else {
         Write-Joint
         & $exe setup
-        if ($LASTEXITCODE -ne 0) {
+        # Given no server, setup ends with 2 and says where to get the command: the install worked.
+        $noServer = $LASTEXITCODE -eq 2 -and -not $env:SPENDBRANCH_SERVER
+        if ($LASTEXITCODE -ne 0 -and -not $noServer) {
             $code = $LASTEXITCODE
             Write-Host ''
-            Write-Host "$($ui.Warn) The CLI is installed; finish connecting with $(Format-Command 'spendbranch setup')."
+            Write-Host "$($ui.Warn) The CLI is installed; finish connecting with $(Format-Command $next)."
+            if ($reopen) { Write-Host $reopen }
             $global:LASTEXITCODE = $code
             return
         }
     }
+    if ($reopen) { Write-Host $reopen }
     $global:LASTEXITCODE = 0
 }
 

@@ -277,6 +277,52 @@ fn bad_arguments_exit_2_with_the_usage_line() {
 }
 
 #[test]
+fn what_a_command_does_not_take_is_refused_before_it_runs() {
+    for (args, wrong) in [
+        (&["sync", "--source", "codex"][..], "--source"),
+        (&["sync", "now"], "now"),
+        (&["status", "--server", "https://a.example"], "--server"),
+        (&["status", "codex"], "codex"),
+        (&["login", "--relogin"], "--relogin"),
+        (&["setup", "--yes"], "--yes"),
+        (&["setup", "codex"], "codex"),
+        (&["enable", "codex", "claude-code"], "claude-code"),
+        (&["hooks", "install", "codex", "now"], "now"),
+        (&["logout", "-y"], "--yes"),
+        (&["relay", "--dry-run"], "--dry-run"),
+        (&["uninstall", "--port", "1"], "--port"),
+        (&["update", "0.3.0"], "0.3.0"),
+    ] {
+        let (code, out) = run(args);
+        assert_eq!(code, 2, "{args:?}: {out}");
+        assert!(
+            out.starts_with(&format!("error: `{}` does not take `{wrong}`", args[0])),
+            "{args:?}: {out}"
+        );
+    }
+}
+
+#[test]
+fn no_text_sends_a_person_to_login() {
+    let texts = include_str!("../src/cli/messages.rs").to_owned()
+        + include_str!("../src/cli/render.rs")
+        + include_str!("../src/infra/keys.rs")
+        + include_str!("../src/commands/account/mod.rs");
+    assert!(!texts.contains("`spendbranch login`"));
+}
+
+#[test]
+fn without_a_server_the_text_gives_the_command_and_where_to_copy_it() {
+    let text = messages::NO_SERVER;
+    assert!(
+        text.contains("spendbranch setup --server https://"),
+        "{text}"
+    );
+    assert!(text.contains("\"My devices\""), "{text}");
+    assert!(text.lines().all(|l| l.len() <= 80), "{text}");
+}
+
+#[test]
 fn source_aliases_are_accepted() {
     for args in [
         &["enable", "claude-code"][..],
@@ -388,11 +434,11 @@ fn failure_messages_are_english_and_never_echo_unknown_input_verbatim_as_a_code_
         ),
         (
             "UNAUTHENTICATED",
-            "This device was revoked, expired, or lost access. Run `spendbranch login`.",
+            "This device was revoked, expired, or lost access. Run `spendbranch setup`.",
         ),
         (
             "VALIDATION_FAILED",
-            "The server refused the data as out of contract. Install the latest spendbranch; if it keeps happening, report it.",
+            "The server refused the data as out of contract. Run `spendbranch update`; if it keeps happening, report it.",
         ),
         (
             "PAYLOAD_TOO_LARGE",

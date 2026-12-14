@@ -433,15 +433,94 @@ fn the_hook_exits_0_even_when_everything_fails() {
 }
 
 #[test]
-fn on_windows_the_hook_line_is_quoted_for_windows_whatever_runs_the_test() {
+fn on_windows_claude_code_runs_the_program_without_a_shell() {
+    // Without Git for Windows the shell is PowerShell, where a quoted path is only a text.
     let mut rig = Rig::new();
     rig.system.platform = spendbranch::infra::system::Platform::Windows;
-    assert_eq!(rig.run(&["hooks", "install", "claude-code"]).code, 0);
-    let text = fs::read_to_string(claude_file(&rig)).unwrap();
+    let file = claude_file(&rig);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    // The line older versions wrote is replaced, not kept beside the new one.
+    fs::write(
+        &file,
+        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"\"/opt/spend branch/spendbranch\" hook claude-code"}]}]}}"#,
+    )
+    .unwrap();
+    for _ in 0..2 {
+        assert_eq!(rig.run(&["hooks", "install", "claude-code"]).code, 0);
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        let program = "/opt/spend branch/spendbranch";
+        let args = ["hook", "claude-code"];
+        assert_eq!(
+            value["hooks"],
+            serde_json::json!({
+                "Stop": [{"hooks": [{
+                    "type": "command", "command": program, "args": args, "async": true, "timeout": 10,
+                }]}],
+                "SessionEnd": [{"hooks": [{
+                    "type": "command", "command": program, "args": args, "timeout": 3,
+                }]}],
+            })
+        );
+    }
+    assert_eq!(rig.run(&["hooks", "uninstall", "claude-code"]).code, 0);
+    assert!(!fs::read_to_string(&file).unwrap().contains("spendbranch"));
+}
+
+#[test]
+fn an_entry_with_arguments_of_its_own_is_ours_only_with_exactly_our_arguments() {
+    use spendbranch::{
+        contract::Source,
+        hooks::{Plan, uninstall},
+    };
+    for (args, ours) in [
+        (r#"["hook","claude-code"]"#, true),
+        (r#"["status"]"#, false),
+        (r#"["hook",1]"#, false),
+        ("[]", false),
+    ] {
+        let text = format!(
+            r#"{{"hooks":{{"Stop":[{{"hooks":[{{"type":"command","command":"C:\\x\\spendbranch.exe","args":{args}}}]}}]}}}}"#
+        );
+        let plan = uninstall(Source::ClaudeCode, Some(&text)).unwrap();
+        assert_eq!(plan != Plan::Unchanged, ours, "{args}");
+    }
+}
+
+#[test]
+fn on_windows_the_codex_line_is_quoted_for_windows_whatever_runs_the_test() {
+    let mut rig = Rig::new();
+    rig.system.platform = spendbranch::infra::system::Platform::Windows;
+    assert_eq!(rig.run(&["hooks", "install", "codex"]).code, 0);
+    let text = fs::read_to_string(rig.dir.path().join(".codex/hooks.json")).unwrap();
     assert!(
-        text.contains(r#"\"/opt/spend branch/spendbranch\" hook claude-code"#),
+        text.contains(r#"\"/opt/spend branch/spendbranch\" hook codex Stop"#),
         "{text}"
     );
+}
+
+#[test]
+fn a_path_cmd_would_cut_gets_no_codex_hook_and_says_why() {
+    for (exe, code) in [
+        (r"C:\Users\R&D\spendbranch.exe", 1),
+        (r"C:\Users\a^b\spendbranch.exe", 1),
+        (r"C:\Users\me@corp\spendbranch.exe", 1),
+        (r"C:\Users\Joe (Work)\spendbranch.exe", 0),
+    ] {
+        let mut rig = Rig::new();
+        rig.system.exe = exe.into();
+        rig.system.platform = spendbranch::infra::system::Platform::Windows;
+        for dir in [".claude", ".codex"] {
+            fs::create_dir_all(rig.dir.path().join(dir)).unwrap();
+        }
+        let out = rig.run(&["hooks", "install", "codex"]);
+        assert_eq!(out.code, code, "{exe}: {}", out.text);
+        let file = rig.dir.path().join(".codex/hooks.json");
+        assert_eq!(file.exists(), code == 0, "{exe}");
+        assert_eq!(out.text.contains("SPENDBRANCH_INSTALL_DIR"), code == 1);
+        // Claude Code gets the program apart, with no shell.
+        assert_eq!(rig.run(&["hooks", "install", "claude-code"]).code, 0);
+    }
 }
 
 #[test]

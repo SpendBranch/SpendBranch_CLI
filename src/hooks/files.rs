@@ -33,10 +33,12 @@ pub enum Plan {
 }
 
 /// The entries we own: (event, runs in the background, timeout in seconds, arguments).
+/// The end of a session is never in the background: Claude Code is leaving and does not run it
+/// (seen on 2.1.346). The hook itself only starts a `sync` and returns.
 fn wanted(source: Source) -> [(&'static str, bool, u64, &'static str); 2] {
     match source {
         Source::ClaudeCode => [
-            ("SessionEnd", true, 10, "hook claude-code"),
+            ("SessionEnd", false, 3, "hook claude-code"),
             ("Stop", true, 10, "hook claude-code"),
         ],
         Source::Codex => [
@@ -46,21 +48,47 @@ fn wanted(source: Source) -> [(&'static str, bool, u64, &'static str); 2] {
     }
 }
 
+/// What a Windows line starts with. Absolute, so a `cmd` in the project's folder never runs.
+const WINDOWS_CMD: &str = r"C:\Windows\System32\cmd.exe /d /c ";
+
+/// Whether `cmd /c` runs a quoted `exe`: with one of these in it, `cmd` drops the quotes and cuts
+/// the path there.
+pub fn fits_codex(exe: &str) -> bool {
+    !exe.contains(['&', '^', '@'])
+}
+
 /// The command line for the executable and its arguments: quoted so a path with spaces works
-/// in the shell each agent uses. Windows uses forward slashes, which Git Bash, PowerShell and
-/// `cmd` read the same way.
+/// in the shell each agent uses. On Windows that is the shell of the Codex session, PowerShell or
+/// `cmd`: PowerShell does not run a quoted path, and an unquoted one breaks at a space, so the
+/// line goes through `cmd /c`, which both run the same way (seen on Codex 0.177.4).
 pub fn command(exe: &str, windows: bool, args: &str) -> String {
     if windows {
-        format!("\"{}\" {args}", exe.replace('\\', "/"))
+        format!("{WINDOWS_CMD}\"{exe}\" {args}")
     } else {
         format!("'{}' {args}", exe.replace('\'', "'\\''"))
     }
 }
 
+/// How one of our entries runs the program. Claude Code on Windows gets the program and its
+/// arguments apart, and runs it with no shell (`args`, since 2.1.139): its shell there is Git
+/// Bash or, without Git, PowerShell, and no quoted line works in both.
+fn entry(source: Source, exe: &str, windows: bool, args: &str) -> Map<String, Value> {
+    let mut entry = Map::new();
+    entry.insert("type".into(), json!("command"));
+    if windows && source == Source::ClaudeCode {
+        entry.insert("command".into(), json!(exe));
+        entry.insert("args".into(), args.split(' ').collect());
+    } else {
+        entry.insert("command".into(), json!(command(exe, windows, args)));
+    }
+    entry
+}
+
 /// The words of a command line as `command` writes it: `'...'` and `"..."` quote, `\` outside
 /// quotes takes the next character as it is (so `'\''` is a quote inside a quoted word), and
-/// whitespace separates. `None` for an unterminated quote.
+/// whitespace separates. `WINDOWS_CMD` is left out. `None` for an unterminated quote.
 fn words(command: &str) -> Option<Vec<String>> {
+    let command = command.strip_prefix(WINDOWS_CMD).unwrap_or(command);
     let (mut out, mut word, mut quote, mut started) = (Vec::new(), String::new(), None, false);
     let mut chars = command.chars();
     while let Some(c) = chars.next() {
@@ -99,16 +127,17 @@ fn words(command: &str) -> Option<Vec<String>> {
 /// claude-code`). A command that only mentions `spendbranch` somewhere is someone else's.
 /// `install` also owns the exact line it writes, whatever the binary is called.
 pub fn is_ours(source: Source, command: &str) -> bool {
-    let Some(words) = words(command) else {
-        return false;
-    };
+    words(command).is_some_and(|words| ours_by_shape(source, &words))
+}
+
+fn ours_by_shape(source: Source, words: &[String]) -> bool {
     let name = |p: &str| {
         p.rsplit(['/', '\\'])
             .next()
             .unwrap_or(p)
             .to_ascii_lowercase()
     };
-    let args = match words.as_slice() {
+    let args = match words {
         [program, args @ ..] if name(program).starts_with("spendbranch") => args,
         [node, script, args @ ..]
             if matches!(name(node).as_str(), "node" | "node.exe")
@@ -126,10 +155,24 @@ pub fn is_ours(source: Source, command: &str) -> bool {
 
 /// Ours by its shape, or the very line `keep` holds (a binary under any name).
 fn ours(source: Source, entry: &Value, keep: Option<&Value>) -> bool {
-    let command = |e: &Value| e.get("command").and_then(Value::as_str).map(str::to_owned);
-    let line = command(entry);
-    line.as_deref().is_some_and(|c| is_ours(source, c))
-        || (line.is_some() && keep.and_then(command) == line)
+    let said = entry_words(entry);
+    said.as_deref().is_some_and(|w| ours_by_shape(source, w))
+        || (said.is_some() && keep.and_then(entry_words) == said)
+}
+
+/// What an entry runs: the program and its arguments, given apart (`args`) or in one line.
+fn entry_words(entry: &Value) -> Option<Vec<String>> {
+    let command = entry.get("command")?.as_str()?;
+    let Some(args) = entry.get("args") else {
+        return words(command);
+    };
+    std::iter::once(Some(command.to_owned()))
+        .chain(
+            args.as_array()?
+                .iter()
+                .map(|a| a.as_str().map(str::to_owned)),
+        )
+        .collect()
 }
 
 fn parse(original: Option<&str>) -> Result<Value, Problem> {
@@ -199,9 +242,7 @@ pub fn install(
         .as_object_mut()
         .ok_or(Problem::Layout)?;
     for (event, background, timeout, args) in wanted(source) {
-        let mut entry = Map::new();
-        entry.insert("type".into(), json!("command"));
-        entry.insert("command".into(), json!(command(exe, windows, args)));
+        let mut entry = entry(source, exe, windows, args);
         if background {
             entry.insert("async".into(), json!(true));
         }

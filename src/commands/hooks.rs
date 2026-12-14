@@ -1,5 +1,5 @@
 //! `hooks install|uninstall`: edit the agent's own hook file, and read how it stands.
-use super::{Ctx, Result, say};
+use super::{Ctx, Result, repair, say};
 use crate::cli::{messages as m, render};
 use crate::contract::Source;
 use crate::env::agent_dir;
@@ -7,7 +7,7 @@ use crate::hooks::{self as rules, Plan, Problem, State};
 use crate::infra::{agent_files, hook_log, paths, system::Platform};
 use std::{io, path::PathBuf};
 
-fn hook_file(ctx: &Ctx, source: Source) -> Option<PathBuf> {
+pub(super) fn hook_file(ctx: &Ctx, source: Source) -> Option<PathBuf> {
     let name = match source {
         Source::ClaudeCode => "settings.json",
         Source::Codex => "hooks.json",
@@ -57,39 +57,59 @@ pub(super) fn install(ctx: &mut Ctx, source: Source) -> Result<i32> {
         return say(ctx, m::NO_HOME, 1);
     };
     let shown = file.display().to_string();
-    let Read::Text(original) = read(&file)? else {
-        return say(ctx, &m::hook_file_problem(&shown, false), 1);
-    };
     let exe = match exe_text(ctx) {
         Ok(exe) => exe,
         Err(why) => return say(ctx, &why.to_string(), 1),
     };
-    let plan = match rules::install(source, original.as_deref(), &exe, windows(ctx)) {
-        Ok(plan) => plan,
-        Err(problem) => {
-            return say(
-                ctx,
-                &m::hook_file_problem(&shown, problem == Problem::Layout),
-                1,
-            );
+    if windows(ctx) && source == Source::Codex && !rules::fits_codex(&exe) {
+        return say(ctx, m::CODEX_PATH, 1);
+    }
+    match put(ctx, source, &exe)? {
+        Put::Failed(problem) => {
+            let layout = problem == Problem::Layout;
+            return say(ctx, &m::hook_file_problem(&shown, layout), 1);
         }
-    };
-    match plan {
-        Plan::Unchanged => {
+        Put::Unchanged => {
             say(ctx, &m::hook_already(agent), 0)?;
         }
-        Plan::Write(text) => {
-            agent_files::write(&file, &text)?;
+        Put::Written => {
             say(ctx, &m::hook_installed(agent, &shown), 0)?;
             if (ctx.env)("SPENDBRANCH_HOME").is_some_and(|h| !h.is_empty()) {
                 say(ctx, m::HOME_NOT_CARRIED, 0)?;
             }
         }
     }
+    repair::hook_installed(ctx, source, &exe, &file);
     if source == Source::Codex {
         say(ctx, m::CODEX_TRUST, 0)?;
     }
     Ok(0)
+}
+
+/// What putting our hook in the agent's file did.
+pub(super) enum Put {
+    Written,
+    Unchanged,
+    /// Left as it was.
+    Failed(Problem),
+}
+
+/// Puts our hook in the agent's file, replacing an older one of ours; says nothing.
+pub(super) fn put(ctx: &Ctx, source: Source, exe: &str) -> Result<Put> {
+    let file = hook_file(ctx, source).ok_or(m::NO_HOME)?;
+    let Read::Text(original) = read(&file)? else {
+        return Ok(Put::Failed(Problem::NotJson));
+    };
+    Ok(
+        match rules::install(source, original.as_deref(), exe, windows(ctx)) {
+            Err(problem) => Put::Failed(problem),
+            Ok(Plan::Unchanged) => Put::Unchanged,
+            Ok(Plan::Write(text)) => {
+                agent_files::write(&file, &text)?;
+                Put::Written
+            }
+        },
+    )
 }
 
 /// What taking our hook out of the agent's file did.
@@ -125,6 +145,8 @@ pub(super) fn remove(ctx: &Ctx, source: Source) -> Result<Removal> {
 
 pub(super) fn uninstall(ctx: &mut Ctx, source: Source) -> Result<i32> {
     let agent = render::agent_name(source);
+    // Before the file: even one that cannot be edited is not to be filled in again.
+    repair::hook_removed(ctx, source)?;
     match remove(ctx, source)? {
         Removal::Failed(why) => say(ctx, &why, 1),
         Removal::Absent => say(ctx, &m::hook_absent(agent), 0),
