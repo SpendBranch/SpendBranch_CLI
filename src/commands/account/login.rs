@@ -203,9 +203,10 @@ fn save(
     forget_next(account)?;
     account.keys.save(Slot::Active, key)?;
     let store = &account.store;
-    store.meta_set("device_id", approval.device_id.as_str())?;
-    store.meta_set("server", &server.base())?;
+    // Before the device: a relay that is running must never see the new one under the old name.
     store.meta_set("org_id", &approval.organization_id)?;
+    store.meta_set("server", &server.base())?;
+    store.meta_set("device_id", approval.device_id.as_str())?;
     store.meta_set("org_name", &approval.organization_name)?;
     store.meta_set("expires_at", &approval.expires_at.to_string())?;
     store.forget_grants()?;

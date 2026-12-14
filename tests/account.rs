@@ -192,7 +192,7 @@ fn a_person_who_does_not_confirm_the_organization_leaves_nothing_behind() {
 
 #[test]
 fn the_confirmation_names_the_member_the_device_is_paired_to_before_asking() {
-    // RED-04: whoever approved the code may not be the person at this keyboard.
+    // Whoever approved the code may not be the person at this keyboard.
     let rig = Rig::new();
     let out = rig.run_with(&["login"], "n\n", false, &[]);
     let member = out.text.find("Member: Jane Doe").expect(&out.text);

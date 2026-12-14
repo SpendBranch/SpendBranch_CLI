@@ -39,7 +39,8 @@ pub struct FakeSystem {
     pub spawned: RefCell<Vec<(PathBuf, Vec<String>, PathBuf)>>,
     /// (program, arguments, stdin) of every tool run.
     pub ran: RefCell<Vec<ToolCall>>,
-    /// Answers by the start of `"program arguments"`.
+    /// Answers by the start of `"program arguments"`: the code and what it says, on standard
+    /// error when it fails.
     pub answers: RefCell<HashMap<String, (i32, String)>>,
     /// Programs that do not exist on this machine.
     pub missing: RefCell<HashSet<String>>,
@@ -143,10 +144,14 @@ impl System for FakeSystem {
             .filter(|(k, _)| line.starts_with(k.as_str()))
             .max_by_key(|(k, _)| k.len())
             .map_or((0, String::new()), |(_, v)| v.clone());
+        let (stdout, stderr) = match code {
+            0 => (stdout, String::new()),
+            _ => (String::new(), stdout),
+        };
         Ok(Ran {
             code,
             stdout,
-            stderr: String::new(),
+            stderr,
         })
     }
 }

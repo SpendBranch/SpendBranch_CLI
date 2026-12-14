@@ -246,6 +246,7 @@ function Install-SpendBranch {
         return $added
     }
 
+    $added = $false
     try {
         $version = if ($env:SPENDBRANCH_VERSION) { $env:SPENDBRANCH_VERSION } else { $releaseVersion }
         if (-not $version) {
@@ -327,6 +328,7 @@ function Install-SpendBranch {
         if ($env:SPENDBRANCH_NO_MODIFY_PATH -eq '1') {
             Write-Step $ui.Warn 'Path' "not changed (SPENDBRANCH_NO_MODIFY_PATH): add $(Format-Path $dir) yourself"
         } elseif (Add-UserPath $dir) {
+            $added = $true
             Write-Step $ui.Ok 'Path' "added $(Format-Path $dir) to your user Path"
         } else {
             Write-Step $ui.Ok 'Path' "$(Format-Path $dir) is already on your user Path"
@@ -342,6 +344,8 @@ function Install-SpendBranch {
         return
     }
 
+    # Run as a file, this is another process (npx): the window it was typed in keeps its old Path.
+    $reopen = if ($added -and $PSCommandPath) { 'Open a new terminal to use spendbranch.' }
     # The command that connects this device, with the server this run was given. An address with
     # anything a shell could read as more than text is left out: the line is there to be copied.
     $next = 'spendbranch setup'
@@ -363,10 +367,12 @@ function Install-SpendBranch {
             $code = $LASTEXITCODE
             Write-Host ''
             Write-Host "$($ui.Warn) The CLI is installed; finish connecting with $(Format-Command $next)."
+            if ($reopen) { Write-Host $reopen }
             $global:LASTEXITCODE = $code
             return
         }
     }
+    if ($reopen) { Write-Host $reopen }
     $global:LASTEXITCODE = 0
 }
 

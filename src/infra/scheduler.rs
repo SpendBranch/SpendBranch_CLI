@@ -77,15 +77,20 @@ fn write(path: &Path, content: impl AsRef<[u8]>) -> Result<()> {
     fs::write(path, content).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// The crontab as it is, or empty. `None` when there is no `crontab` tool at all.
-fn crontab(sys: &dyn System) -> Option<String> {
-    let ran = sys.run("crontab", &["-l"], None).ok()?;
-    // No crontab yet exits non-zero: that is an empty one.
-    Some(if ran.code == 0 {
-        ran.stdout
-    } else {
-        String::new()
-    })
+/// The crontab as it is, or empty. Writing replaces all of it, so one that could not be read is
+/// an error and never an empty one: the person's own lines would be lost.
+fn crontab(sys: &dyn System) -> Result<String> {
+    let ran = sys.run("crontab", &["-l"], None).map_err(|_| {
+        "neither `systemctl --user` nor `crontab` is available on this system".to_owned()
+    })?;
+    // No crontab yet exits non-zero ("no crontab for me"; BusyBox: "No such file or directory").
+    let said = ran.stderr.trim().to_ascii_lowercase();
+    let none = ["no crontab", "no such file"];
+    match ran.code {
+        0 => Ok(ran.stdout),
+        _ if said.is_empty() || none.iter().any(|n| said.contains(n)) => Ok(String::new()),
+        _ => Err(format!("crontab: {}", ran.stderr.trim())),
+    }
 }
 
 fn systemd_usable(sys: &dyn System) -> bool {
@@ -170,8 +175,7 @@ fn install_systemd(sys: &dyn System, env: Env, job: &Job) -> Result<Method> {
 }
 
 fn install_cron(sys: &dyn System, job: &Job) -> Result<Method> {
-    let current = crontab(sys)
-        .ok_or("neither `systemctl --user` nor `crontab` is available on this system")?;
+    let current = crontab(sys)?;
     tool(
         sys,
         "crontab",
@@ -273,7 +277,7 @@ fn remove_systemd(sys: &dyn System, env: Env) -> Result<bool> {
 }
 
 fn remove_cron(sys: &dyn System) -> Result<bool> {
-    let Some(current) = crontab(sys).filter(|c| text::has_cron(c)) else {
+    let Some(current) = crontab(sys).ok().filter(|c| text::has_cron(c)) else {
         return Ok(false);
     };
     tool(sys, "crontab", &["-"], Some(&text::cron_remove(&current)))?;
@@ -296,7 +300,7 @@ fn has_timer(env: Env) -> bool {
 
 pub fn installed(sys: &dyn System, env: Env, platform: Platform) -> bool {
     match platform {
-        Platform::Linux => has_timer(env) || crontab(sys).is_some_and(|c| text::has_cron(&c)),
+        Platform::Linux => has_timer(env) || crontab(sys).is_ok_and(|c| text::has_cron(&c)),
         Platform::MacOs => plist_path(env).is_ok_and(|p| p.exists()),
         Platform::Windows => tool(
             sys,

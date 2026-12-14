@@ -27,7 +27,7 @@ pub struct CliStatus {
     device: RawDevice,
     sources: Vec<RawSource>,
     collection: Vec<RawCollection>,
-    /// Absent from a server older than D-29.10: the status shows no estimate then.
+    /// Absent from an older server: the status shows no estimate then.
     #[serde(default)]
     usage: Option<RawUsage>,
     /// About the CLI itself. Anything that is not what is expected counts as absent: news of a
@@ -135,7 +135,7 @@ pub struct CollectionView {
     pub open_gaps: Vec<GapView>,
 }
 
-/// This device's sessions this month and today, as the API estimated them (D-29.10).
+/// This device's sessions this month and today, as the API estimated them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UsageView {
     /// `2026-11-01`.

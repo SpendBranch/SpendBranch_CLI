@@ -41,10 +41,12 @@ pub fn disconnect(ctx: &mut Ctx, wait: Wait) -> Result<Disconnected> {
     if !account.store.is_connected()? {
         return Ok(Disconnected::NotConnected);
     }
+    // While a key is changing, "not this key" may be about the key and not the device.
+    let changing = account.store.meta_get(CHANGING_KEY)?.is_some();
     let revoked = match load(&account)? {
         Loaded::Ready(c) => wait(ctx, &|| match revoke(&c) {
             Ok(()) => Revoked::Yes,
-            Err(f) if f.code == "UNAUTHENTICATED" => Revoked::Already,
+            Err(f) if f.code == "UNAUTHENTICATED" && !changing => Revoked::Already,
             Err(_) => Revoked::No,
         })?,
         _ => match account.keys.load(Slot::Active) {

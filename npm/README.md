@@ -1,15 +1,11 @@
 # SpendBranch CLI
 
 ```sh
-npx spendbranch
-```
-
-Installs the SpendBranch CLI on this computer and connects it to your organization. To connect to a given server, copy the
-command from "My devices" in SpendBranch:
-
-```sh
 npx spendbranch --server https://<your SpendBranch address>
 ```
+
+Installs the SpendBranch CLI on this computer and connects it to your organization. "My devices" in SpendBranch shows this
+command with your address already in it. Without `--server` it installs the CLI and says how to connect.
 
 It works on macOS, Linux and Windows, and needs no sudo or admin. The program goes to a fixed folder (`~/.local/bin`, or
 `%LOCALAPPDATA%\Programs\spendbranch` on Windows), so it keeps working after npx clears its cache. From then on, use

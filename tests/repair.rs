@@ -144,6 +144,31 @@ fn another_copy_of_the_program_takes_nothing_over() {
 }
 
 #[test]
+fn a_hook_is_only_put_back_where_it_was_installed() {
+    // The folder came from a variable of the person's terminal, which the schedule does not have.
+    let rig = Rig::new();
+    authorize(&rig);
+    let work = rig.dir.path().join("work-claude");
+    for dir in [&work, &rig.dir.path().join(".claude")] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let var = [("CLAUDE_CONFIG_DIR", work.to_str().unwrap())];
+    let out = rig.run_with(&["setup"], "y\n", false, &var);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(work.join("settings.json").exists());
+    sync(&rig);
+    assert!(!claude(&rig).exists());
+}
+
+#[test]
+fn the_folder_of_an_agent_that_was_removed_does_not_come_back() {
+    let rig = set_up();
+    fs::remove_dir_all(rig.dir.path().join(".codex")).unwrap();
+    sync(&rig);
+    assert!(!rig.dir.path().join(".codex").exists());
+}
+
+#[test]
 fn on_a_terminal_a_sync_repairs_nothing() {
     let rig = set_up();
     lose_everything(&rig);

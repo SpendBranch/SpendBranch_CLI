@@ -122,6 +122,23 @@ fn without_systemd_the_crontab_gets_our_lines_and_the_others_stay() {
 }
 
 #[test]
+fn a_crontab_that_cannot_be_read_is_never_replaced() {
+    for (said, empty) in [
+        ("no crontab for me", true),
+        ("crontab: can't open 'me': No such file or directory", true),
+        ("cannot access the spool: Permission denied", false),
+    ] {
+        let rig = Rig::new();
+        rig.system.answer("systemctl --user", 1, "");
+        rig.system.answer("crontab -l", 1, said);
+        let installed = rig.install_schedule(Platform::Linux, &[]);
+        assert_eq!(installed.is_ok(), empty, "{said}: {installed:?}");
+        let written = rig.system.tool_calls("crontab").iter().any(|a| a == &["-"]);
+        assert_eq!(written, empty, "{said}");
+    }
+}
+
+#[test]
 fn with_neither_systemd_nor_cron_it_says_so() {
     let rig = Rig::new();
     rig.system

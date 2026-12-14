@@ -5,7 +5,7 @@
 'use strict';
 
 const { spawnSync } = require('node:child_process');
-const { existsSync } = require('node:fs');
+const { realpathSync } = require('node:fs');
 const { homedir } = require('node:os');
 const { join, delimiter, win32 } = require('node:path');
 
@@ -20,6 +20,15 @@ function program() {
       ? join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'Programs', 'spendbranch')
       : join(homedir(), '.local', 'bin'));
   return join(folder, windows ? 'spendbranch.exe' : 'spendbranch');
+}
+
+/** Whether the program is there. `npm i -g` can put a link to this very file in that place. */
+function isInstalled(path) {
+  try {
+    return realpathSync(path) !== realpathSync(__filename);
+  } catch {
+    return false;
+  }
 }
 
 /** The server asked for, '' for none, or null when the arguments are for the program itself. */
@@ -73,12 +82,12 @@ function main(args) {
   const installed = program();
   const server = installServer(args);
   if (server === null) {
-    if (existsSync(installed)) return run(installed, args);
+    if (isInstalled(installed)) return run(installed, args);
     console.error('The SpendBranch CLI is not installed yet. Run `npx spendbranch` first.');
     return 1;
   }
   // An old copy in npx's cache must not take a newer program back.
-  if (existsSync(installed)) {
+  if (isInstalled(installed)) {
     const has = spawnSync(installed, ['--version'], { encoding: 'utf8' });
     if (has.status === 0 && isNewer(has.stdout.trim(), version)) {
       return run(installed, server ? ['setup', '--server', server] : ['setup']);

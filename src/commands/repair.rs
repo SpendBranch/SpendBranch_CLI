@@ -7,6 +7,7 @@ use crate::cli::VERSION;
 use crate::contract::Source;
 use crate::hooks::State;
 use crate::infra::{paths, scheduler, store::Store};
+use std::path::Path;
 
 const SCHEDULE: &str = "installed_schedule";
 
@@ -49,8 +50,14 @@ pub(super) fn schedule_removed(ctx: &Ctx) -> Result<()> {
     forget(ctx, SCHEDULE)
 }
 
-pub(super) fn hook_installed(ctx: &Ctx, source: Source, exe: &str) {
-    note(ctx, &hook_key(source), exe);
+/// The note of a hook: this program, in this file. The agent's folder may come from a variable
+/// that only the person's terminal has (`CLAUDE_CONFIG_DIR`).
+fn hook_note(exe: &str, file: &Path) -> String {
+    format!("{exe}\n{}", file.display())
+}
+
+pub(super) fn hook_installed(ctx: &Ctx, source: Source, exe: &str, file: &Path) {
+    note(ctx, &hook_key(source), &hook_note(exe, file));
 }
 
 pub(super) fn hook_removed(ctx: &Ctx, source: Source) -> Result<()> {
@@ -70,9 +77,14 @@ pub(super) fn run(ctx: &mut Ctx, store: &Store) {
     };
     let on: Vec<Source> = super::sync::BOTH.into_iter().filter(on).collect();
     for &source in &on {
-        // The note names the program: another copy of it, run by hand, takes nothing over.
-        let ours = store.meta_get(&hook_key(source)).ok().flatten().as_deref() == Some(&*exe);
-        if ours
+        let Some(file) = hooks::hook_file(ctx, source) else {
+            continue;
+        };
+        // The note names the program: another copy of it, run by hand, takes nothing over. And an
+        // agent whose folder is gone was removed: the folder does not come back for a hook.
+        let noted = store.meta_get(&hook_key(source)).ok().flatten();
+        if noted.is_some_and(|noted| noted == hook_note(&exe, &file))
+            && file.parent().is_some_and(Path::is_dir)
             && matches!(
                 hooks::state(ctx, source),
                 State::NotInstalled | State::Outdated

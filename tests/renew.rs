@@ -172,6 +172,23 @@ fn a_new_key_that_cannot_be_read_stops_the_command_and_the_old_one_does_not_sign
 }
 
 #[test]
+fn a_logout_while_a_key_is_changing_does_not_call_the_device_already_revoked() {
+    let rig = due();
+    rig.server
+        .configure(|s| s.keys.fail_next.push_back((503, "UNAVAILABLE".into())));
+    sync(&rig);
+    // Nobody can say which key the server has, and it has the old one.
+    rig.server.configure(|s| s.status_down = true);
+    let out = rig.run(&["logout"]);
+    assert!(rig.server.device_active("dev-1"));
+    assert!(
+        out.text.contains("could not be revoked"),
+        "the person must revoke it on the web: {}",
+        out.text
+    );
+}
+
+#[test]
 fn a_new_login_and_a_logout_leave_no_key_of_the_old_device() {
     for command in [&["login"][..], &["logout"][..]] {
         let rig = due();

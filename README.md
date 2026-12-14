@@ -2,17 +2,16 @@
 
 Collects only company-authorized metadata (IDs, model, token counts, speed tier, inference region, normalized repository, branch and the provider account identifier that pays) from local AI coding agent sessions and uploads it to SpendBranch. Prompts, responses, code and local paths never leave the device.
 
-Status: pre-release.
-
 ## Install
 
-One command installs the CLI and connects this computer (`spendbranch setup`). With Node.js:
+One command installs the CLI and connects this computer (`spendbranch setup`). "My devices" in SpendBranch shows it with your
+server address already in it. With Node.js:
 
 ```sh
-npx spendbranch
+npx spendbranch --server https://<your SpendBranch address>
 ```
 
-Without it:
+Without Node.js, the script installs the CLI and says how to connect:
 
 ```sh
 # macOS and Linux
@@ -64,7 +63,8 @@ with a hyphen, such as `v0.2.0-rc.1`, is a pre-release).
 
 - `install/`: the install scripts; `.github/scripts/installer-test.{sh,ps1}` test them end to end.
 - `npm/`: the `spendbranch` npm package (`npx spendbranch`): it carries the install scripts and the release's
-  SHA-256 sums. `.github/scripts/npm-test.mjs` tests it. The release publishes it last, as npm's trusted publisher.
+  SHA-256 sums. `.github/scripts/npm-test.mjs` tests it. The release stages it last, as npm's
+  trusted publisher, and a maintainer approves it on npm.
 
 - Production server: the repository variable `SPENDBRANCH_DEFAULT_SERVER` (https only) becomes
   the release's default. Without it, a release needs `--server` or `SPENDBRANCH_SERVER`.

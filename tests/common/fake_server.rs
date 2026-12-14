@@ -361,8 +361,8 @@ fn route(s: &mut State, req: Seen) -> Reply {
     match (req.method.as_str(), req.path.as_str()) {
         ("POST", "/api/cli/v1/device-codes") => start_pairing(s, &req.body),
         ("POST", "/api/cli/v1/tokens") => poll(s, &req.body),
+        ("GET", "/api/cli/v1/status") if s.status_down => error(503, "UNAVAILABLE"),
         ("GET", "/api/cli/v1/status") => match authenticate(s, &req) {
-            Ok(_) if s.status_down => error(503, "UNAVAILABLE"),
             Ok(id) => status(s, &id),
             Err(reply) => reply,
         },

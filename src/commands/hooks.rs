@@ -7,7 +7,7 @@ use crate::hooks::{self as rules, Plan, Problem, State};
 use crate::infra::{agent_files, hook_log, paths, system::Platform};
 use std::{io, path::PathBuf};
 
-fn hook_file(ctx: &Ctx, source: Source) -> Option<PathBuf> {
+pub(super) fn hook_file(ctx: &Ctx, source: Source) -> Option<PathBuf> {
     let name = match source {
         Source::ClaudeCode => "settings.json",
         Source::Codex => "hooks.json",
@@ -61,6 +61,9 @@ pub(super) fn install(ctx: &mut Ctx, source: Source) -> Result<i32> {
         Ok(exe) => exe,
         Err(why) => return say(ctx, &why.to_string(), 1),
     };
+    if windows(ctx) && source == Source::Codex && !rules::fits_codex(&exe) {
+        return say(ctx, m::CODEX_PATH, 1);
+    }
     match put(ctx, source, &exe)? {
         Put::Failed(problem) => {
             let layout = problem == Problem::Layout;
@@ -76,7 +79,7 @@ pub(super) fn install(ctx: &mut Ctx, source: Source) -> Result<i32> {
             }
         }
     }
-    repair::hook_installed(ctx, source, &exe);
+    repair::hook_installed(ctx, source, &exe, &file);
     if source == Source::Codex {
         say(ctx, m::CODEX_TRUST, 0)?;
     }

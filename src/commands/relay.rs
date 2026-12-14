@@ -65,8 +65,10 @@ pub(super) fn run(ctx: &mut Ctx, port: Option<u16>) -> Result<i32> {
     ctx.out.flush()?;
 
     let server = connection.server.clone();
+    let organization = store.meta_get("org_id")?;
     let using = Mutex::new(Using {
         connection: Arc::from(connection),
+        organization,
         stamp: Default::default(), // of nothing yet: the first batch reads it
         read_at: 0,
     });
@@ -123,6 +125,8 @@ pub(super) fn run(ctx: &mut Ctx, port: Option<u16>) -> Result<i32> {
 /// the key since the relay started, and only the newest one signs.
 struct Using {
     connection: Arc<Connection>,
+    /// The one this relay was started for.
+    organization: Option<String>,
     /// The device, until when it is valid and whether its key is changing, when it was read.
     stamp: [Option<String>; 3],
     /// By the wall clock: it goes on while the machine sleeps.
@@ -160,8 +164,11 @@ impl Using {
             Loaded::NotConnected => return Err(m::NOT_CONNECTED.into()),
             Loaded::Broken(text) => return Err(text),
         };
-        // This relay still sends to the server it started with.
-        if now.server.base() != self.connection.server.base() {
+        // This relay still sends to the server it started with, and only for the organization the
+        // person started it for.
+        if now.server.base() != self.connection.server.base()
+            || store.meta_get("org_id").map_err(|_| unreadable())? != self.organization
+        {
             return Err(m::RELAY_RESTART.into());
         }
         (self.connection, self.stamp, self.read_at) = (Arc::from(now), stamp, read_at);

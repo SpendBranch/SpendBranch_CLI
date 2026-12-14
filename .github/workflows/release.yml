@@ -30,6 +30,14 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      # Before anything is built or published: the npm package goes out with these terms.
+      - name: The terms are final
+        if: ${{ !contains(github.ref_name, '-') }}
+        run: |
+          if grep -q '^DRAFT' npm/TERMS.md; then
+            echo "::error::npm/TERMS.md is still a draft"
+            exit 1
+          fi
 
   test:
     uses: ./.github/workflows/ci.yml
@@ -220,7 +228,8 @@ jobs:
 
   # `npx spendbranch` for this release: the launcher, the install scripts and the release's own
   # sums. Last, because it downloads what the jobs above published and checked. npm knows this
-  # workflow as the package's trusted publisher: there is no token.
+  # workflow as the package's trusted publisher: there is no token. The version is only staged: it
+  # goes live when a maintainer approves it on npm.
   npm:
     needs: [version, verify]
     if: ${{ !contains(github.ref_name, '-') }}
@@ -236,12 +245,6 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-      - name: The terms are final
-        run: |
-          if grep -q '^DRAFT' npm/TERMS.md; then
-            echo "::error::npm/TERMS.md is still a draft"
-            exit 1
-          fi
       - name: Pack
         env:
           GH_TOKEN: ${{ github.token }}
@@ -249,5 +252,5 @@ jobs:
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir dist \
             --pattern install.sh --pattern install.ps1 --pattern SHA256SUMS
           sh .github/scripts/npm-pack.sh dist "$VERSION" package
-      - name: Publish
-        run: npm publish "./package/spendbranch-$VERSION.tgz" --provenance --access public
+      - name: Stage
+        run: npm stage publish "./package/spendbranch-$VERSION.tgz" --provenance --access public

@@ -51,6 +51,12 @@ fn wanted(source: Source) -> [(&'static str, bool, u64, &'static str); 2] {
 /// What a Windows line starts with. Absolute, so a `cmd` in the project's folder never runs.
 const WINDOWS_CMD: &str = r"C:\Windows\System32\cmd.exe /d /c ";
 
+/// Whether `cmd /c` runs a quoted `exe`: with one of these in it, `cmd` drops the quotes and cuts
+/// the path there.
+pub fn fits_codex(exe: &str) -> bool {
+    !exe.contains(['&', '^', '@'])
+}
+
 /// The command line for the executable and its arguments: quoted so a path with spaces works
 /// in the shell each agent uses. On Windows that is the shell of the Codex session, PowerShell or
 /// `cmd`: PowerShell does not run a quoted path, and an unquoted one breaks at a space, so the

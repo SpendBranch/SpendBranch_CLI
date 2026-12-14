@@ -19,9 +19,9 @@ function Test-Check([string] $name, [scriptblock] $test) {
     if ($ok) { Write-Host "ok   - $name" } else { Write-Host "FAIL - $name"; $script:failures++ }
 }
 
-# Runs install.ps1 in a new PowerShell as `irm ... | iex` would, with these variables set.
+# Runs install.ps1 in a new PowerShell as `irm ... | iex` would (or -AsFile, as npx does), with these variables set.
 # Returns the exit code; the output goes to $work\out.txt.
-function Invoke-Installer([hashtable] $vars) {
+function Invoke-Installer([hashtable] $vars, [switch] $AsFile) {
     $all = @{
         SPENDBRANCH_DOWNLOAD_URL = $dist
         SPENDBRANCH_VERSION = $version
@@ -37,7 +37,8 @@ function Invoke-Installer([hashtable] $vars) {
     $ErrorActionPreference = 'Continue'
     try {
         $command = "Get-Content -Raw -LiteralPath '$script' | Invoke-Expression; exit `$LASTEXITCODE"
-        powershell -NoProfile -NonInteractive -Command $command *> (Join-Path $work 'out.txt')
+        $how = if ($AsFile) { '-ExecutionPolicy', 'Bypass', '-File', $script } else { '-Command', $command }
+        powershell -NoProfile -NonInteractive @how *> (Join-Path $work 'out.txt')
         return $LASTEXITCODE
     } finally {
         foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
@@ -120,6 +121,16 @@ try {
         $ran = Start-Process -FilePath (Join-Path $dir 'spendbranchw.exe') -ArgumentList '--version' -Wait -PassThru
         $bad = Start-Process -FilePath (Join-Path $dir 'spendbranchw.exe') -ArgumentList 'no-such-command' -Wait -PassThru
         $ran.ExitCode -eq 0 -and $bad.ExitCode -eq 2
+    }
+
+    # Under npx the window the person typed in keeps the Path it had.
+    Test-Check 'run as a file, it says to open a new terminal when it changed the Path' {
+        $new = 'Open a new terminal'
+        $vars = @{ SPENDBRANCH_INSTALL_DIR = (Join-Path $work 'asfile') }
+        (Invoke-Installer $vars -AsFile) -eq 0 -and
+        (Select-String -Quiet -SimpleMatch $new (Join-Path $work 'out.txt')) -and
+        (Invoke-Installer $vars -AsFile) -eq 0 -and
+        -not (Select-String -Quiet -SimpleMatch $new (Join-Path $work 'out.txt'))
     }
 
     $other = Join-Path $work 'nopath'

@@ -4,7 +4,7 @@
 // program is installed with SPENDBRANCH_INSTALL_DIR and no PATH change.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -46,6 +46,7 @@ function npx(person, args = '', env = {}) {
     cwd: person,
     shell: true,
     encoding: 'utf8',
+    timeout: 120_000,
     env: {
       ...process.env,
       SPENDBRANCH_DOWNLOAD_URL: dist,
@@ -72,6 +73,15 @@ try {
   check('--version is the package version', out.code === 0 && out.text.trim() === version, out.text);
   out = npx(person, 'status');
   check('another command before the install says what to run', out.code === 1 && out.text.includes('`npx spendbranch` first'), out.text);
+
+  if (!windows) {
+    // `npm i -g` with the prefix ~/.local puts its link where the program goes.
+    mkdirSync(join(work, 'bin'));
+    symlinkSync(join(person, 'node_modules/spendbranch/bin/spendbranch.js'), installed);
+    out = npx(person, 'status');
+    check('a link to the package itself is not the program', out.code === 1 && out.text.includes('`npx spendbranch` first'), out.text);
+    rmSync(installed);
+  }
 
   const sums = join(dist, 'SHA256SUMS');
   const good = readFileSync(sums, 'utf8');

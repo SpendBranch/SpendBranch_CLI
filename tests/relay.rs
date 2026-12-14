@@ -659,6 +659,28 @@ fn a_key_changed_while_the_relay_runs_is_the_one_it_signs_with() {
 }
 
 #[test]
+fn after_a_login_to_another_organization_the_relay_sends_nothing_until_it_is_started_again() {
+    let rig = Rig::ready();
+    let (_, token) = agent_endpoint(&rig);
+    let port = free_port();
+    let _child = start_program(&rig, port);
+    assert_eq!(post_to(port, &token, &sample()).0, 200);
+    let sent = || {
+        let paths = rig.paths_seen();
+        paths.iter().filter(|p| p.contains("otlp")).count()
+    };
+    let before = sent();
+    assert!(before > 0);
+
+    rig.server
+        .configure(|s| s.script.organization_id = Some("org_2".into()));
+    assert_eq!(rig.run(&["login"]).code, 0);
+
+    assert_ne!(post_to(port, &token, &sample()).0, 200);
+    assert_eq!(sent(), before, "nothing went to the other organization");
+}
+
+#[test]
 fn the_program_forwards_signed_what_passed_the_filter_and_keeps_nothing() {
     let rig = Rig::new();
     authorize(&rig);

@@ -10,7 +10,7 @@ responses, code and local paths never leave your computer.
 **With Node.js** (macOS, Linux and Windows):
 
 ```sh
-npx spendbranch
+npx spendbranch --server https://<your SpendBranch address>
 ```
 
 The [npm package](../npm) has no dependencies and no install scripts of its own. It carries the two scripts below and
@@ -41,8 +41,8 @@ That is all. Either way, the script:
 5. runs `spendbranch setup`, which connects this computer to your organization: you approve a code
    in the browser.
 
-"My devices" in SpendBranch shows this command with your server address already in it. To write it
-yourself, set the address first:
+The address is the one of your SpendBranch: "My devices" there shows this command with it already in
+place. Without it, the CLI is installed and `setup` says how to connect. To give it to the scripts:
 
 ```sh
 curl -fsSL https://github.com/SpendBranch/SpendBranch_CLI/releases/latest/download/install.sh | SPENDBRANCH_SERVER=https://... sh
@@ -56,7 +56,7 @@ $env:SPENDBRANCH_SERVER = 'https://...'; irm https://github.com/SpendBranch/Spen
 command again. Both check the SHA-256 and replace the program in place, so the hooks and the
 scheduled sync keep working. If Claude Code sends its logs through `spendbranch relay`, also run
 `spendbranch otel claude-code` again and reload the file it writes: the settings it hands Claude
-Code can change between versions (since this one, Claude Code sends its logs once a minute).
+Code can change between versions.
 
 ### Options
 
@@ -148,10 +148,9 @@ Expand-Archive .\spendbranch-<version>-windows-x64.zip -DestinationPath $dir -Fo
 
 Open a new terminal, run `spendbranch --version`, then `spendbranch setup`.
 
-If a release note says a build is **unsigned**, a program downloaded with the browser may be
-stopped the first time it runs: on macOS, run `xattr -d com.apple.quarantine ~/.local/bin/spendbranch`
-once; on Windows, choose "More info" then "Run anyway" in SmartScreen. The install script is not
-affected.
+The builds are **not signed** yet, so a program downloaded with the browser may be stopped the
+first time it runs: on macOS, run `xattr -d com.apple.quarantine ~/.local/bin/spendbranch` once; on
+Windows, choose "More info" then "Run anyway" in SmartScreen. The install script is not affected.
 
 ## After installing
 

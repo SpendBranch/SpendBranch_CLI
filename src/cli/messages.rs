@@ -305,7 +305,7 @@ pub const RELAY_FILTERED: &str =
     "a folder filter is set and OpenTelemetry does not say the folder (`spendbranch projects`)";
 pub const RELAY_STATE_UNREADABLE: &str = "the local state could not be read";
 pub const RELAY_RESTART: &str =
-    "this device was connected to another server; start the relay again";
+    "this device was connected to another server or organization; start the relay again";
 pub const RELAY_PAUSED: &str =
     "collection of Claude Code is off (`spendbranch enable claude-code`)";
 pub const NOT_AUTHORIZED_PREFIX: &str = "The company has not authorized";
@@ -642,6 +642,8 @@ pub fn uninstall_failed(what: &str, why: &str) -> String {
 pub const OTEL_WARNING: &str = "Do not turn on OTEL_LOG_USER_PROMPTS, OTEL_LOG_TOOL_DETAILS or OTEL_LOG_RAW_API_BODIES. OpenTelemetry carries no history: `spendbranch sync` stays the source of the final numbers.";
 
 pub const EXE_PATH_UNSAFE: &str = "The path of this program or SPENDBRANCH_HOME has a line break or a character the system would expand (on Windows: \" % $ `). Move it to a plain path and run this again.";
+
+pub const CODEX_PATH: &str = "On Windows, Codex cannot run a hook from a path with `&`, `^` or `@`, so it was not installed. The scheduled sync still collects Codex. To have the hook too, install in another folder (SPENDBRANCH_INSTALL_DIR).";
 
 pub const NO_SERVER: &str = "This computer does not know your SpendBranch address yet. Copy the command from\n\"My devices\" on the web, or run:\n  spendbranch setup --server https://<your SpendBranch address>";
 

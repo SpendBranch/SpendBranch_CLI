@@ -500,6 +500,30 @@ fn on_windows_the_codex_line_is_quoted_for_windows_whatever_runs_the_test() {
 }
 
 #[test]
+fn a_path_cmd_would_cut_gets_no_codex_hook_and_says_why() {
+    for (exe, code) in [
+        (r"C:\Users\R&D\spendbranch.exe", 1),
+        (r"C:\Users\a^b\spendbranch.exe", 1),
+        (r"C:\Users\me@corp\spendbranch.exe", 1),
+        (r"C:\Users\Joe (Work)\spendbranch.exe", 0),
+    ] {
+        let mut rig = Rig::new();
+        rig.system.exe = exe.into();
+        rig.system.platform = spendbranch::infra::system::Platform::Windows;
+        for dir in [".claude", ".codex"] {
+            fs::create_dir_all(rig.dir.path().join(dir)).unwrap();
+        }
+        let out = rig.run(&["hooks", "install", "codex"]);
+        assert_eq!(out.code, code, "{exe}: {}", out.text);
+        let file = rig.dir.path().join(".codex/hooks.json");
+        assert_eq!(file.exists(), code == 0, "{exe}");
+        assert_eq!(out.text.contains("SPENDBRANCH_INSTALL_DIR"), code == 1);
+        // Claude Code gets the program apart, with no shell.
+        assert_eq!(rig.run(&["hooks", "install", "claude-code"]).code, 0);
+    }
+}
+
+#[test]
 fn a_program_path_that_would_add_a_command_is_not_written_into_a_hook() {
     for (exe, windows) in [
         ("/opt/x\n/bin/evil", false),
