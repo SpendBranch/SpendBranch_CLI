@@ -33,10 +33,12 @@ pub enum Plan {
 }
 
 /// The entries we own: (event, runs in the background, timeout in seconds, arguments).
+/// The end of a session is never in the background: Claude Code is leaving and does not run it
+/// (seen on 2.1.346). The hook itself only starts a `sync` and returns.
 fn wanted(source: Source) -> [(&'static str, bool, u64, &'static str); 2] {
     match source {
         Source::ClaudeCode => [
-            ("SessionEnd", true, 10, "hook claude-code"),
+            ("SessionEnd", false, 3, "hook claude-code"),
             ("Stop", true, 10, "hook claude-code"),
         ],
         Source::Codex => [
@@ -46,12 +48,16 @@ fn wanted(source: Source) -> [(&'static str, bool, u64, &'static str); 2] {
     }
 }
 
+/// What a Windows line starts with. Absolute, so a `cmd` in the project's folder never runs.
+const WINDOWS_CMD: &str = r"C:\Windows\System32\cmd.exe /d /c ";
+
 /// The command line for the executable and its arguments: quoted so a path with spaces works
-/// in the shell each agent uses. Windows uses forward slashes, which Git Bash and `cmd` read the
-/// same way; PowerShell does not run a quoted path, so no line goes to it (see `entry`).
+/// in the shell each agent uses. On Windows that is the shell of the Codex session, PowerShell or
+/// `cmd`: PowerShell does not run a quoted path, and an unquoted one breaks at a space, so the
+/// line goes through `cmd /c`, which both run the same way (seen on Codex 0.177.4).
 pub fn command(exe: &str, windows: bool, args: &str) -> String {
     if windows {
-        format!("\"{}\" {args}", exe.replace('\\', "/"))
+        format!("{WINDOWS_CMD}\"{exe}\" {args}")
     } else {
         format!("'{}' {args}", exe.replace('\'', "'\\''"))
     }
@@ -74,8 +80,9 @@ fn entry(source: Source, exe: &str, windows: bool, args: &str) -> Map<String, Va
 
 /// The words of a command line as `command` writes it: `'...'` and `"..."` quote, `\` outside
 /// quotes takes the next character as it is (so `'\''` is a quote inside a quoted word), and
-/// whitespace separates. `None` for an unterminated quote.
+/// whitespace separates. `WINDOWS_CMD` is left out. `None` for an unterminated quote.
 fn words(command: &str) -> Option<Vec<String>> {
+    let command = command.strip_prefix(WINDOWS_CMD).unwrap_or(command);
     let (mut out, mut word, mut quote, mut started) = (Vec::new(), String::new(), None, false);
     let mut chars = command.chars();
     while let Some(c) = chars.next() {

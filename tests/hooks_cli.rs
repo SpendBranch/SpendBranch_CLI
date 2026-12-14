@@ -449,16 +449,19 @@ fn on_windows_claude_code_runs_the_program_without_a_shell() {
         assert_eq!(rig.run(&["hooks", "install", "claude-code"]).code, 0);
         let value: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
-        for event in ["Stop", "SessionEnd"] {
-            assert_eq!(
-                value["hooks"][event],
-                serde_json::json!([{"hooks": [{
-                    "type": "command", "command": "/opt/spend branch/spendbranch",
-                    "args": ["hook", "claude-code"], "async": true, "timeout": 10,
-                }]}]),
-                "{event}"
-            );
-        }
+        let program = "/opt/spend branch/spendbranch";
+        let args = ["hook", "claude-code"];
+        assert_eq!(
+            value["hooks"],
+            serde_json::json!({
+                "Stop": [{"hooks": [{
+                    "type": "command", "command": program, "args": args, "async": true, "timeout": 10,
+                }]}],
+                "SessionEnd": [{"hooks": [{
+                    "type": "command", "command": program, "args": args, "timeout": 3,
+                }]}],
+            })
+        );
     }
     assert_eq!(rig.run(&["hooks", "uninstall", "claude-code"]).code, 0);
     assert!(!fs::read_to_string(&file).unwrap().contains("spendbranch"));

@@ -23,6 +23,11 @@ case "$target" in
   windows-*)
     cp "$bin" "$stage/spendbranch.exe"
     cp "$(dirname "$bin")/spendbranchw.exe" "$stage/"
+    # A clean Windows does not have this DLL (.cargo/config.toml builds it in).
+    if grep -qai 'vcruntime[0-9_]*\.dll' "$stage/spendbranch.exe" "$stage/spendbranchw.exe"; then
+      echo "package.sh: the program needs the Visual C++ runtime, which a clean Windows lacks" >&2
+      exit 1
+    fi
     cp "$root/LICENSE" "$root/README.md" "$root/docs/INSTALL.md" "$stage/"
     rm -f "$out/$name.zip"
     if command -v 7z > /dev/null; then
