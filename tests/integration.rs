@@ -64,3 +64,5 @@ mod tls;
 mod transport;
 #[path = "uninstall.rs"]
 mod uninstall;
+#[path = "update.rs"]
+mod update;

@@ -18,6 +18,7 @@ const PURE: &[&str] = &[
     "src/scheduler.rs",
     "src/sync",
     "src/uninstall.rs",
+    "src/update.rs",
 ];
 const FORBIDDEN: &[&str] = &[
     "crate::infra",

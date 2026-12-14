@@ -60,6 +60,7 @@ pub const HELP_GROUPS: [Group; 4] = [
         &[
             ("login [--server URL]", "connect to your organization"),
             ("logout", "revoke this device, delete credentials"),
+            ("update", "install the newest version"),
             ("uninstall [--yes]", "remove SpendBranch from this computer"),
         ],
     ),
@@ -87,7 +88,7 @@ pub struct CommandHelp {
 
 const AGENT_ARG: (&str, &str) = ("<agent>", "claude-code | codex");
 
-pub const COMMAND_HELP: [CommandHelp; 12] = [
+pub const COMMAND_HELP: [CommandHelp; 13] = [
     CommandHelp {
         name: "setup",
         usage: "[--server URL] [--source AGENT] [--relogin]",
@@ -203,6 +204,15 @@ pub const COMMAND_HELP: [CommandHelp; 12] = [
         options: &[],
     },
     CommandHelp {
+        name: "update",
+        usage: "",
+        about: &[
+            "Installs the newest version in place of this one, after checking its",
+            "SHA-256. The connection, the hooks and the schedule stay as they are.",
+        ],
+        options: &[],
+    },
+    CommandHelp {
         name: "uninstall",
         usage: "[--yes]",
         about: &[
@@ -248,7 +258,7 @@ pub fn failure_message(code: &str) -> String {
         "BEFORE_COLLECTION_WINDOW" => "Events are from before the collection window.".into(),
         "SESSION_OWNED" => "This session already belongs to another member. Only the person who ran it can send its usage.".into(),
         "INTERNAL" => "The server failed to receive the data.".into(),
-        "VALIDATION_FAILED" => "The server refused the data as out of contract. Install the latest spendbranch; if it keeps happening, report it.".into(),
+        "VALIDATION_FAILED" => "The server refused the data as out of contract. Run `spendbranch update`; if it keeps happening, report it.".into(),
         "PAYLOAD_TOO_LARGE" => "The data sent was too large for the server.".into(),
         "UNSUPPORTED_MEDIA_TYPE" => "The server did not accept the upload format. A proxy in between may be changing requests; check the server address (--server).".into(),
         "UNAVAILABLE" => "The server is temporarily unavailable. Try again later.".into(),
@@ -355,6 +365,32 @@ pub fn stuck_line(n: u64) -> String {
     format!(
         "{n} items keep failing on the server: they stay in the buffer and are tried again on the next upload."
     )
+}
+
+// --- update ---------------------------------------------------------------------------
+
+pub const UPDATE_CHECKING: &str = "looking for the newest version";
+pub const UPDATE_VERIFIED: &str = "checksum verified (SHA-256)";
+pub const UPDATE_BAD_CHECKSUM: &str = "the download does not match its checksum";
+
+pub fn update_not_checked(why: &str) -> String {
+    format!("Could not look for a new version: {why}. Try again later.")
+}
+
+pub fn update_not_needed(current: &str) -> String {
+    format!("spendbranch {current} is the newest version.")
+}
+
+pub fn update_stopped(why: &str) -> String {
+    format!("{why}; nothing was changed")
+}
+
+pub fn updated(place: &str, new: &str, old: &str) -> String {
+    format!("{place} · {new} (was {old})")
+}
+
+pub fn update_available(new: &str) -> String {
+    format!("{new} is available: run `spendbranch update`")
 }
 
 // --- folders --------------------------------------------------------------------------

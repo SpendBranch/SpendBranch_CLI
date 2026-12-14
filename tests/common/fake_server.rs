@@ -141,6 +141,8 @@ pub struct Script {
     /// What `status` says about the device, instead of the real fingerprint and expiry.
     pub fingerprint: Option<String>,
     pub device_expires_at: Option<String>,
+    /// The `cli` part of the status answer; `None` leaves it out, like an older server.
+    pub cli: Option<serde_json::Value>,
 }
 
 pub struct FakeServer {
@@ -506,9 +508,7 @@ fn status(s: &State, id: &str) -> Reply {
         &hex[8..12],
         &hex[12..16]
     );
-    json(
-        200,
-        serde_json::json!({
+    let mut answer = serde_json::json!({
             "organizationName": s.organization_name,
             "memberName": "Jane Doe",
             "device": {
@@ -520,8 +520,11 @@ fn status(s: &State, id: &str) -> Reply {
             "sources": s.sources,
             "collection": if s.collection.is_empty() { collection(s) } else { s.collection.clone() },
             "usage": { "month": "2026-11-01", "sessions": 2, "unpriced": 1, "estimatedNanoUsd": "200000" }
-        }),
-    )
+    });
+    if let Some(cli) = &s.script.cli {
+        answer["cli"] = cli.clone();
+    }
+    json(200, answer)
 }
 
 /// The checks of the spec, in its order. Returns the device id or the reply to send.

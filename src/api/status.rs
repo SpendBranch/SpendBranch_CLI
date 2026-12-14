@@ -1,6 +1,7 @@
 //! The `status` answer, validated and cut down to what is shown.
 use super::pairing::printable;
 use crate::contract::Iso;
+use crate::update::Version;
 use serde::Deserialize;
 
 /// Where the API is when no address is given. A development build: the local origin. A release:
@@ -29,6 +30,10 @@ pub struct CliStatus {
     /// Absent from a server older than D-29.10: the status shows no estimate then.
     #[serde(default)]
     usage: Option<RawUsage>,
+    /// About the CLI itself. Anything that is not what is expected counts as absent: news of a
+    /// version must never cost the person their status.
+    #[serde(default)]
+    cli: serde_json::Value,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -140,6 +145,8 @@ pub struct StatusView {
     pub sources: Vec<SourceView>,
     pub collection: Vec<CollectionView>,
     pub usage: Option<UsageView>,
+    /// The newest CLI there is, when the server says.
+    pub latest_version: Option<Version>,
 }
 
 const MAX_LISTED: usize = 8;
@@ -301,6 +308,7 @@ impl CliStatus {
             sources,
             collection,
             usage,
+            latest_version: self.cli["latestVersion"].as_str().and_then(Version::parse),
         })
     }
 }

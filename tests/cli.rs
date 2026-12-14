@@ -291,6 +291,7 @@ fn what_a_command_does_not_take_is_refused_before_it_runs() {
         (&["logout", "-y"], "--yes"),
         (&["relay", "--dry-run"], "--dry-run"),
         (&["uninstall", "--port", "1"], "--port"),
+        (&["update", "0.3.0"], "0.3.0"),
     ] {
         let (code, out) = run(args);
         assert_eq!(code, 2, "{args:?}: {out}");
@@ -437,7 +438,7 @@ fn failure_messages_are_english_and_never_echo_unknown_input_verbatim_as_a_code_
         ),
         (
             "VALIDATION_FAILED",
-            "The server refused the data as out of contract. Install the latest spendbranch; if it keeps happening, report it.",
+            "The server refused the data as out of contract. Run `spendbranch update`; if it keeps happening, report it.",
         ),
         (
             "PAYLOAD_TOO_LARGE",

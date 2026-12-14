@@ -4,6 +4,7 @@ use super::screen::{DIVIDER, Style, WIDTH, boxed, fit, section, width, wrap};
 use crate::api::{SourceState, StatusView};
 use crate::contract::{Iso, Source};
 use crate::sources::{folders::Rule, outcome::SourceFacts};
+use crate::update::Version;
 
 pub fn agent_name(source: Source) -> &'static str {
     match source {
@@ -160,6 +161,11 @@ fn device_lines(st: Style, r: &Remote, now: Iso, warnings: &mut Vec<String>) -> 
     out.push(row("Server", &format!("{} {}", st.ok(), fit(r.server, 56))));
     if let Some(usage) = &view.usage {
         out.push(row("Estimated", &usage_text(usage)));
+    }
+    if let Some(new) = &view.latest_version
+        && Version::parse(super::VERSION).is_some_and(|current| *new > current)
+    {
+        out.push(row("New version", &m::update_available(&new.to_string())));
     }
     if view.device.key_fingerprint != r.local_fingerprint {
         warnings.push(format!(

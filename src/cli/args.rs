@@ -50,6 +50,7 @@ pub enum Command {
         port: Option<u16>,
     },
     Logout,
+    Update,
     /// `--yes`: no question first (for scripts).
     Uninstall {
         yes: bool,
@@ -130,6 +131,7 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
                 .transpose()?,
         },
         Some("logout") => Command::Logout,
+        Some("update") => Command::Update,
         Some("uninstall") => Command::Uninstall { yes },
         Some(other) => return Ok(Parsed::Unknown(other.to_string())),
         None => return Ok(Parsed::Home),
@@ -163,7 +165,7 @@ fn refused(
         "sync" => (&["--dry-run"], 0),
         "uninstall" => (&["--yes"], 0),
         "relay" => (&["--port"], 0),
-        "status" | "logout" => (&[], 0),
+        "status" | "logout" | "update" => (&[], 0),
         "enable" | "disable" | "otel" => (&[], 1),
         "hooks" => (&[], 2),
         "projects" => (&[], usize::MAX - 1),
@@ -178,7 +180,7 @@ fn refused(
 }
 
 /// The commands a person types (`hook` is the agents' own, so it is left out).
-pub const COMMANDS: [&str; 12] = [
+pub const COMMANDS: [&str; 13] = [
     "setup",
     "projects",
     "login",
@@ -190,6 +192,7 @@ pub const COMMANDS: [&str; 12] = [
     "otel",
     "relay",
     "logout",
+    "update",
     "uninstall",
 ];
 

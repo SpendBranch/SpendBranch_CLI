@@ -8,7 +8,7 @@ use spendbranch::cli::{self, Io};
 use spendbranch::infra::{
     keys::{KeyFiles, KeyStore, Slot},
     store::Store,
-    system::{Platform, Ran, System},
+    system::{Platform, Ran, Real, System},
 };
 use spendbranch::sources::{claude_code, codex};
 use std::{
@@ -115,8 +115,16 @@ impl System for FakeSystem {
             args.iter().map(|a| a.to_string()).collect(),
             stdin.map(str::to_owned),
         ));
-        // The longest key that starts the command line wins.
-        let line = format!("{program} {}", args.join(" "));
+        // Unpacking is the one tool that really runs: what it leaves on disk is what is tested.
+        if args.first() == Some(&"-xf") {
+            return Real.run(program, args, stdin);
+        }
+        // The longest key that starts the command line wins; a program asked only for its
+        // version answers to "--version", since its path is not known beforehand.
+        let line = match args {
+            ["--version"] => "--version".to_owned(),
+            _ => format!("{program} {}", args.join(" ")),
+        };
         let (code, stdout) = self
             .answers
             .borrow()

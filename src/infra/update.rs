@@ -1,0 +1,150 @@
+//! `update`'s hands: the downloads, the SHA-256, the unpacking and the swap. The rules are in
+//! `crate::update`.
+use super::http;
+use super::system::{Platform, System};
+use crate::env::Env;
+use crate::update::{Archive, RELEASES, find};
+use sha2::{Digest, Sha256};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+/// The archives are a few megabytes: anything past this is not one.
+const MAX_ARCHIVE: u64 = 64 * 1024 * 1024;
+
+/// The build this program is: `linux-x64`, `windows-arm64`...
+pub fn target(platform: Platform) -> String {
+    let system = match platform {
+        Platform::Linux => "linux",
+        Platform::MacOs => "macos",
+        Platform::Windows => "windows",
+    };
+    let cpu = match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    format!("{system}-{cpu}")
+}
+
+/// The newest release's archive for `target`. `mirror` is another place to download from
+/// (`SPENDBRANCH_DOWNLOAD_URL`, as in the installers): an https address or a local folder.
+pub fn newest(mirror: Option<&str>, target: &str) -> Result<Archive, String> {
+    let latest = format!("{RELEASES}/latest/download");
+    let sums = fetch(mirror.unwrap_or(&latest), "SHA256SUMS")?;
+    find(&String::from_utf8_lossy(&sums), target)
+        .ok_or_else(|| format!("the newest release has no build for {target}"))
+}
+
+/// The archive, from the very release `newest` read: `latest` may have moved since.
+pub fn download(mirror: Option<&str>, archive: &Archive) -> Result<Vec<u8>, String> {
+    let release = format!("{RELEASES}/download/v{}", archive.version);
+    fetch(mirror.unwrap_or(&release), &archive.name)
+}
+
+fn fetch(base: &str, name: &str) -> Result<Vec<u8>, String> {
+    let base = base.trim_end_matches(['/', '\\']);
+    if base.starts_with("https://") {
+        http::download(&format!("{base}/{name}"), MAX_ARCHIVE)
+    } else if base.contains("://") {
+        Err(format!("only https:// downloads are allowed: {base}"))
+    } else {
+        fs::read(Path::new(base).join(name)).map_err(|e| format!("{name}: {e}"))
+    }
+}
+
+pub fn matches(archive: &Archive, bytes: &[u8]) -> bool {
+    let got: String = Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    got == archive.sha256
+}
+
+/// Unpacks `bytes` next to `exe`, proves the new program runs here and is the version it says,
+/// and only then swaps it in. A failure leaves the program as it was.
+pub fn install(
+    system: &dyn System,
+    env: Env,
+    archive: &Archive,
+    bytes: &[u8],
+    exe: &Path,
+) -> Result<(), String> {
+    let dir = exe.parent().ok_or("the program has no folder")?;
+    // In the program's own folder: the swap is then a rename, and nobody else can write there.
+    let work = Work(dir.join(format!(".spendbranch-update-{}", std::process::id())));
+    let failed = |e: io::Error| format!("cannot write {}: {e}", dir.display());
+    fs::create_dir(&work.0).map_err(failed)?;
+    let file = work.0.join(&archive.name);
+    fs::write(&file, bytes).map_err(failed)?;
+    let (Some(from), Some(into)) = (file.to_str(), work.0.to_str()) else {
+        return Err("the program's folder is not plain text".into());
+    };
+    let unpacked = system
+        .run(&tar(env), &["-xf", from, "-C", into], None)
+        .map_err(|e| format!("could not unpack {}: {e}", archive.name))?;
+    if unpacked.code != 0 {
+        return Err(format!(
+            "could not unpack {}: {}",
+            archive.name,
+            unpacked.stderr.trim()
+        ));
+    }
+    let new = match archive.folder() {
+        Some(folder) => work.0.join(folder).join("spendbranch"),
+        None => work.0.join("spendbranch.exe"),
+    };
+    let runs = new
+        .to_str()
+        .and_then(|new| system.run(new, &["--version"], None).ok())
+        .is_some_and(|ran| ran.code == 0 && ran.stdout.trim() == archive.version.to_string());
+    if !runs {
+        return Err("the downloaded program does not run on this computer".into());
+    }
+    swap(&new, exe).map_err(|e| format!("cannot write {}: {e}", exe.display()))
+}
+
+/// The unpacking folder, gone when the update ends, however it ends.
+struct Work(PathBuf);
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The system's `tar`. On Windows by its full path (it reads zip files, and the one Git puts on
+/// the PATH does not).
+pub fn tar(env: Env) -> String {
+    if cfg!(windows) {
+        let root = env("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        format!(r"{root}\System32\tar.exe")
+    } else {
+        "tar".into()
+    }
+}
+
+/// Puts `new` where `exe` is. The hooks and the schedule keep working: the path is the same.
+#[cfg(not(windows))]
+pub fn swap(new: &Path, exe: &Path) -> io::Result<()> {
+    fs::rename(new, exe)
+}
+
+/// Puts `new` where `exe` is. A running .exe cannot be overwritten, but it can be renamed: it is
+/// moved aside, and deleted by whoever comes after it stopped running (the next update, the
+/// installer or `uninstall`).
+#[cfg(windows)]
+pub fn swap(new: &Path, exe: &Path) -> io::Result<()> {
+    let mut old = exe.as_os_str().to_owned();
+    old.push(".old");
+    let old = PathBuf::from(old);
+    let _ = fs::remove_file(&old);
+    fs::rename(exe, &old)?;
+    if let Err(e) = fs::rename(new, exe) {
+        fs::rename(&old, exe)?;
+        return Err(e);
+    }
+    let _ = fs::remove_file(&old);
+    Ok(())
+}
