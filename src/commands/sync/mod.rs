@@ -1,7 +1,7 @@
 //! `sync`: read what is new from the sources that are on, then send the buffer in batches.
 //! Nothing leaves the buffer until the server answered for it, so a crash loses nothing.
 use super::account::{self, Loaded, now, open};
-use super::{Ctx, Result, captured, say, show_step};
+use super::{Ctx, Mark, Result, captured, say, show_step};
 use crate::cli::{messages as m, render};
 use crate::contract::{Iso, Source};
 use crate::infra::{clock, hook_log, lock, store::LAST_GRANTS};
@@ -27,6 +27,8 @@ pub(super) struct Tally {
     pub(super) stuck: u64,
     /// Each source that is on, and what reading it gave.
     pub(super) read: Vec<(Source, Read)>,
+    /// Files of each source that could not be read, when there are any.
+    pub(super) unread: Vec<(Source, u64)>,
     /// Batches sent so far, for the line that turns while one goes.
     pub(super) batches: u64,
 }
@@ -63,35 +65,92 @@ pub(super) fn ms() -> i64 {
     clock::now_ms()
 }
 
-pub fn run(ctx: &mut Ctx) -> Result<i32> {
+/// What a run works on: the lock, held for as long as this lives, the state and the device.
+struct Opened {
+    _lock: lock::SyncLock,
+    account: account::Account,
+    connection: Box<account::Connection>,
+}
+
+/// `Err` is the exit code of a run that cannot start: why is already on the screen.
+fn start(ctx: &mut Ctx) -> Result<std::result::Result<Opened, i32>> {
     let dir = crate::infra::paths::data_dir(ctx.env)?;
     let Some(_lock) = lock::try_acquire(&dir)? else {
-        return say(ctx, m::SYNC_RUNNING, 0);
+        return say(ctx, m::SYNC_RUNNING, 0).map(Err);
     };
-    let mut account = open(ctx)?;
+    let account = open(ctx)?;
     // Before anything can end the run early: the hook's interval counts from the attempt, so a
     // sync that keeps failing is not started again on every Stop.
     let attempt = now().to_string();
     account.store.sync_set("lastSyncAttemptAt", &attempt)?;
     let _ = hook_log::write_attempt(&dir, &attempt);
     let connection = match account::load(&account)? {
-        Loaded::NotConnected => return say(ctx, m::NOT_CONNECTED, 1),
-        Loaded::Broken(text) => return say(ctx, &text, 1),
+        Loaded::NotConnected => return say(ctx, m::NOT_CONNECTED, 1).map(Err),
+        Loaded::Broken(text) => return say(ctx, &text, 1).map(Err),
         Loaded::Ready(c) => c,
+    };
+    Ok(Ok(Opened {
+        _lock,
+        account,
+        connection,
+    }))
+}
+
+/// Reads, then sends. `Some` is a run that ended early: what to say is already on the screen.
+fn read_and_send(ctx: &mut Ctx, opened: &mut Opened, tally: &mut Tally) -> Result<Option<i32>> {
+    let store = &mut opened.account.store;
+    let known = known(ctx, store, &opened.connection)?;
+    collect(ctx, store, tally, known.answer.as_ref())?;
+    let code = upload(ctx, store, &opened.connection, tally, known)?;
+    if code.is_none() {
+        store.sync_set("lastSyncAt", &now().to_string())?;
+    }
+    Ok(code)
+}
+
+pub fn run(ctx: &mut Ctx) -> Result<i32> {
+    let mut opened = match start(ctx)? {
+        Ok(opened) => opened,
+        Err(code) => return Ok(code),
     };
     let mut tally = Tally::default();
     if ctx.style.tty {
-        return steps(ctx, &mut account.store, &connection, &mut tally);
+        let Opened {
+            account,
+            connection,
+            ..
+        } = &mut opened;
+        return steps(ctx, &mut account.store, connection, &mut tally);
     }
-    let known = known(ctx, &account.store, &connection)?;
-    collect(ctx, &mut account.store, &mut tally, known.answer.as_ref())?;
-    // `Some` is a run that ended early: what to say is already on the screen.
-    if let Some(code) = upload(ctx, &mut account.store, &connection, &mut tally, known)? {
+    if let Some(code) = read_and_send(ctx, &mut opened, &mut tally)? {
         return Ok(code);
     }
-    account.store.sync_set("lastSyncAt", &now().to_string())?;
     summary(ctx, &tally)?;
     Ok(0)
+}
+
+/// The first run, as the last step of `setup`: how it ended, its line, and what to nest under
+/// it. Nothing here fails `setup`: the schedule sends what this run did not.
+pub(super) fn first(ctx: &mut Ctx) -> (Mark, String, String) {
+    let mut tally = Tally::default();
+    let ran = captured(ctx, |ctx| match start(ctx)? {
+        Ok(mut opened) => read_and_send(ctx, &mut opened, &mut tally),
+        Err(code) => Ok(Some(code)),
+    });
+    let (mark, detail, mut said, done) = match ran {
+        Ok((code, said)) => {
+            let (mark, detail, more) = upload_step(&tally, code);
+            let more = not_read(&tally).into_iter().chain(more);
+            let said = more.fold(said, |all, l| all + &l + "\n");
+            (mark, detail, said, code.is_none())
+        }
+        Err(e) => (Mark::Warn, String::new(), format!("{e}\n"), false),
+    };
+    if done {
+        return (mark, detail, said);
+    }
+    said.push_str(m::SETUP_SYNC_LATER);
+    (Mark::Warn, "not sent yet".into(), said)
 }
 
 /// `sync --dry-run`: the same reading and the same batches, over a copy of the state held in
@@ -149,6 +208,7 @@ fn steps(
         Ok(known)
     })?;
     let (mark, detail) = read_step(tally);
+    let said = not_read(tally).iter().fold(said, |all, l| all + l + "\n");
     show_step(ctx, mark, "Read", &detail, &said, true)?;
     let (code, said) = captured(ctx, |ctx| upload(ctx, store, connection, tally, known))?;
     if code.is_none() {
@@ -170,5 +230,5 @@ pub(in crate::commands) use authorization::{
     outdated_here, refresh_authorization, remember_authorization,
 };
 use collect::collect;
-use report::{read_step, summary, upload_step};
+use report::{not_read, read_step, summary, upload_step};
 use send::{preview, upload};

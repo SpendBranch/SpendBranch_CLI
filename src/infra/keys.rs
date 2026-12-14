@@ -63,21 +63,21 @@ impl fmt::Display for Error {
         match self {
             Self::Unavailable => f.write_str("the system keychain is not available"),
             Self::Corrupt => {
-                f.write_str("the stored device key is not valid; run `spendbranch login`")
+                f.write_str("the stored device key is not valid; run `spendbranch setup`")
             }
             Self::Insecure(p) => write!(
                 f,
-                "{} can be read by other users; delete it and run `spendbranch login`",
+                "{} can be read by other users; delete it and run `spendbranch setup`",
                 p.display()
             ),
             Self::OutsideProfile(dir) => write!(
                 f,
-                "the device key would be saved in {}, outside your user profile, where other users of this computer may be able to read it. Set SPENDBRANCH_HOME to a folder inside your user profile, or make Windows Credential Manager available, then run `spendbranch login` again",
+                "the device key would be saved in {}, outside your user profile, where other users of this computer may be able to read it. Set SPENDBRANCH_HOME to a folder inside your user profile, or make Windows Credential Manager available, then run `spendbranch setup` again",
                 dir.display()
             ),
             Self::KeyOutsideProfile(dir) => write!(
                 f,
-                "the device key file in {} is outside your user profile, where other users of this computer may be able to read it, so it is not used. Move the data folder (SPENDBRANCH_HOME) to a folder inside your user profile, or make Windows Credential Manager available and delete that file, then run `spendbranch login` again",
+                "the device key file in {} is outside your user profile, where other users of this computer may be able to read it, so it is not used. Move the data folder (SPENDBRANCH_HOME) to a folder inside your user profile, or make Windows Credential Manager available and delete that file, then run `spendbranch setup` again",
                 dir.display()
             ),
             Self::Entropy => f.write_str("the system has no source of randomness"),

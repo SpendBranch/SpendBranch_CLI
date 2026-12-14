@@ -51,6 +51,8 @@ pub fn run(command: Command, ctx: &mut Ctx) -> Result<i32> {
             Some(None) => say(ctx, m::USAGE_SETUP, 2),
             parsed => setup::run(ctx, server, parsed.flatten(), relogin),
         },
+        // A person ends up collecting whichever word they typed; a script only connects.
+        Command::Login { server } if ctx.interactive => setup::run(ctx, server, None, true),
         Command::Login { server } => account::login(ctx, server),
         Command::Status => account::status(ctx),
         Command::Projects { action, folders } => projects::run(ctx, action.as_deref(), &folders),
@@ -273,6 +275,16 @@ impl Write for Held<'_> {
 /// answer that is neither yes, no nor empty is asked again, up to three times in all; anywhere
 /// else, and at the end of input, it is no.
 pub(super) fn confirm(ctx: &mut Ctx, text: &str) -> Result<bool> {
+    ask_yes_no(ctx, text, true)
+}
+
+/// [`confirm`], where a lone Enter on a terminal is asked again instead of taken as no: for a
+/// no that undoes what the person just did. It is never a yes.
+pub(super) fn confirm_typed(ctx: &mut Ctx, text: &str) -> Result<bool> {
+    ask_yes_no(ctx, text, false)
+}
+
+fn ask_yes_no(ctx: &mut Ctx, text: &str, enter_is_no: bool) -> Result<bool> {
     const TRIES: usize = 3;
     let st = ctx.style;
     let mut asking = screen::question(st, text);
@@ -285,11 +297,12 @@ pub(super) fn confirm(ctx: &mut Ctx, text: &str) -> Result<bool> {
         }
         match answer.trim().to_ascii_lowercase().as_str() {
             "y" | "yes" => return Ok(true),
-            "" | "n" | "no" => return Ok(false),
+            "n" | "no" => return Ok(false),
+            "" if enter_is_no => return Ok(false),
             _ if !st.tty => return Ok(false),
             _ => {}
         }
-        writeln!(ctx.out, "{}", screen::answer_hint(st))?;
+        writeln!(ctx.out, "{}", screen::answer_hint(st, enter_is_no))?;
         // Again, the question line alone.
         asking = screen::question(st, text.rsplit('\n').next().unwrap_or(text));
     }

@@ -1,6 +1,6 @@
 //! What `login`, `logout`, `status` and `disable` need from `state.db`.
 use super::{Result, Store};
-use crate::contract::Source;
+use crate::contract::{Iso, Source};
 use crate::sources::outcome::SourceFacts;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
@@ -92,6 +92,16 @@ impl Store {
             )?,
             unreadable_files: count("SELECT COUNT(*) FROM unsupported_file WHERE source = ?1")?,
         })
+    }
+
+    /// When the last event read from a source happened.
+    pub fn last_used(&self, source: Source) -> Result<Option<Iso>> {
+        let at: Option<i64> = self.conn.query_row(
+            "SELECT MAX(occurred_ms) FROM seen WHERE source = ?1",
+            [source.name()],
+            |r| r.get(0),
+        )?;
+        Ok(at.and_then(Iso::from_millis))
     }
 
     /// Items the server refused, by code, since the last time that was cleared.

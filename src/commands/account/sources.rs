@@ -7,21 +7,35 @@ use crate::cli::{messages as m, render};
 use crate::contract::Source;
 
 pub fn enable(ctx: &mut Ctx, source: Source) -> Result<i32> {
-    enable_with(ctx, source, true)
+    Ok(i32::from(enable_with(ctx, source, true)? != Enabled::On))
+}
+
+/// How turning an agent on ended; what went wrong is on the screen.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(in crate::commands) enum Enabled {
+    On,
+    /// The company does not collect this agent: its choice, nothing for the person to fix.
+    NotAuthorized,
+    Failed,
 }
 
 /// `hint`: say how to install the hook, and list the fields one per line. `setup` installs the
 /// hook right after and lists the fields on one line.
-pub(in crate::commands) fn enable_with(ctx: &mut Ctx, source: Source, hint: bool) -> Result<i32> {
+pub(in crate::commands) fn enable_with(
+    ctx: &mut Ctx,
+    source: Source,
+    hint: bool,
+) -> Result<Enabled> {
+    let failed = |ctx: &mut Ctx, text: &str| say(ctx, text, 1).map(|_| Enabled::Failed);
     let account = open(ctx)?;
     let connection = match load(&account)? {
-        Loaded::NotConnected => return say(ctx, m::NOT_CONNECTED, 1),
-        Loaded::Broken(text) => return say(ctx, &text, 1),
+        Loaded::NotConnected => return failed(ctx, m::NOT_CONNECTED),
+        Loaded::Broken(text) => return failed(ctx, &text),
         Loaded::Ready(c) => c,
     };
     let view = match fetch_status(&connection) {
         Ok(v) => v,
-        Err(text) => return say(ctx, &text, 1),
+        Err(text) => return failed(ctx, &text),
     };
     // Whatever the answer is, it is what the company authorizes now.
     account.store.forget_grants()?;
@@ -32,13 +46,14 @@ pub(in crate::commands) fn enable_with(ctx: &mut Ctx, source: Source, hint: bool
         .iter()
         .find(|s| s.source == source && s.state == SourceState::Active)
     else {
-        return say(ctx, &m::not_authorized(agent), 1);
+        say(ctx, &m::not_authorized(agent), 1)?;
+        return Ok(Enabled::NotAuthorized);
     };
     // Every field this reader reads must be on the owner's list, the same names in the same
     // order: anything else is refused at upload (`FIELDS_NOT_AUTHORIZED`).
     let (_, fields) = source.reader();
     if !source.is_authorized_by(granted.parser_version.as_str(), &granted.fields) {
-        return say(ctx, &m::different_fields(agent), 1);
+        return failed(ctx, &m::different_fields(agent));
     }
     if hint {
         writeln!(ctx.out, "Fields read from {agent} sessions:")?;
@@ -60,7 +75,7 @@ pub(in crate::commands) fn enable_with(ctx: &mut Ctx, source: Source, hint: bool
     if hint && super::super::hooks::state(ctx, source) != crate::hooks::State::Installed {
         writeln!(ctx.out, "{}", m::hook_hint(agent, source.arg()))?;
     }
-    Ok(0)
+    Ok(Enabled::On)
 }
 
 pub fn disable(ctx: &mut Ctx, source: Source) -> Result<i32> {

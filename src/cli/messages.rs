@@ -2,7 +2,7 @@
 use crate::sources::folders::{Mode, Rule};
 
 pub const NOT_CONNECTED: &str =
-    "This device is not connected to an organization. Run `spendbranch login`.";
+    "This device is not connected to an organization. Run `spendbranch setup`.";
 pub const ALREADY_DISCONNECTED: &str = "This device was already disconnected.";
 pub const SYNC_RUNNING: &str = "Another `spendbranch sync` is running on this device.";
 pub const NOT_AVAILABLE: &str = "This command is not available in this build yet.";
@@ -93,7 +93,8 @@ pub const COMMAND_HELP: [CommandHelp; 12] = [
         usage: "[--server URL] [--source AGENT] [--relogin]",
         about: &[
             "Connects this device, finds Claude Code and Codex, turns on reading",
-            "and installs their hooks, then schedules a sync. Safe to run again.",
+            "and installs their hooks, schedules a sync and runs the first one. Safe",
+            "to run again.",
         ],
         options: &[
             (
@@ -127,7 +128,8 @@ pub const COMMAND_HELP: [CommandHelp; 12] = [
         usage: "[--server URL]",
         about: &[
             "Connects this device to your organization: you approve a code in the",
-            "browser, and the device key is kept in the system keychain.",
+            "browser, and the device key is kept in the system keychain. On a terminal",
+            "the steps of `setup` follow.",
         ],
         options: &[(
             "--server URL",
@@ -236,7 +238,7 @@ use crate::api::{ApiFailure, is_plain_code};
 pub fn failure_message(code: &str) -> String {
     match code {
         "NETWORK" => "Could not reach the server. Check your network and server address (--server).".into(),
-        "UNAUTHENTICATED" => "This device was revoked, expired, or lost access. Run `spendbranch login`.".into(),
+        "UNAUTHENTICATED" => "This device was revoked, expired, or lost access. Run `spendbranch setup`.".into(),
         "COLLECTION_NOT_AUTHORIZED" => "The company has not authorized collection. Ask the organization owner.".into(),
         "FIELDS_NOT_AUTHORIZED" => "The company authorized a different field list for this source. Ask the owner to renew authorization.".into(),
         "PLAN_REQUIRED" => "The organization has no active plan.".into(),
@@ -271,15 +273,17 @@ pub fn failure_text(failure: &ApiFailure, local_now_ms: i64) -> String {
 }
 
 pub const BAD_STATUS: &str = "The server's status answer was not valid.";
-pub const KEY_MISSING: &str = "The device key is missing or unreadable. Run `spendbranch login` to connect this device again.";
+pub const KEY_MISSING: &str = "The device key is missing or unreadable. Run `spendbranch setup` to connect this device again.";
 pub const KEY_IN_FILE: &str = "No system keychain was found: the device key is kept in a file in the data folder (less safe).";
 pub const LOGIN_BAD_PAIRING: &str = "The server's pairing answer was not valid (for example, a verification address on another domain); sign-in was stopped.";
 pub const LOGIN_DENIED: &str = "Sign-in was denied in the browser, or your role does not allow collection, or the company has not authorized collection.";
-pub const LOGIN_EXPIRED: &str = "The code expired before approval. Run `spendbranch login` again. If the browser refused the approval, the company may not have authorized collection yet.";
+pub const LOGIN_EXPIRED: &str = "The code expired before approval. Run `spendbranch setup` again. If the browser refused the approval, the company may not have authorized collection yet.";
 pub const LOGIN_CANCELLED: &str = "Cancelled. This device was not connected.";
-pub const LOGIN_LOCK_BUSY: &str = "The new access was approved, but another `spendbranch sync` kept running and it was not saved. Run `spendbranch login` again after the sync ends.";
+pub const LOGIN_LOCK_BUSY: &str = "The new access was approved, but another `spendbranch sync` kept running and it was not saved. Run `spendbranch setup` again after the sync ends.";
 pub const OLD_DEVICE_NOT_REVOKED: &str = "The previous device could not be revoked on the server. Revoke it in \"My devices\" on the web.";
-pub const BUFFER_DISCARDED: &str = "This is a different organization: the buffer from the previous one was discarded, and collection was turned off. Run `spendbranch enable <source>` again.";
+pub const BUFFER_DISCARDED: &str = "This is a different organization: the buffer from the previous one was discarded, and collection was turned off.";
+/// After [`BUFFER_DISCARDED`], when nothing turns the agents on again by itself.
+pub const ENABLE_AGAIN: &str = "Turn it on again with `spendbranch enable <agent>`.";
 pub const LOGOUT_REVOKED: &str = "Device revoked on the server.";
 pub const LOGOUT_ALREADY_REVOKED: &str =
     "The device was already revoked, expired, or without access.";
@@ -313,6 +317,14 @@ pub fn different_fields(agent: &str) -> String {
     format!(
         "The company authorized a different {agent} field list. Ask the owner to renew authorization."
     )
+}
+
+/// Files of an agent `sync` could not read: said every time, so the number is never taken for all.
+pub fn files_not_read(agent: &str, n: u64) -> String {
+    match n {
+        1 => format!("{agent}: 1 file could not be read; its usage is missing, not zero."),
+        n => format!("{agent}: {n} files could not be read; their usage is missing, not zero."),
+    }
 }
 
 pub const NO_SOURCE_ON: &str =
@@ -523,6 +535,7 @@ pub fn schedule_every(method: &str) -> String {
     )
 }
 
+pub const SETUP_SYNC_LATER: &str = "The scheduled sync tries again by itself.";
 pub const SETUP_READY: &str = "Ready. Run `spendbranch status` anytime.";
 pub const SETUP_PROBLEMS: &str =
     "Finished with problems: see the marks above, then run `spendbranch status`.";

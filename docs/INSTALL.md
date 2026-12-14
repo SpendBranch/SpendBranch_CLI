@@ -144,8 +144,9 @@ affected.
 ## After installing
 
 `setup` connects this device to your organization, finds Claude Code and Codex, asks which folders
-to collect, turns on reading, installs their session-end hooks and schedules a sync every 30
-minutes and at login. It is safe to run again.
+to collect, turns on reading, installs their session-end hooks, schedules a sync every 30 minutes
+and at login, and sends what is already there. An agent your company did not authorize is left out.
+It is safe to run again.
 
 ```sh
 spendbranch status    # what is connected, what is waiting, and what to fix

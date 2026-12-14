@@ -66,6 +66,35 @@ fn a_sync_sends_the_buffer_gzipped_and_deletes_only_what_the_server_took() {
 }
 
 #[test]
+fn a_sync_says_how_many_files_it_could_not_read() {
+    let rig = Rig::ready();
+    let dir = rig.dir.path().join(".codex/sessions/2026");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("rollout-odd.jsonl");
+    std::fs::write(&path, "not json\n".repeat(50)).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
+        .unwrap();
+    let out = rig.run(&["sync"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(
+        out.text
+            .contains("Codex: 1 file could not be read; its usage is missing, not zero."),
+        "{}",
+        out.text
+    );
+    let out = rig.run_with(&["sync"], "", true, &[]);
+    assert!(
+        out.text.contains("Codex 0 new, 1 file not read"),
+        "{}",
+        out.text
+    );
+}
+
+#[test]
 fn a_large_buffer_goes_in_batches_of_500() {
     let rig = Rig::ready();
     rig.buffer(now_ms(), events(1200));

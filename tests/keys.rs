@@ -307,7 +307,7 @@ fn on_windows_a_key_file_already_outside_the_profile_is_not_read_and_is_left_in_
         assert!(
             text.contains("outside your user profile")
                 && text.contains("SPENDBRANCH_HOME")
-                && text.contains("spendbranch login"),
+                && text.contains("spendbranch setup"),
             "{text}"
         );
         assert!(!text.contains(key(3).to_text().as_str()));

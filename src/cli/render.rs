@@ -38,6 +38,8 @@ pub struct HookView {
 pub struct LocalSource {
     pub source: Source,
     pub facts: SourceFacts,
+    /// When the last event read from it happened.
+    pub last_used: Option<Iso>,
     pub hook: HookView,
     /// The folder that is read: shown here, never sent.
     pub folder: String,
@@ -161,7 +163,7 @@ fn device_lines(st: Style, r: &Remote, now: Iso, warnings: &mut Vec<String>) -> 
     }
     if view.device.key_fingerprint != r.local_fingerprint {
         warnings.push(format!(
-            "This device's key is {}, not the one the server has ({}). Run `spendbranch login`.",
+            "This device's key is {}, not the one the server has ({}). Run `spendbranch setup --relogin`.",
             r.local_fingerprint, view.device.key_fingerprint
         ));
     }
@@ -170,7 +172,7 @@ fn device_lines(st: Style, r: &Remote, now: Iso, warnings: &mut Vec<String>) -> 
     }
     if expires.millis() - now.millis() <= 7 * DAY_MS {
         warnings.push(format!(
-            "This device expires soon ({}): run `spendbranch login` to renew it.",
+            "This device expires soon ({}): run `spendbranch setup --relogin` to renew it.",
             day(expires)
         ));
     }
@@ -253,13 +255,9 @@ fn agent_lines(
         if let Some(at) = s.hook.last_firing {
             detail.push(format!("hook ran {}", ago(at, now)));
         }
-        let silent = s
-            .hook
-            .last_firing
-            .is_none_or(|at| now.millis() - at.millis() > DAY_MS);
-        if reading && silent {
+        if hook_missed(s) {
             warnings.push(format!(
-                "{name} has not run the hook in 24 hours; it may not have trusted it: open {name} and review it under /hooks."
+                "{name} was used and its hook did not run; it may not have trusted it: open {name} and review it under /hooks."
             ));
         }
     }
@@ -289,6 +287,17 @@ fn agent_lines(
     )];
     out.extend(detail.iter().map(|d| row("", &st.dim(d))));
     out
+}
+
+/// Codex was used after its hook last ran, or after it was turned on if the hook never ran.
+/// An hour of slack: the hook only runs when a turn ends.
+fn hook_missed(s: &LocalSource) -> bool {
+    let on = s.facts.enabled_since.as_deref().and_then(Iso::parse);
+    let (Some(on), Some(used)) = (on, s.last_used) else {
+        return false;
+    };
+    let since = s.hook.last_firing.map_or(on, |at| at.max(on));
+    used.millis() - since.millis() > HOUR_MS
 }
 
 /// Which folders are collected. In the box a long path keeps its end, which names it.
@@ -333,7 +342,7 @@ fn source_warnings(s: &LocalSource, now: Iso, outdated: bool) -> Vec<String> {
         .last_read_at
         .as_deref()
         .and_then(Iso::parse)
-        .is_none_or(|at| now.millis() - at.millis() > DAY_MS);
+        .is_some_and(|at| now.millis() - at.millis() > DAY_MS);
     if s.facts.enabled_since.is_some() && stale && !outdated {
         out.push(format!(
             "{name} was last read more than 24 hours ago: run `spendbranch sync`."

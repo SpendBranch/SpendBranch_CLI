@@ -65,6 +65,10 @@ pub(super) fn collect(
                 let n = outcome.observations.len() as u64;
                 tally.collected += n;
                 tally.read.push((source, Read::New(n)));
+                if !outcome.unsupported_files.is_empty() {
+                    let files = outcome.unsupported_files.len() as u64;
+                    tally.unread.push((source, files));
+                }
             }
             Commit::Full => {
                 tally.read.push((source, Read::Full));

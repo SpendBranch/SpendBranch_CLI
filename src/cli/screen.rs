@@ -632,8 +632,13 @@ pub fn question(st: Style, text: &str) -> String {
 }
 
 /// Said under a question whose answer was neither yes nor no.
-pub fn answer_hint(st: Style) -> String {
-    format!("  {}", st.dim("Answer y or n (Enter is no)."))
+pub fn answer_hint(st: Style, enter_is_no: bool) -> String {
+    let hint = if enter_is_no {
+        "Answer y or n (Enter is no)."
+    } else {
+        "Answer y or n."
+    };
+    format!("  {}", st.dim(hint))
 }
 
 // --- login ----------------------------------------------------------------------------

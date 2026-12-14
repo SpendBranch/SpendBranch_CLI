@@ -21,6 +21,7 @@ pub(super) fn local_status(ctx: &Ctx, store: &Store) -> Result<render::Local> {
         sources.push(render::LocalSource {
             source,
             facts: store.source_facts(source)?,
+            last_used: store.last_used(source)?,
             folder: folder_of(source, ctx),
             hook: super::super::hooks::view(ctx, source),
         });

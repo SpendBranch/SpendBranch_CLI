@@ -371,6 +371,7 @@ fn local(codex_hook: State, scheduled: bool, problems: bool) -> Local {
             LocalSource {
                 source: Source::ClaudeCode,
                 facts: facts("2026-11-30T10:40:00Z"),
+                last_used: None,
                 hook: HookView {
                     state: State::Installed,
                     last_firing: None,
@@ -380,6 +381,7 @@ fn local(codex_hook: State, scheduled: bool, problems: bool) -> Local {
             LocalSource {
                 source: Source::Codex,
                 facts: facts("2026-11-30T09:00:00Z"),
+                last_used: None,
                 hook: HookView {
                     state: codex_hook,
                     last_firing: Iso::parse("2026-11-30T09:00:00Z"),
@@ -504,7 +506,7 @@ fn ask(st: Style, o: &Options, text: &str, typed: &str) -> bool {
             "y" | "yes" => return true,
             "" | "n" | "no" => return false,
             _ if !st.tty => return false,
-            _ => println!("{}", screen::answer_hint(st)),
+            _ => println!("{}", screen::answer_hint(st, true)),
         }
         asking = screen::question(st, line);
     }
@@ -563,19 +565,14 @@ fn setup(st: Style, o: &Options) {
     joint(st);
     println!(
         "{}",
-        screen::step(st, &st.ok(), "Reading", "Claude Code · Codex")
+        screen::step(st, &st.ok(), "Reading", "Claude Code · Codex off")
     );
+    nested(st, &[&m::not_authorized("Codex")]);
     joint(st);
-    println!(
-        "{}",
-        screen::step(st, &st.warn(), "Hooks", "Claude Code · Codex off")
-    );
+    println!("{}", screen::step(st, &st.ok(), "Hooks", "Claude Code"));
     nested(
         st,
-        &[
-            &m::hook_installed("Claude Code", "~/.claude/settings.json"),
-            m::CODEX_TRUST,
-        ],
+        &[&m::hook_installed("Claude Code", "~/.claude/settings.json")],
     );
     joint(st);
     println!(
@@ -587,13 +584,20 @@ fn setup(st: Style, o: &Options) {
             &m::schedule_every("Task Scheduler")
         )
     );
-    println!("\n{}", screen::card(st, &st.warn(), m::SETUP_PROBLEMS));
+    joint(st);
+    println!(
+        "{}",
+        screen::step(st, &st.ok(), "Sync", "120 events accepted")
+    );
+    println!("\n{}", screen::card(st, &st.ok(), m::SETUP_READY));
     if st.tty {
         println!(
             "{}",
-            st.dim("· and when every step went well (the CLI prints only one of the two)")
+            st.dim("· and the last lines when the first sync has to wait, or a step failed")
         );
-        println!("{}", screen::card(st, &st.ok(), m::SETUP_READY));
+        println!("{}", screen::step(st, &st.warn(), "Sync", "not sent yet"));
+        nested(st, &[m::SETUP_SYNC_LATER]);
+        println!("\n{}", screen::card(st, &st.warn(), m::SETUP_PROBLEMS));
     }
 }
 
@@ -706,7 +710,7 @@ fn uninstall(st: Style, o: &Options) {
         // What a wrong answer looks like, then the question again.
         println!("{}maybe", screen::question(st, m::UNINSTALL_ASK));
         if st.tty {
-            println!("{}", screen::answer_hint(st));
+            println!("{}", screen::answer_hint(st, true));
             println!("{}n", screen::question(st, "Continue? [y/N] "));
         }
         println!("{}", m::UNINSTALL_CANCELLED);

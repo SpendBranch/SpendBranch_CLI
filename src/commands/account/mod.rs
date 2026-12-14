@@ -60,7 +60,7 @@ pub(super) fn load(account: &Account) -> Result<Loaded> {
         return Ok(Loaded::NotConnected);
     };
     let broken =
-        || Loaded::Broken("The saved connection is not valid. Run `spendbranch login`.".into());
+        || Loaded::Broken("The saved connection is not valid. Run `spendbranch setup`.".into());
     let (Some(server), Some(device)) = (
         account
             .store
@@ -130,6 +130,6 @@ pub use login::login;
 pub(in crate::commands) use login::{login_with, server_address};
 pub use logout::logout;
 pub(super) use logout::{Disconnected, Revoked, disconnect};
-pub(in crate::commands) use sources::enable_with;
+pub(in crate::commands) use sources::{Enabled, enable_with};
 pub use sources::{disable, enable};
 pub use status::status;
