@@ -103,9 +103,18 @@ fn read_and_send(ctx: &mut Ctx, opened: &mut Opened, tally: &mut Tally) -> Resul
     collect(ctx, store, tally, known.answer.as_ref())?;
     let code = upload(ctx, store, &opened.connection, tally, known)?;
     if code.is_none() {
-        store.sync_set("lastSyncAt", &now().to_string())?;
+        sent(opened)?;
     }
     Ok(code)
+}
+
+/// The end of a run that went through.
+fn sent(opened: &Opened) -> Result<()> {
+    let store = &opened.account.store;
+    store.sync_set("lastSyncAt", &now().to_string())?;
+    // It failing is not the run failing: the next one tries again, long before the key expires.
+    let _ = account::renew(&opened.account, &opened.connection);
+    Ok(())
 }
 
 pub fn run(ctx: &mut Ctx) -> Result<i32> {
@@ -115,12 +124,7 @@ pub fn run(ctx: &mut Ctx) -> Result<i32> {
     };
     let mut tally = Tally::default();
     if ctx.style.tty {
-        let Opened {
-            account,
-            connection,
-            ..
-        } = &mut opened;
-        return steps(ctx, &mut account.store, connection, &mut tally);
+        return steps(ctx, &mut opened, &mut tally);
     }
     // The schedule and the hooks run it like this, with nobody there to see what is missing.
     repair::run(ctx, &opened.account.store);
@@ -198,12 +202,9 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<i32> {
 /// The same run on a terminal, as two steps: each one's line says how it ended, and what it
 /// printed goes nested under it. Off a terminal (the schedule, the hooks) the lines stay as
 /// they were, for logs and grep.
-fn steps(
-    ctx: &mut Ctx,
-    store: &mut crate::infra::store::Store,
-    connection: &account::Connection,
-    tally: &mut Tally,
-) -> Result<i32> {
+fn steps(ctx: &mut Ctx, opened: &mut Opened, tally: &mut Tally) -> Result<i32> {
+    let store = &mut opened.account.store;
+    let connection = &opened.connection;
     let (known, said) = captured(ctx, |ctx| {
         let known = known(ctx, store, connection)?;
         collect(ctx, store, tally, known.answer.as_ref())?;
@@ -214,7 +215,7 @@ fn steps(
     show_step(ctx, mark, "Read", &detail, &said, true)?;
     let (code, said) = captured(ctx, |ctx| upload(ctx, store, connection, tally, known))?;
     if code.is_none() {
-        store.sync_set("lastSyncAt", &now().to_string())?;
+        sent(opened)?;
     }
     let (mark, detail, more) = upload_step(tally, code);
     let said = more.iter().fold(said, |all, l| all + l + "\n");

@@ -13,12 +13,15 @@ use zeroize::Zeroizing;
 
 const SERVICE: &str = "spendbranch-cli";
 
-/// Two keys can exist at once while a device is re-paired: the old one keeps working until
-/// the new one is approved.
+/// Where a key waits. While a device is re-paired the old key keeps working until the new one
+/// is approved; while it changes its own key, until the server took the new one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
     Active,
+    /// Of a `login` that was not approved yet.
     Pending,
+    /// Takes over from `Active`: the server may or may not have it already.
+    Next,
 }
 
 impl Slot {
@@ -26,8 +29,11 @@ impl Slot {
         match self {
             Self::Active => "active",
             Self::Pending => "pending",
+            Self::Next => "next",
         }
     }
+
+    pub const ALL: [Self; 3] = [Self::Active, Self::Pending, Self::Next];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,7 +100,7 @@ impl From<io::Error> for Error {
     }
 }
 
-pub trait KeyStore {
+pub trait KeyStore: Send + Sync {
     fn backend(&self) -> Backend;
     fn load(&self, slot: Slot) -> Result<Option<DeviceKey>>;
     fn save(&self, slot: Slot, key: &DeviceKey) -> Result<()>;
@@ -244,13 +250,12 @@ impl KeyFiles {
         self.dir.join(match slot {
             Slot::Active => "device.key",
             Slot::Pending => "device.key.pending",
+            Slot::Next => "device.key.next",
         })
     }
 
     fn exists(&self) -> bool {
-        [Slot::Active, Slot::Pending]
-            .iter()
-            .any(|s| self.path(*s).exists())
+        Slot::ALL.iter().any(|s| self.path(*s).exists())
     }
 }
 

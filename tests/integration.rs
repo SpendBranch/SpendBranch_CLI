@@ -50,6 +50,8 @@ mod readers_hold;
 mod relay;
 #[path = "relay_rules.rs"]
 mod relay_rules;
+#[path = "renew.rs"]
+mod renew;
 #[path = "repair.rs"]
 mod repair;
 #[path = "scheduler.rs"]

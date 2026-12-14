@@ -304,6 +304,8 @@ pub const DISABLED: &str = "Collection turned off. What was waiting to upload wa
 pub const RELAY_FILTERED: &str =
     "a folder filter is set and OpenTelemetry does not say the folder (`spendbranch projects`)";
 pub const RELAY_STATE_UNREADABLE: &str = "the local state could not be read";
+pub const RELAY_RESTART: &str =
+    "this device was connected to another server; start the relay again";
 pub const RELAY_PAUSED: &str =
     "collection of Claude Code is off (`spendbranch enable claude-code`)";
 pub const NOT_AUTHORIZED_PREFIX: &str = "The company has not authorized";

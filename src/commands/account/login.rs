@@ -1,11 +1,14 @@
 //! `login`: pair this device with the person's organization.
 use super::super::{Ctx, Result, captured, confirm_typed, redraw, say, wipe};
+use super::renew::forget_next;
 use super::status::local_status;
-use super::{Account, Connection, failure, fetch_status, now, open, raw_status, revoke};
+use super::{
+    Account, Connection, Loaded, failure, fetch_status, load, now, open, raw_status, revoke,
+};
 use crate::api::{
     ApiFailure, PairingStarted, PollOutcome, PollToken, Polled, ServerUrl, StartPairing,
 };
-use crate::auth::{DeviceId, DeviceKey};
+use crate::auth::DeviceKey;
 use crate::cli::{VERSION, messages as m, render, screen};
 use crate::infra::{
     http::Client,
@@ -170,22 +173,15 @@ fn leave_previous(
         account.store.meta_get("org_id")?,
         account.store.meta_get("server")?,
     );
-    if let Some(old) = old_device.filter(|d| *d != approval.device_id.as_str()) {
-        let previous = old_server
-            .as_deref()
-            .and_then(|s| ServerUrl::parse(s).ok())
-            .zip(DeviceId::new(&old))
-            .zip(account.keys.load(Slot::Active).ok().flatten())
-            .map(|((server, device), key)| Connection {
-                server,
-                device,
-                key,
-            });
+    if old_device.is_some_and(|d| d != approval.device_id.as_str()) {
         // "Already revoked" is fine: the server replaces the old device when the new one is approved.
-        let gone = previous.is_some_and(|p| match revoke(&p) {
-            Ok(()) => true,
-            Err(f) => f.code == "UNAUTHENTICATED",
-        });
+        let gone = match load(account)? {
+            Loaded::Ready(previous) => match revoke(&previous) {
+                Ok(()) => true,
+                Err(f) => f.code == "UNAUTHENTICATED",
+            },
+            _ => false,
+        };
         if !gone {
             say(ctx, m::OLD_DEVICE_NOT_REVOKED, 0)?;
         }
@@ -203,6 +199,8 @@ fn save(
     key: &DeviceKey,
     approval: &crate::api::Approval,
 ) -> Result<()> {
+    // Of the device before.
+    forget_next(account)?;
     account.keys.save(Slot::Active, key)?;
     let store = &account.store;
     store.meta_set("device_id", approval.device_id.as_str())?;
