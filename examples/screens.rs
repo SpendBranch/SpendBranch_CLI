@@ -343,7 +343,9 @@ fn view(expires: &str, codex_state: &str, gap: bool) -> StatusView {
              "observedUntil": null, "openGaps": []}
         ],
         "usage": {"month": "2026-11-01", "sessions": 42, "unpriced": 0,
-                  "estimatedNanoUsd": "18734500000"},
+                  "estimatedNanoUsd": "18734500000",
+                  "today": {"day": "2026-11-30", "sessions": 3, "unpriced": 1,
+                            "estimatedNanoUsd": "1204500000"}},
         "cli": {"latestVersion": if gap { "99.0.0" } else { "0.1.0" }}
     });
     serde_json::from_value::<CliStatus>(raw)

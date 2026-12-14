@@ -519,7 +519,8 @@ fn status(s: &State, id: &str) -> Reply {
             },
             "sources": s.sources,
             "collection": if s.collection.is_empty() { collection(s) } else { s.collection.clone() },
-            "usage": { "month": "2026-11-01", "sessions": 2, "unpriced": 1, "estimatedNanoUsd": "200000" }
+            "usage": { "month": "2026-11-01", "sessions": 2, "unpriced": 1, "estimatedNanoUsd": "200000",
+                       "today": { "day": "2026-11-12", "sessions": 1, "unpriced": 0, "estimatedNanoUsd": "100000" } }
     });
     if let Some(cli) = &s.script.cli {
         answer["cli"] = cli.clone();

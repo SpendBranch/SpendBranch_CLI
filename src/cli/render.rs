@@ -1,7 +1,7 @@
 //! The text of `status`: pure functions from facts to lines.
 use super::messages as m;
 use super::screen::{DIVIDER, Style, WIDTH, boxed, fit, section, width, wrap};
-use crate::api::{SourceState, StatusView};
+use crate::api::{SourceState, StatusView, UsageSum, UsageView};
 use crate::contract::{Iso, Source};
 use crate::sources::{folders::Rule, outcome::SourceFacts};
 use crate::update::Version;
@@ -130,14 +130,23 @@ fn dollars(nano: u64) -> String {
     )
 }
 
-/// The month's estimate for this device. With sessions still without a price, the sum is a floor.
-pub fn usage_text(u: &crate::api::UsageView) -> String {
-    let month = &u.month[..7];
+/// The estimate for this device: today, then the month, each naming its period.
+pub fn usage_lines(u: &UsageView) -> Vec<String> {
+    let month = usage_text(&u.sum, &format!("in {}", &u.month[..7]));
+    match &u.today {
+        Some(today) if u.sum.sessions > 0 => vec![usage_text(today, "today"), month],
+        _ => vec![month],
+    }
+}
+
+/// With sessions still without a price, the sum is a floor.
+fn usage_text(u: &UsageSum, when: &str) -> String {
     let sum = dollars(u.estimated_nano_usd);
     let text = match (u.unpriced, u.sessions) {
-        (0, 1) => format!("{sum} in {month}, 1 session"),
-        (0, n) => format!("{sum} in {month}, {n} sessions"),
-        (unpriced, n) => format!("at least {sum} in {month}, {unpriced} of {n} sessions unpriced"),
+        (_, 0) => format!("no sessions sent {when} yet"),
+        (0, 1) => format!("{sum} {when}, 1 session"),
+        (0, n) => format!("{sum} {when}, {n} sessions"),
+        (unpriced, n) => format!("at least {sum} {when}, {unpriced} of {n} sessions unpriced"),
     };
     fit(&text, 60)
 }
@@ -160,7 +169,9 @@ fn device_lines(st: Style, r: &Remote, now: Iso, warnings: &mut Vec<String>) -> 
     ));
     out.push(row("Server", &format!("{} {}", st.ok(), fit(r.server, 56))));
     if let Some(usage) = &view.usage {
-        out.push(row("Estimated", &usage_text(usage)));
+        for (i, line) in usage_lines(usage).iter().enumerate() {
+            out.push(row(if i == 0 { "Estimated" } else { "" }, line));
+        }
     }
     if let Some(new) = &view.latest_version
         && Version::parse(super::VERSION).is_some_and(|current| *new > current)
