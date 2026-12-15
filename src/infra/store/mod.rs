@@ -17,7 +17,7 @@ use std::{
 };
 
 pub use outbox::{Batch, Change, GRANTS, LAST_GRANTS, Queued};
-pub use reads::{Commit, SpoolLimits};
+pub use reads::{Commit, SEEN_KEEP_MS, SpoolLimits};
 
 #[derive(Debug)]
 pub enum Error {

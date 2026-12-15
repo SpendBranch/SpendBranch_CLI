@@ -9,8 +9,8 @@ use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 /// The `meta` key of the local Claude account as last seen.
 const CLAUDE_ACCOUNT: &str = "claude_account";
 
-/// How long an event key is remembered.
-const SEEN_KEEP_MS: i64 = 45 * 24 * 60 * 60 * 1000;
+/// How long an event key is remembered. The privacy notice publishes it (`cli-seen-keys`).
+pub const SEEN_KEEP_MS: i64 = 45 * 24 * 60 * 60 * 1000;
 
 /// Buffer ceiling. Past it nothing is discarded: the reader records a `buffer_full` gap.
 #[derive(Clone, Copy, Debug)]

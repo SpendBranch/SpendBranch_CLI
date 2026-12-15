@@ -54,6 +54,8 @@ mod relay_rules;
 mod renew;
 #[path = "repair.rs"]
 mod repair;
+#[path = "retention_terms.rs"]
+mod retention_terms;
 #[path = "scheduler.rs"]
 mod scheduler;
 #[path = "setup.rs"]
