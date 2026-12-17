@@ -192,6 +192,8 @@ fn source_of(name: &str) -> Option<crate::contract::Source> {
     match name {
         "claude_code" => Some(crate::contract::Source::ClaudeCode),
         "codex" => Some(crate::contract::Source::Codex),
+        "cursor" => Some(crate::contract::Source::Cursor),
+        "copilot" => Some(crate::contract::Source::Copilot),
         _ => None,
     }
 }

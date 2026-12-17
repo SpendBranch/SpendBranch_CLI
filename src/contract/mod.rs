@@ -13,6 +13,8 @@ pub const MAX_TOKENS_PER_COUNTER: u64 = 1_000_000_000_000;
 pub enum Source {
     ClaudeCode,
     Codex,
+    Cursor,
+    Copilot,
 }
 
 impl Source {
@@ -21,6 +23,8 @@ impl Source {
         match self {
             Source::ClaudeCode => "claude_code",
             Source::Codex => "codex",
+            Source::Cursor => "cursor",
+            Source::Copilot => "copilot",
         }
     }
 }

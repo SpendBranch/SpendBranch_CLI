@@ -4,12 +4,14 @@ use super::{Loaded, fetch_status, load, now, open};
 use crate::cli::{messages as m, render};
 use crate::contract::Source;
 use crate::infra::{keys::Backend, scheduler, store::Store};
-use crate::readers::{claude_code, codex};
+use crate::readers::{claude_code, codex, copilot, cursor};
 
 pub(super) fn folder_of(source: Source, ctx: &Ctx) -> String {
     let folder = match source {
         Source::ClaudeCode => claude_code::Config::from_env(ctx.env).map(|c| c.projects_dir),
         Source::Codex => codex::Config::from_env(ctx.env).map(|c| c.root),
+        Source::Cursor => cursor::Config::from_env(ctx.env).map(|c| c.root),
+        Source::Copilot => copilot::Config::from_env(ctx.env).map(|c| c.root),
     };
     folder.map_or_else(|| "unknown".into(), |p| p.display().to_string())
 }
@@ -17,7 +19,12 @@ pub(super) fn folder_of(source: Source, ctx: &Ctx) -> String {
 pub(super) fn local_status(ctx: &Ctx, store: &Store) -> Result<render::Local> {
     let (items, coverage) = store.pending_counts()?;
     let mut sources = Vec::new();
-    for source in [Source::ClaudeCode, Source::Codex] {
+    for source in [
+        Source::ClaudeCode,
+        Source::Codex,
+        Source::Cursor,
+        Source::Copilot,
+    ] {
         sources.push(render::LocalSource {
             source,
             facts: store.source_facts(source)?,

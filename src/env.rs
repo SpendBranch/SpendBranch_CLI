@@ -17,6 +17,8 @@ pub fn agent_dir(env: Env, source: crate::contract::Source) -> Option<std::path:
     let (var, dot) = match source {
         Source::ClaudeCode => ("CLAUDE_CONFIG_DIR", ".claude"),
         Source::Codex => ("CODEX_HOME", ".codex"),
+        Source::Cursor => ("CURSOR_CONFIG_DIR", ".cursor"),
+        Source::Copilot => ("COPILOT_CONFIG_DIR", ".copilot"),
     };
     match env(var).filter(|d| !d.is_empty()) {
         Some(dir) => Some(dir.into()),

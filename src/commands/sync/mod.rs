@@ -9,7 +9,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const INGEST: &str = "/api/ingest/v1/events";
 pub(super) const MAX_PASSES: usize = 100_000;
-pub(in crate::commands) const BOTH: [Source; 2] = [Source::ClaudeCode, Source::Codex];
+pub(in crate::commands) const BOTH: [Source; 4] = [
+    Source::ClaudeCode,
+    Source::Codex,
+    Source::Cursor,
+    Source::Copilot,
+];
 
 /// What this run did, for the last lines.
 #[derive(Default)]

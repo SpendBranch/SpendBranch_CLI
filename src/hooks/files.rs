@@ -45,6 +45,7 @@ fn wanted(source: Source) -> [(&'static str, bool, u64, &'static str); 2] {
             ("SessionEnd", false, 3, "hook codex SessionEnd"),
             ("Stop", true, 30, "hook codex Stop"),
         ],
+        Source::Cursor | Source::Copilot => [("", false, 0, ""), ("", false, 0, "")],
     }
 }
 
@@ -150,6 +151,7 @@ fn ours_by_shape(source: Source, words: &[String]) -> bool {
     match source {
         Source::ClaudeCode => args == ["hook", "claude-code"],
         Source::Codex => matches!(args, [h, c, _] if h == "hook" && c == "codex"),
+        Source::Cursor | Source::Copilot => false,
     }
 }
 
