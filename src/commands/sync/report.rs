@@ -86,32 +86,33 @@ pub(super) fn read_step(tally: &Tally) -> (Mark, String) {
     let mut mark = Mark::Ok;
     let parts: Vec<String> = BOTH
         .iter()
-        .map(|&source| {
+        .filter_map(|&source| {
             let name = render::agent_name(source);
             match tally.read.iter().find(|(s, _)| *s == source).map(|r| r.1) {
                 Some(Read::New(n)) => {
                     match tally.unread.iter().find(|(s, _)| *s == source).map(|u| u.1) {
-                        None => format!("{name} {n} new"),
+                        None => Some(format!("{name} {n} new")),
                         Some(files) => {
                             mark = Mark::Warn;
                             let s = if files == 1 { "" } else { "s" };
-                            format!("{name} {n} new, {files} file{s} not read")
+                            Some(format!("{name} {n} new, {files} file{s} not read"))
                         }
                     }
                 }
                 Some(Read::Full) => {
                     mark = Mark::Warn;
-                    format!("{name} buffer full")
+                    Some(format!("{name} buffer full"))
                 }
                 Some(Read::NoFolder) => {
                     mark = Mark::Warn;
-                    format!("{name} not found")
+                    Some(format!("{name} not found"))
                 }
                 Some(Read::Outdated) => {
                     mark = Mark::Warn;
-                    format!("{name} not authorized")
+                    Some(format!("{name} not authorized"))
                 }
-                None => format!("{name} off"),
+                None if matches!(source, Source::Cursor | Source::Copilot) => None,
+                None => Some(format!("{name} off")),
             }
         })
         .collect();

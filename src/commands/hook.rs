@@ -35,6 +35,7 @@ fn fire(ctx: &Ctx, source: Source, argv_event: Option<&str>, at: Iso) -> Result<
             .system
             .stdin_brief()
             .map_or((None, None), |bytes| hooks::parse_input(&bytes)),
+        Source::Cursor | Source::Copilot => (None, None),
     };
     let label = event.clone().unwrap_or_else(|| "unknown".into());
     let _ = hook_log::append(&dir, &hooks::log_line(at, &label, session.as_deref()));

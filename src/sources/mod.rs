@@ -15,7 +15,9 @@
 //! - repository URLs with international host names or percent-escapes give no repository.
 pub mod claude_code;
 pub mod codex;
+pub mod copilot;
 pub mod coverage;
+pub mod cursor;
 pub mod folders;
 pub(crate) mod json;
 pub mod otlp;
@@ -31,6 +33,8 @@ impl Source {
         match self {
             Source::ClaudeCode => (claude_code::PARSER, &claude_code::FIELDS),
             Source::Codex => (codex::PARSER, &codex::FIELDS),
+            Source::Cursor => (cursor::PARSER, &cursor::FIELDS),
+            Source::Copilot => (copilot::PARSER, &copilot::FIELDS),
         }
     }
 
@@ -46,6 +50,8 @@ impl Source {
         match self {
             Self::ClaudeCode => "claude-code",
             Self::Codex => "codex",
+            Self::Cursor => "cursor",
+            Self::Copilot => "copilot",
         }
     }
 
@@ -54,6 +60,8 @@ impl Source {
         match text {
             "claude-code" | "claude_code" => Some(Self::ClaudeCode),
             "codex" => Some(Self::Codex),
+            "cursor" => Some(Self::Cursor),
+            "copilot" => Some(Self::Copilot),
             _ => None,
         }
     }

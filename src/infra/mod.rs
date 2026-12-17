@@ -4,6 +4,7 @@
 pub mod agent_files;
 pub mod browser;
 pub mod clock;
+pub mod cursor_db;
 pub mod hook_log;
 pub mod http;
 pub mod keys;

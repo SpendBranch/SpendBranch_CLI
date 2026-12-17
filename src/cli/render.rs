@@ -10,6 +10,8 @@ pub fn agent_name(source: Source) -> &'static str {
     match source {
         Source::ClaudeCode => "Claude Code",
         Source::Codex => "Codex",
+        Source::Cursor => "Cursor",
+        Source::Copilot => "GitHub Copilot",
     }
 }
 

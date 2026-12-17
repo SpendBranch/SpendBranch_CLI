@@ -15,7 +15,12 @@ use crate::infra::clock;
 use crate::sources::folders::Rule;
 use std::io::{self, Write};
 
-const AGENTS: [Source; 2] = [Source::ClaudeCode, Source::Codex];
+const AGENTS: [Source; 4] = [
+    Source::ClaudeCode,
+    Source::Codex,
+    Source::Cursor,
+    Source::Copilot,
+];
 
 pub(super) fn run(
     ctx: &mut Ctx,
@@ -57,6 +62,12 @@ pub(super) fn run(
         .collect();
     let seen: Vec<String> = asked
         .iter()
+        .filter(|s| {
+            found.contains(s) || only.is_some() || matches!(s, Source::ClaudeCode | Source::Codex)
+        })
+        .filter(|s| {
+            found.contains(s) || only.is_some() || matches!(s, Source::ClaudeCode | Source::Codex)
+        })
         .map(|s| {
             let there = if found.contains(s) {
                 "found"

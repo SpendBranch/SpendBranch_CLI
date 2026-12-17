@@ -11,6 +11,7 @@ pub(super) fn hook_file(ctx: &Ctx, source: Source) -> Option<PathBuf> {
     let name = match source {
         Source::ClaudeCode => "settings.json",
         Source::Codex => "hooks.json",
+        Source::Cursor | Source::Copilot => return None,
     };
     agent_dir(ctx.env, source).map(|d| d.join(name))
 }

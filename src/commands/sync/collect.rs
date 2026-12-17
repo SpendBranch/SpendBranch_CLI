@@ -7,7 +7,7 @@ use super::{BOTH, Read, Tally};
 use crate::cli::{messages as m, render};
 use crate::contract::{Iso, Source};
 use crate::infra::store::{Commit, SpoolLimits, Store};
-use crate::readers::{claude_code, codex};
+use crate::readers::{claude_code, codex, copilot, cursor};
 use crate::sync::{self as rules};
 
 /// `authorized` is what is known of the authorization: a source it is outdated for is not read,
@@ -50,6 +50,18 @@ pub(super) fn collect(
                     .map(|c| claude_code::read(&c, &state, at)),
                 Source::Codex => {
                     codex::Config::from_env(ctx.env).map(|c| codex::read(&c, &state, at))
+                }
+                Source::Cursor => cursor::Config::from_env(ctx.env).map(|c| {
+                    let bubbles = c
+                        .state_db
+                        .as_deref()
+                        .filter(|p| p.exists())
+                        .map(crate::infra::cursor_db::read_bubbles)
+                        .unwrap_or_default();
+                    cursor::read(&c, &state, at, &bubbles)
+                }),
+                Source::Copilot => {
+                    copilot::Config::from_env(ctx.env).map(|c| copilot::read(&c, &state, at))
                 }
             }
         };
