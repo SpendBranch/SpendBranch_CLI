@@ -10,8 +10,17 @@ pub(super) fn folder_of(source: Source, ctx: &Ctx) -> String {
     let folder = match source {
         Source::ClaudeCode => claude_code::Config::from_env(ctx.env).map(|c| c.projects_dir),
         Source::Codex => codex::Config::from_env(ctx.env).map(|c| c.root),
-        Source::Cursor => cursor::Config::from_env(ctx.env).map(|c| c.root),
-        Source::Copilot => copilot::Config::from_env(ctx.env).map(|c| c.root),
+        Source::Cursor => cursor::Config::from_env(ctx.env).map(|c| c.state_db.unwrap_or(c.root)),
+        Source::Copilot => copilot::Config::from_env(ctx.env).map(|c| {
+            if c.root.is_dir() {
+                c.root
+            } else {
+                c.chat_roots
+                    .into_iter()
+                    .find(|p| p.is_dir())
+                    .unwrap_or(c.root)
+            }
+        }),
     };
     folder.map_or_else(|| "unknown".into(), |p| p.display().to_string())
 }

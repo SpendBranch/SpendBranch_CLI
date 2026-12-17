@@ -52,13 +52,16 @@ pub(super) fn collect(
                     codex::Config::from_env(ctx.env).map(|c| codex::read(&c, &state, at))
                 }
                 Source::Cursor => cursor::Config::from_env(ctx.env).map(|c| {
-                    let bubbles = c
-                        .state_db
-                        .as_deref()
-                        .filter(|p| p.exists())
-                        .map(crate::infra::cursor_db::read_bubbles)
-                        .unwrap_or_default();
-                    cursor::read(&c, &state, at, &bubbles)
+                    let (db, db_err) = match c.state_db.as_deref() {
+                        Some(p) if !cursor::db_cursor_unchanged(&c, &state) => {
+                            match crate::infra::cursor_db::try_read_state_db(p) {
+                                Ok(data) => (data, false),
+                                Err(_) => (Default::default(), true),
+                            }
+                        }
+                        _ => (Default::default(), false),
+                    };
+                    cursor::read_all_checked(&c, &state, at, &db.bubbles, &db.composers, db_err)
                 }),
                 Source::Copilot => {
                     copilot::Config::from_env(ctx.env).map(|c| copilot::read(&c, &state, at))

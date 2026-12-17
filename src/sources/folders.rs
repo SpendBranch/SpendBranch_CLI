@@ -176,7 +176,8 @@ fn is_absolute(path: &str) -> bool {
 /// slash, and lower case where the system ignores case (Windows, macOS, a Windows drive seen
 /// from WSL).
 fn key(path: &str) -> String {
-    let windows = path.starts_with("\\\\") || path.as_bytes().get(1) == Some(&b':');
+    let windows =
+        path.starts_with("\\\\") || path.starts_with("//") || path.as_bytes().get(1) == Some(&b':');
     let mut text = if windows {
         path.replace('\\', "/")
     } else {

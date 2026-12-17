@@ -225,11 +225,16 @@ fn agent_lines(
     } else {
         format!("{} off", off())
     }];
-    cells.push(match s.hook.state {
-        State::Installed => format!("{} hook", st.ok()),
-        State::NotInstalled => format!("{} no hook", st.warn()),
-        State::Outdated => format!("{} old hook", st.warn()),
-        State::Invalid => format!("{} hook file", st.bad()),
+    let has_hooks = matches!(s.source, Source::ClaudeCode | Source::Codex);
+    cells.push(if !has_hooks {
+        format!("{} schedule", off())
+    } else {
+        match s.hook.state {
+            State::Installed => format!("{} hook", st.ok()),
+            State::NotInstalled => format!("{} no hook", st.warn()),
+            State::Outdated => format!("{} old hook", st.warn()),
+            State::Invalid => format!("{} hook file", st.bad()),
+        }
     });
     let mut detail = Vec::new();
     let granted = view.and_then(|v| v.sources.iter().find(|g| g.source == s.source));
@@ -280,7 +285,7 @@ fn agent_lines(
             ));
         }
     }
-    if reading {
+    if reading && has_hooks {
         match s.hook.state {
             State::NotInstalled => warnings.push(format!(
                 "{name} has no hook: run `spendbranch hooks install {arg}`."

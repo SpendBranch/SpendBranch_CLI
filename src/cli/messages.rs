@@ -7,11 +7,9 @@ pub const ALREADY_DISCONNECTED: &str = "This device was already disconnected.";
 pub const SYNC_RUNNING: &str = "Another `spendbranch sync` is running on this device.";
 pub const NOT_AVAILABLE: &str = "This command is not available in this build yet.";
 
-pub const USAGE_SETUP: &str =
-    "Usage: spendbranch setup [--server URL] [--source claude-code|codex] [--relogin]";
-pub const USAGE_ENABLE: &str = "Usage: spendbranch enable claude-code | spendbranch enable codex";
-pub const USAGE_DISABLE: &str =
-    "Usage: spendbranch disable claude-code | spendbranch disable codex";
+pub const USAGE_SETUP: &str = "Usage: spendbranch setup [--server URL] [--source claude-code|codex|cursor|copilot] [--relogin]";
+pub const USAGE_ENABLE: &str = "Usage: spendbranch enable <claude-code|codex|cursor|copilot>";
+pub const USAGE_DISABLE: &str = "Usage: spendbranch disable <claude-code|codex|cursor|copilot>";
 pub const USAGE_HOOKS: &str = "Usage: spendbranch hooks install claude-code | spendbranch hooks uninstall claude-code | spendbranch hooks install codex | spendbranch hooks uninstall codex";
 pub const USAGE_OTEL: &str = "Usage: spendbranch otel <source>. Sources: claude_code, codex.";
 pub const OTEL_CODEX_REFUSED: &str = "Codex is not collected through OpenTelemetry: its telemetry lacks response IDs, so duplicate counting cannot be prevented. Use `spendbranch hooks install codex`.";
@@ -43,7 +41,7 @@ pub const HELP_GROUPS: [Group; 4] = [
     ),
     (
         "AGENTS",
-        "<agent> = claude-code | codex",
+        "<agent> = claude-code | codex | cursor | copilot",
         &[
             ("enable <agent>", "start reading this agent's sessions"),
             ("disable <agent>", "pause: drop what waits to upload"),
@@ -86,16 +84,16 @@ pub struct CommandHelp {
     pub options: &'static [(&'static str, &'static str)],
 }
 
-const AGENT_ARG: (&str, &str) = ("<agent>", "claude-code | codex");
+const AGENT_ARG: (&str, &str) = ("<agent>", "claude-code | codex | cursor | copilot");
 
 pub const COMMAND_HELP: [CommandHelp; 13] = [
     CommandHelp {
         name: "setup",
         usage: "[--server URL] [--source AGENT] [--relogin]",
         about: &[
-            "Connects this device, finds Claude Code and Codex, turns on reading",
-            "and installs their hooks, schedules a sync and runs the first one. Safe",
-            "to run again.",
+            "Connects this device, finds Claude Code, Codex, Cursor and Copilot,",
+            "installs hooks where supported, schedules a sync and runs the first one.",
+            "Safe to run again.",
         ],
         options: &[
             (
@@ -104,7 +102,7 @@ pub const COMMAND_HELP: [CommandHelp; 13] = [
             ),
             (
                 "--source AGENT",
-                "only set up this agent (claude-code | codex)",
+                "only this agent: claude-code|codex|cursor|copilot",
             ),
             ("--relogin", "connect again, even if already connected"),
         ],

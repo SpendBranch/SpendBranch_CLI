@@ -1,9 +1,10 @@
 # Install and uninstall the SpendBranch CLI
 
 The CLI is one program. Install it once per computer, outside any project. It reads only what your
-company authorized from Claude Code and Codex sessions, and sends metadata: IDs, model, token
-counts, repository, branch and the identifier of the provider account that pays. Prompts,
-responses, code and local paths never leave your computer.
+company authorized from Claude Code, Codex, Cursor and GitHub Copilot sessions, and sends metadata:
+IDs, model, token counts, repository, branch and the identifier of the provider account that pays.
+Prompts, responses, code and local paths never leave your computer. Inline ghost-text completions in
+Copilot leave no local session log and are not collected.
 
 ## Install: one command
 
@@ -154,10 +155,11 @@ Windows, choose "More info" then "Run anyway" in SmartScreen. The install script
 
 ## After installing
 
-`setup` connects this device to your organization, finds Claude Code and Codex, asks which folders
-to collect, turns on reading, installs their session-end hooks, schedules a sync every 30 minutes
-and at login, and sends what is already there. An agent your company did not authorize is left out.
-It is safe to run again.
+`setup` connects this device to your organization, finds Claude Code, Codex, Cursor and GitHub
+Copilot, asks which folders to collect, turns on reading, installs session-end hooks for Claude Code
+and Codex, schedules a sync every 30 minutes and at login (which also collects Cursor and Copilot),
+and sends what is already there. An agent your company did not authorize is left out. It is safe to
+run again.
 
 ```sh
 spendbranch status    # what is connected, what is waiting, and what to fix

@@ -10,7 +10,7 @@ use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 const CLAUDE_ACCOUNT: &str = "claude_account";
 
 /// How long an event key is remembered. The privacy notice publishes it (`cli-seen-keys`).
-pub const SEEN_KEEP_MS: i64 = 45 * 24 * 60 * 60 * 1000;
+pub use crate::sources::outcome::SEEN_KEEP_MS;
 
 /// Buffer ceiling. Past it nothing is discarded: the reader records a `buffer_full` gap.
 #[derive(Clone, Copy, Debug)]
