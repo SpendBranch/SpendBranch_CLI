@@ -37,6 +37,8 @@ pub struct Ctx<'a> {
     pub system: &'a dyn System,
     /// How screens are drawn: color, borders and marks.
     pub style: crate::cli::screen::Style,
+    /// Optional override for `login`'s member-name fetch timeout (`None` uses production `5 s`).
+    pub name_wait: Option<Duration>,
 }
 
 pub use home::home;
@@ -250,6 +252,7 @@ pub(super) fn captured<T>(
         interactive: ctx.interactive,
         system: ctx.system,
         style: ctx.style,
+        name_wait: ctx.name_wait,
     })?;
     Ok((value, String::from_utf8_lossy(&held.held).into_owned()))
 }

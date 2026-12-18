@@ -259,6 +259,7 @@ fn live<T>(ctx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> Result<T>) -> Result<T> {
         interactive: ctx.interactive,
         system: ctx.system,
         style: ctx.style,
+        name_wait: ctx.name_wait,
     })
 }
 

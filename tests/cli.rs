@@ -69,6 +69,7 @@ fn run_sized(
             interactive: tty,
             columns,
             system: &Inert,
+            name_wait: None,
         },
     );
     (code, String::from_utf8(out).unwrap())

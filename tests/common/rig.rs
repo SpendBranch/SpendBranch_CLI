@@ -229,6 +229,7 @@ impl Rig {
                 interactive: tty,
                 columns: None,
                 system: &self.system,
+                name_wait: Some(std::time::Duration::from_millis(120)),
             },
         );
         Out {

@@ -228,11 +228,11 @@ fn a_slow_status_does_not_hold_the_question_and_says_the_member_is_unknown() {
     let rig = Rig::new();
     authorize(&rig);
     rig.server
-        .configure(|s| s.delay_next_status = Some(std::time::Duration::from_secs(12)));
+        .configure(|s| s.delay_next_status = Some(std::time::Duration::from_millis(450)));
     let started = std::time::Instant::now();
     let out = rig.run_with(&["login"], "n\n", false, &[]);
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(9),
+        started.elapsed() < std::time::Duration::from_secs(2),
         "waited {:?} for the name",
         started.elapsed()
     );

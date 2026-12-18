@@ -51,7 +51,7 @@ rcgen = { version = "0.14", default-features = false, features = ["crypto", "rin
 
 [profile.release]
 opt-level = "z"
-lto = true
+lto = "thin"
 codegen-units = 1
 strip = true
 
