@@ -260,7 +260,8 @@ fn rejects_overflow_out_of_range_and_respects_except_unc_uris_and_incremental_ap
 
     // Mode::Except excludes file://server/share UNC workspace folders and keeps incremental append header
     let mut rig = Rig::new();
-    let (unc, ok) = named_folder(r"\\server\share\private", None);
+    // forward slashes: a network path on every platform (a backslash form is only that on Windows)
+    let (unc, ok) = named_folder("//server/share/private", None);
     assert!(ok);
     rig.store
         .set_folder_rule(
