@@ -95,8 +95,10 @@ impl Relay {
                         at_accept: &|_, _| true,
                         on_connection: &slow,
                     };
-                    relay_server::serve_with(&listener, &stop2, TOKEN, &forward, &tx, checks, timeouts)
-                        .unwrap()
+                    relay_server::serve_with(
+                        &listener, &stop2, TOKEN, &forward, &tx, checks, timeouts,
+                    )
+                    .unwrap()
                 }
             }
         });
@@ -378,8 +380,7 @@ fn a_client_that_trickles_is_cut_off_when_its_time_is_up() {
             thread::sleep(Duration::from_millis(40));
         }
     });
-    slow.set_read_timeout(Some(Duration::from_secs(2)))
-        .unwrap();
+    slow.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     let started = Instant::now();
     let _ = slow.read(&mut [0u8; 64]); // returns when the relay answers or closes
     let closed = started.elapsed();
@@ -406,8 +407,7 @@ fn a_client_that_trickles_its_headers_gives_its_slot_back_within_seconds() {
             thread::sleep(Duration::from_millis(25));
         }
     });
-    slow.set_read_timeout(Some(Duration::from_secs(2)))
-        .unwrap();
+    slow.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     let started = Instant::now();
     let _ = slow.read(&mut [0u8; 64]);
     assert!(
