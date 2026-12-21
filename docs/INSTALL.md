@@ -220,7 +220,8 @@ spendbranch uninstall
 It asks first, then:
 
 1. disconnects the device (revokes it on the server and deletes its key);
-2. removes the Claude Code and Codex hooks (other hooks stay untouched) and the scheduled sync;
+2. removes the Claude Code and Codex hooks (other hooks stay untouched), the
+   `.spendbranch.bak` copies kept beside those files, and the scheduled sync;
 3. takes out the `PATH` lines the install script added (on Windows, the folder in your user
    `Path`);
 4. deletes the data folder and the program itself.
@@ -239,7 +240,7 @@ If the program is already gone, remove what is left:
 | Program | `~/.local/bin/spendbranch` | `%LOCALAPPDATA%\Programs\spendbranch` |
 | PATH | the line marked `# added by the SpendBranch CLI installer` in `~/.profile`, `~/.bashrc`, `~/.bash_profile`, `~/.zshrc`, and `~/.config/fish/conf.d/spendbranch.fish` | that folder in your user `Path` |
 | Data | `~/.config/spendbranch` (or `$XDG_CONFIG_HOME/spendbranch`) | `%APPDATA%\spendbranch` |
-| Hooks | the `spendbranch hook` entries in `~/.claude/settings.json` and `~/.codex/hooks.json` | the same, under your user folder |
+| Hooks | the `spendbranch hook` entries in `~/.claude/settings.json` and `~/.codex/hooks.json`, and the `.spendbranch.bak` file beside each | the same, under your user folder |
 | Schedule | `systemctl --user disable --now spendbranch-sync.timer` (or the `# spendbranch-sync` crontab lines); macOS: `launchctl remove com.spendbranch.sync` | `schtasks /Delete /TN SpendBranchSync /F` |
 
 The device stays registered until it expires; revoke it in "My devices" on the web.

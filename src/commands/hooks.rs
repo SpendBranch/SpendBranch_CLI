@@ -156,6 +156,11 @@ pub(super) fn remove(ctx: &Ctx, source: Source) -> Result<Removal> {
     }
 }
 
+/// Deletes the backup kept beside the agent's file: for `uninstall`, which leaves nothing of ours.
+pub(super) fn remove_backup(ctx: &Ctx, source: Source) -> std::io::Result<()> {
+    hook_file(ctx, source).map_or(Ok(()), |file| agent_files::remove_backup(&file))
+}
+
 pub(super) fn uninstall(ctx: &mut Ctx, source: Source) -> Result<i32> {
     if !supports_hooks(source) {
         let agent = render::agent_name(source);
