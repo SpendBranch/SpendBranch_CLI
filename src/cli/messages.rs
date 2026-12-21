@@ -146,12 +146,15 @@ pub const COMMAND_HELP: [CommandHelp; 13] = [
     },
     CommandHelp {
         name: "sync",
-        usage: "[--dry-run]",
+        usage: "[--dry-run] [--path <file>]",
         about: &[
             "Reads the agents that are turned on and uploads their usage now.",
             "Hooks and the schedule run this for you.",
         ],
-        options: &[("--dry-run", "show what would be uploaded, send nothing")],
+        options: &[
+            ("--dry-run", "show what would be uploaded, send nothing"),
+            ("--path <file>", "also read one transcript kept elsewhere"),
+        ],
     },
     CommandHelp {
         name: "enable",
@@ -474,6 +477,31 @@ pub fn left_the_buffer(n: u64) -> String {
     } else {
         format!("{n} items that were waiting to upload were discarded.")
     }
+}
+
+// --- sync --path ---------------------------------------------------------------------
+
+pub const IMPORT_KIND: &str = "`--path` takes a Claude Code transcript (`.jsonl`) or a Codex rollout (`rollout-*.jsonl`, or `.jsonl.zst` when archived).";
+
+pub fn import_missing(path: &str) -> String {
+    format!("{path}: no such file.")
+}
+
+pub fn import_off(agent: &str, arg: &str) -> String {
+    format!(
+        "{agent} is not on for this device, so {arg} files are not read. Turn it on first: spendbranch enable {arg}"
+    )
+}
+
+pub fn import_unreadable(path: &str) -> String {
+    format!("{path}: could not be read as this kind of file; nothing was imported.")
+}
+
+pub fn imported(path: &str, n: u64) -> String {
+    let events = if n == 1 { "event" } else { "events" };
+    format!(
+        "{path}: {n} usage {events} not sent before. Usage older than the window the company opened is not sent."
+    )
 }
 
 // --- sync --dry-run -------------------------------------------------------------------

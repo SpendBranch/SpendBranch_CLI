@@ -294,6 +294,29 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
+/// A read of one file a person pointed at (`sync --path`) as the store should keep it: only the
+/// observations and the event keys. No cursor is set or removed, so the regular reading of the
+/// agent's folder goes on where it was; no coverage, since one file says nothing of the hours
+/// around it; and what is remembered of the folder (unreadable files, the version, the account)
+/// stays as it was. `None` when the file could not be read at all.
+pub(crate) fn imported(
+    mut out: crate::sources::outcome::ReadOutcome,
+    state: &crate::sources::outcome::ReaderState,
+    unreadable: bool,
+) -> Option<crate::sources::outcome::ReadOutcome> {
+    if unreadable && out.observations.is_empty() {
+        return None;
+    }
+    out.coverage.clear();
+    out.cursor_set.clear();
+    out.cursor_remove.clear();
+    out.unsupported_files = state.unsupported_files.iter().cloned().collect();
+    out.unsupported_files.sort();
+    out.untested_version = state.untested_version.clone();
+    out.account = None;
+    Some(out)
+}
+
 /// Closes a read: adds the `observed` range, and turns the cursors found now into what the
 /// store must change (set what differs, remove what is gone).
 pub(crate) fn settle(

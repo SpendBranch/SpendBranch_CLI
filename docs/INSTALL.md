@@ -180,6 +180,10 @@ spendbranch projects                      # show the choice
 spendbranch sync --dry-run                # what would be uploaded now; sends nothing
 ```
 
+A transcript kept outside the agent's folder (a copy, a backup) can be read too, under the same
+choice of folders: `spendbranch sync --path <file>`. A `rollout-*.jsonl` (or `.jsonl.zst`) is
+taken for Codex, any other `.jsonl` for Claude Code. What was already sent is not sent again.
+
 - The folder is the one the agent was working in, and a folder covers everything inside it. Usage
   of no known folder is left out by `only` and collected otherwise.
 - The choice is applied on your computer, before anything is kept for upload, and your organization

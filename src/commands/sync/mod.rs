@@ -36,6 +36,43 @@ pub(super) struct Tally {
     pub(super) unread: Vec<(Source, u64)>,
     /// Batches sent so far, for the line that turns while one goes.
     pub(super) batches: u64,
+    /// The file of `--path`, read after the agents' folders.
+    pub(super) import: Option<Import>,
+}
+
+/// One transcript kept outside the agent's folder (`sync --path`), and whose it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Import {
+    pub(super) path: std::path::PathBuf,
+    pub(super) source: Source,
+}
+
+impl Import {
+    /// Whose file it is, by its name: Codex names its rollouts `rollout-*.jsonl` (`.zst` once
+    /// archived); any other `.jsonl` is taken for a Claude Code transcript. `Err` is what to say.
+    pub fn of(path: &str) -> std::result::Result<Self, String> {
+        let file = std::path::Path::new(path);
+        let name = file
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        let source = if name.starts_with("rollout-")
+            && (name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"))
+        {
+            Source::Codex
+        } else if name.ends_with(".jsonl") {
+            Source::ClaudeCode
+        } else {
+            return Err(m::IMPORT_KIND.to_owned());
+        };
+        if !file.is_file() {
+            return Err(m::import_missing(path));
+        }
+        Ok(Self {
+            path: file.to_path_buf(),
+            source,
+        })
+    }
 }
 
 /// What reading a source gave.
@@ -122,12 +159,15 @@ fn sent(opened: &Opened) -> Result<()> {
     Ok(())
 }
 
-pub fn run(ctx: &mut Ctx) -> Result<i32> {
+pub fn run(ctx: &mut Ctx, import: Option<&Import>) -> Result<i32> {
     let mut opened = match start(ctx)? {
         Ok(opened) => opened,
         Err(code) => return Ok(code),
     };
-    let mut tally = Tally::default();
+    let mut tally = Tally {
+        import: import.cloned(),
+        ..Tally::default()
+    };
     if ctx.style.tty {
         return steps(ctx, &mut opened, &mut tally);
     }
@@ -166,7 +206,7 @@ pub(super) fn first(ctx: &mut Ctx) -> (Mark, String, String) {
 
 /// `sync --dry-run`: the same reading and the same batches, over a copy of the state held in
 /// memory, and no request at all.
-pub fn dry_run(ctx: &mut Ctx) -> Result<i32> {
+pub fn dry_run(ctx: &mut Ctx, import: Option<&Import>) -> Result<i32> {
     let dir = crate::infra::paths::data_dir(ctx.env)?;
     let mut copy = {
         let store = crate::infra::store::Store::open(&dir)?;
@@ -176,7 +216,10 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<i32> {
         store.scratch_copy()?
     };
     say(ctx, m::DRY_RUN, 0)?;
-    let mut tally = Tally::default();
+    let mut tally = Tally {
+        import: import.cloned(),
+        ..Tally::default()
+    };
     let last = saved(&copy, LAST_GRANTS)?;
     collect(ctx, &mut copy, &mut tally, last.as_ref())?;
     let Some(preview) = preview(&mut copy, &mut tally)? else {

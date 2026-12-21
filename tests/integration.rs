@@ -66,6 +66,8 @@ mod scheduler;
 mod setup;
 #[path = "sync.rs"]
 mod sync;
+#[path = "sync_path.rs"]
+mod sync_path;
 #[path = "sync_rules.rs"]
 mod sync_rules;
 #[path = "tls.rs"]

@@ -473,6 +473,27 @@ pub fn read(config: &Config, state: &ReaderState, now: Iso) -> ReadOutcome {
     scan.finish()
 }
 
+/// One transcript kept outside the agent's folder (a copy, a backup), for `sync --path`: read
+/// from its start, under the same folder filter and pause as the folder. A file under a
+/// `subagents` folder is a subagent's. `None` when it could not be read.
+pub fn read_one(
+    config: &Config,
+    state: &ReaderState,
+    path: &Path,
+    now: Iso,
+) -> Option<ReadOutcome> {
+    let role = if path.components().any(|c| c.as_os_str() == "subagents") {
+        AgentRole::Subagent
+    } else {
+        AgentRole::Main
+    };
+    let listed = [(path.to_path_buf(), role)];
+    let mut scan = Scan::new(config, state, now, &listed);
+    scan.transcript(path, role);
+    let unreadable = scan.unsupported.iter().any(|k| Path::new(k) == path);
+    super::imported(scan.finish(), state, unreadable)
+}
+
 /// A payer found in the transcript wins; otherwise the device's own account is used.
 fn with_account(o: &mut UsageObservation, local: &account::LocalAccount) {
     if o.payer_account_ref.is_none() {
