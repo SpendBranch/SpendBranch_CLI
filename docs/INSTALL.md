@@ -201,7 +201,8 @@ spendbranch sync --dry-run                # what would be uploaded now; sends no
 - A sync started by the schedule or by a hook also puts back the schedule and the hooks that `setup`
   installed, when they are gone or were written by an older version. What you took out with
   `spendbranch hooks uninstall <agent>` or `spendbranch logout`, or turned off with
-  `spendbranch disable <agent>`, stays out.
+  `spendbranch disable <agent>`, stays out. A schedule you turned off with the system's own tools
+  (Task Scheduler, `systemctl --user disable`, a commented crontab line, `launchctl disable`) stays off.
 - During a sync, what the company authorized is asked at most every 10 minutes, or on every sync
   while it keeps an agent from being read; `spendbranch status` always asks the server.
 - A batch the server refuses as out of contract, or as too large, is split until the item at

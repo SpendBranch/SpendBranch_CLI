@@ -112,6 +112,34 @@ pub fn has_cron(existing: &str) -> bool {
     existing.lines().any(|l| l.trim_end().ends_with(CRON_TAG))
 }
 
+/// Every crontab line of ours is commented out: the person turned the schedule off.
+pub fn cron_off(existing: &str) -> bool {
+    has_cron(existing)
+        && existing
+            .lines()
+            .filter(|l| l.trim_end().ends_with(CRON_TAG))
+            .all(|l| l.trim_start().starts_with('#'))
+}
+
+/// `systemctl is-enabled` said that the person turned the timer off.
+pub fn systemd_off(said: &str) -> bool {
+    matches!(said.trim(), "disabled" | "masked")
+}
+
+/// `launchctl print-disabled` lists the agent as disabled (`=> true` before macOS 13).
+pub fn launchd_off(said: &str) -> bool {
+    let name = format!("\"{LAUNCHD_LABEL}\"");
+    said.lines()
+        .filter_map(|l| l.trim().strip_prefix(&name)?.trim().strip_prefix("=>"))
+        .any(|state| matches!(state.trim(), "disabled" | "true"))
+}
+
+/// The task as `schtasks /Query /XML` prints it: the task, or one of its triggers, is disabled.
+/// We never write that.
+pub fn windows_task_off(said: &str) -> bool {
+    said.contains("<Enabled>false</Enabled>")
+}
+
 fn xml(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")

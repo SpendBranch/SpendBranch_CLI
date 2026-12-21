@@ -1,7 +1,7 @@
 //! What `sync` puts back on its own: the schedule and the hooks this program installed, when they
 //! are gone or were written by another version. `setup` and `hooks install` leave a note of what
 //! they installed, and what the person takes out (`hooks uninstall`, `logout`) loses its note:
-//! only what has a note is ever put back.
+//! only what has a note is ever put back. A schedule turned off with the system's own tools stays off.
 use super::{Ctx, Result, hooks};
 use crate::cli::VERSION;
 use crate::contract::Source;
@@ -98,9 +98,13 @@ pub(super) fn run(ctx: &mut Ctx, store: &Store) {
     };
     let ours = note.split_once(' ').is_some_and(|(_, path)| path == exe);
     let platform = ctx.system.platform();
-    if on.is_empty()
-        || !ours
-        || (note == schedule_note(&exe) && scheduler::installed(ctx.system, ctx.env, platform))
+    if on.is_empty() || !ours {
+        return;
+    }
+    // One the person turned off keeps the note of the other version: it is written again when it
+    // is on again.
+    if scheduler::installed(ctx.system, ctx.env, platform)
+        && (note == schedule_note(&exe) || scheduler::turned_off(ctx.system, ctx.env, platform))
     {
         return;
     }

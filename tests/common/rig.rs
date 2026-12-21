@@ -121,6 +121,7 @@ impl System for FakeSystem {
         let task = args
             .iter()
             .position(|a| *a == "/XML")
+            .filter(|_| args[0] == "/Create")
             .map(|at| utf16(&std::fs::read(args[at + 1]).unwrap()));
         self.ran.borrow_mut().push((
             program.to_owned(),

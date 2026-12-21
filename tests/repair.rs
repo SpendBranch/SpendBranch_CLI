@@ -273,3 +273,83 @@ fn on_windows_a_task_that_is_gone_is_created_again() {
         );
     }
 }
+
+#[test]
+fn a_schedule_the_person_turned_off_stays_off_after_an_update_until_it_is_on_again() {
+    let rig = set_up();
+    installed_by(&rig, "0.0.9");
+    let state = "systemctl --user is-enabled spendbranch-sync.timer";
+    for off in ["disabled\n", "masked\n"] {
+        rig.system.answer(state, 0, off);
+        sync(&rig);
+        let calls = rig.system.tool_calls("systemctl");
+        assert!(calls.iter().all(|c| c[1] != "enable"), "{calls:?}");
+    }
+    rig.system.answer(state, 0, "enabled\n");
+    sync(&rig);
+    let calls = rig.system.tool_calls("systemctl");
+    assert!(calls.iter().any(|c| c[1] == "enable"), "{calls:?}");
+}
+
+#[test]
+fn crontab_lines_the_person_commented_out_stay_that_way_after_an_update() {
+    let rig = set_up();
+    installed_by(&rig, "0.0.9");
+    fs::remove_dir_all(rig.unit_dir()).unwrap();
+    rig.system.answer("systemctl --user", 1, "");
+    let line = "*/30 * * * * '/old/spendbranch' sync # spendbranch-sync\n";
+    for (crontab, written) in [(format!("#{line}"), false), (line.to_owned(), true)] {
+        rig.system.ran.borrow_mut().clear();
+        rig.system.answer("crontab -l", 0, &crontab);
+        sync(&rig);
+        let calls = rig.system.tool_calls("crontab");
+        assert_eq!(calls.iter().any(|c| c[0] == "-"), written, "{calls:?}");
+    }
+}
+
+#[test]
+fn on_windows_a_task_the_person_disabled_stays_disabled_after_an_update() {
+    let mut rig = Rig::new();
+    rig.system.platform = Platform::Windows;
+    authorize(&rig);
+    fs::create_dir_all(rig.dir.path().join(".claude")).unwrap();
+    assert_eq!(rig.run(&["setup"]).code, 0);
+    installed_by(&rig, "0.0.9");
+    for (enabled, created) in [("false", false), ("true", true)] {
+        rig.system.ran.borrow_mut().clear();
+        rig.system.answer(
+            "schtasks /Query /TN SpendBranchSync /XML",
+            0,
+            &format!("<Task><Settings><Enabled>{enabled}</Enabled></Settings></Task>"),
+        );
+        sync(&rig);
+        let calls = rig.system.tool_calls("schtasks");
+        assert_eq!(
+            calls.iter().any(|c| c[0] == "/Create"),
+            created,
+            "{calls:?}"
+        );
+    }
+}
+
+#[test]
+fn on_macos_an_agent_the_person_disabled_is_not_loaded_after_an_update() {
+    let mut rig = Rig::new();
+    rig.system.platform = Platform::MacOs;
+    authorize(&rig);
+    fs::create_dir_all(rig.dir.path().join(".claude")).unwrap();
+    assert_eq!(rig.run(&["setup"]).code, 0);
+    installed_by(&rig, "0.0.9");
+    rig.system.answer("id -u", 0, "501\n");
+    for (state, loaded) in [("disabled", false), ("true", false), ("enabled", true)] {
+        rig.system.ran.borrow_mut().clear();
+        rig.system.answer(
+            "launchctl print-disabled gui/501",
+            0,
+            &format!("disabled services = {{\n\t\"com.spendbranch.sync\" => {state}\n}}\n"),
+        );
+        sync(&rig);
+        let calls = rig.system.tool_calls("launchctl");
+        assert_eq!(calls.iter().any(|c| c[0] == "load"), loaded, "{calls:?}");
+    }
+}
