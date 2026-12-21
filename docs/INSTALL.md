@@ -57,7 +57,8 @@ $env:SPENDBRANCH_SERVER = 'https://...'; irm https://github.com/SpendBranch/Spen
 command again. Both check the SHA-256 and replace the program in place, so the hooks and the
 scheduled sync keep working. If Claude Code sends its logs through `spendbranch relay`, also run
 `spendbranch otel claude-code` again and reload the file it writes: the settings it hands Claude
-Code can change between versions.
+Code can change between versions. On Windows, close a `spendbranch relay` left open since an earlier
+update first: the program it runs cannot be replaced.
 
 ### Options
 

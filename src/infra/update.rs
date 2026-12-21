@@ -143,14 +143,23 @@ pub fn swap(new: &Path, exe: &Path) -> io::Result<()> {
 
 /// Puts `new` where `exe` is, or will be. A running .exe cannot be overwritten, but it can be renamed: it is
 /// moved aside, and deleted by whoever comes after it stopped running (the next update, the
-/// installer or `uninstall`).
+/// installer or `uninstall`). While it still runs (`relay` stays open), there is nowhere to move
+/// this one to.
 #[cfg(windows)]
 pub fn swap(new: &Path, exe: &Path) -> io::Result<()> {
     let mut old = exe.as_os_str().to_owned();
     old.push(".old");
     let old = PathBuf::from(old);
-    let _ = fs::remove_file(&old);
     let there = exe.exists();
+    match fs::remove_file(&old) {
+        Err(e) if there && e.kind() != io::ErrorKind::NotFound => {
+            return Err(io::Error::new(
+                e.kind(),
+                "the version before the last update is still running: close `spendbranch relay` and try again",
+            ));
+        }
+        _ => {}
+    }
     if there {
         fs::rename(exe, &old)?;
     }
