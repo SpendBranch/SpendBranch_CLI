@@ -1218,3 +1218,84 @@ fn a_switch_is_remembered_even_when_nothing_else_of_the_read_is_kept() {
     log_in(&rig, "org_a");
     assert_eq!(payers(&rig.collect_at(on_day("12:00:00"))), [nobody("r1")]);
 }
+
+/// A repository with an `origin` and a worktree of it, which can be removed. `None` without git.
+fn worktree(root: &Path) -> Option<(PathBuf, impl Fn(&[&str]) + use<>)> {
+    std::process::Command::new("git")
+        .arg("--version")
+        .output()
+        .ok()?;
+    let main = root.join("work/portal");
+    fs::create_dir_all(&main).unwrap();
+    let git = move |args: &[&str]| {
+        let done = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(&main)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{args:?}: {done:?}");
+    };
+    let tree = root.join("orca/workspaces/portal/abc-1");
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "x"]);
+    git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/acme/portal.git",
+    ]);
+    git(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "me/abc-1",
+        tree.to_str().unwrap(),
+    ]);
+    Some((tree, git))
+}
+
+#[test]
+fn a_worktree_removed_before_the_next_read_keeps_its_repository() {
+    let mut rig = Rig::new();
+    let Some((tree, git)) = worktree(rig.root.path()) else {
+        return; // no git on this machine
+    };
+    let cwd = tree.to_str().unwrap().to_owned();
+    let file = rig.path("p/s1.jsonl");
+    let first = line_in("s1", "r1", "2026-06-01T10:00:00Z", 5, &cwd);
+    write(&file, std::slice::from_ref(&first));
+    rig.collect();
+
+    git(&["worktree", "remove", &cwd]);
+    let second = line_in("s1", "r2", "2026-06-01T10:05:00Z", 5, &cwd);
+    write(&file, &[first, second]);
+    let out = rig.collect();
+    let found: Vec<_> = out
+        .observations
+        .iter()
+        .map(|o| o.repository.as_ref().map(|r| r.as_str()))
+        .collect();
+    assert_eq!(found, [Some("github.com/acme/portal")]);
+}
+
+#[test]
+fn a_folder_that_is_still_there_without_an_origin_does_not_use_the_remembered_one() {
+    let mut rig = Rig::new();
+    let Some((tree, git)) = worktree(rig.root.path()) else {
+        return;
+    };
+    let cwd = tree.to_str().unwrap().to_owned();
+    let file = rig.path("p/s1.jsonl");
+    let first = line_in("s1", "r1", "2026-06-01T10:00:00Z", 5, &cwd);
+    write(&file, std::slice::from_ref(&first));
+    rig.collect();
+
+    git(&["remote", "remove", "origin"]);
+    let second = line_in("s1", "r2", "2026-06-01T10:05:00Z", 5, &cwd);
+    write(&file, &[first, second]);
+    let out = rig.collect();
+    assert_eq!(out.observations.len(), 1);
+    assert!(out.observations[0].repository.is_none());
+}

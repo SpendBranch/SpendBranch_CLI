@@ -1,5 +1,6 @@
 //! Turns a project folder into `host/owner/name` by asking git for its `origin`.
 //! No shell, a short timeout, and the folder itself never leaves this module.
+use super::fnv;
 use crate::sources::repository::repository_key_of;
 use std::{
     collections::HashMap,
@@ -16,6 +17,14 @@ pub struct RepoResolver {
     home: Option<PathBuf>,
     timeout: Duration,
     cache: HashMap<String, Option<String>>,
+    known: HashMap<u64, String>,
+    /// What git answered now, to be remembered: [`folder_hash`] and the repository.
+    pub found: Vec<(u64, String)>,
+}
+
+/// What stands for a folder where its repository is remembered: its name is not kept.
+pub fn folder_hash(cwd: &str) -> u64 {
+    fnv(cwd.as_bytes())
 }
 
 impl RepoResolver {
@@ -29,21 +38,38 @@ impl RepoResolver {
             home,
             timeout,
             cache: HashMap::new(),
+            known: HashMap::new(),
+            found: Vec::new(),
         }
     }
 
+    /// With the repositories remembered of folders, for the ones that are gone by now (a git
+    /// worktree is removed as soon as its branch is merged).
+    pub fn knowing(mut self, known: HashMap<u64, String>) -> Self {
+        self.known = known;
+        self
+    }
+
     /// `None` for the home folder, a filesystem root, a relative path, a folder with no
-    /// `origin`, or git failing or taking too long. Answers are cached per folder.
+    /// `origin`, or git failing or taking too long. A folder that is gone has the repository
+    /// remembered of it. Answers are cached per folder.
     pub fn resolve(&mut self, cwd: &str) -> Option<String> {
         if let Some(known) = self.cache.get(cwd) {
             return known.clone();
         }
         let found = self
             .is_project_folder(cwd)
-            .then(|| self.ask_git(cwd))
+            .then(|| self.ask_git(cwd).or_else(|| self.remembered(cwd)))
             .flatten();
         self.cache.insert(cwd.to_owned(), found.clone());
         found
+    }
+
+    fn remembered(&self, cwd: &str) -> Option<String> {
+        let gone =
+            std::fs::symlink_metadata(cwd).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        gone.then(|| self.known.get(&folder_hash(cwd)).cloned())
+            .flatten()
     }
 
     fn is_project_folder(&self, cwd: &str) -> bool {
@@ -85,7 +111,13 @@ impl RepoResolver {
         command
     }
 
-    fn ask_git(&self, cwd: &str) -> Option<String> {
+    fn ask_git(&mut self, cwd: &str) -> Option<String> {
+        let repository = self.run_git(cwd)?;
+        self.found.push((folder_hash(cwd), repository.clone()));
+        Some(repository)
+    }
+
+    fn run_git(&self, cwd: &str) -> Option<String> {
         let mut command = self.build_command(cwd);
         let mut child = command.spawn().ok()?;
         let deadline = Instant::now() + self.timeout;

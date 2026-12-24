@@ -64,6 +64,8 @@ impl Store {
         for id in &dropped {
             tx.execute("DELETE FROM spool WHERE id = ?1", [id])?;
         }
+        // Only a hash says whose folder each one is: all are forgotten, and learned again.
+        tx.execute("DELETE FROM folder_repository", [])?;
         // A waiting report may carry the hours of what is now left out. A full buffer is
         // about no folder, so that gap stays.
         if rule.filters() {

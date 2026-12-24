@@ -50,6 +50,8 @@ pub struct ReaderState<'a> {
     pub filter: Filter,
     /// The local account as last seen (Claude Code only).
     pub account: Option<SeenAccount>,
+    /// The repository of folders seen before, by the hash of the folder.
+    pub repositories: HashMap<u64, String>,
     seen: Box<dyn Fn(u64) -> bool + 'a>,
 }
 
@@ -67,6 +69,7 @@ impl<'a> ReaderState<'a> {
             skip_before: None,
             filter: Filter::default(),
             account: None,
+            repositories: HashMap::new(),
             seen: Box::new(seen),
         }
     }
@@ -109,6 +112,8 @@ pub struct ReadOutcome {
     pub untested_version: Option<String>,
     /// The local account to remember, when this read found it changed.
     pub account: Option<SeenAccount>,
+    /// The repositories git named in this read, by the hash of the folder.
+    pub repositories: Vec<(u64, String)>,
 }
 
 impl ReadOutcome {
@@ -126,6 +131,7 @@ impl ReadOutcome {
             unsupported_files: vec![],
             untested_version: None,
             account: None,
+            repositories: vec![],
         }
     }
 }

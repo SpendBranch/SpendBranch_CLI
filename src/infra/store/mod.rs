@@ -5,6 +5,7 @@ mod account;
 mod filter;
 mod outbox;
 mod reads;
+mod repositories;
 
 use super::private_fs;
 use crate::contract::{Iso, Source};
@@ -145,6 +146,12 @@ const MIGRATIONS: &[&str] = &[
     CREATE TABLE folder_rule(id INTEGER PRIMARY KEY, since_ms INTEGER NOT NULL,
         rule TEXT NOT NULL);
     ALTER TABLE spool ADD COLUMN folder TEXT;
+",
+    "
+    -- The repository of each folder, for a session read after its folder is gone (a git
+    -- worktree). Only a hash of the folder: its name is not kept.
+    CREATE TABLE folder_repository(folder_hash INTEGER PRIMARY KEY, repository TEXT NOT NULL,
+        seen_ms INTEGER NOT NULL);
 ",
 ];
 

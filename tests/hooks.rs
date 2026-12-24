@@ -380,6 +380,21 @@ fn the_command_is_quoted_for_the_shell_of_each_system() {
     );
 }
 
+#[test]
+fn the_folder_comes_only_from_its_own_field() {
+    use spendbranch::hooks::folder;
+    let input = json!({"cwd": "/w/app", "transcript_path": "/secret"}).to_string();
+    assert_eq!(folder(input.as_bytes()).as_deref(), Some("/w/app"));
+    for body in [
+        r#"{"cwd": 5}"#,
+        r#"{"transcript_path": "/secret"}"#,
+        "garbage",
+        "",
+    ] {
+        assert_eq!(folder(body.as_bytes()), None, "{body}");
+    }
+}
+
 // --- the hook itself ------------------------------------------------------------------
 
 #[test]

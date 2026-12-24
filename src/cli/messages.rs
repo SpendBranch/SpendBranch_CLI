@@ -456,6 +456,13 @@ pub fn projects_view(rule: &Rule) -> String {
     lines.join("\n")
 }
 
+/// The folder of Orca's worktrees is there and the rule does not reach it.
+pub fn orca_left_out(path: &str) -> String {
+    format!(
+        "Orca keeps its worktrees in {path}, which is not collected.\nTo collect them:    spendbranch projects include \"{path}\""
+    )
+}
+
 pub fn already_collected(path: &str) -> String {
     format!("{path} is already collected.")
 }

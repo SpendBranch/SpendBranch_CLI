@@ -184,6 +184,11 @@ spendbranch sync --dry-run                # what would be uploaded now; sends no
   collected.
 - Leaving a folder out discards what of it was waiting to upload. Taking it back does not send what
   you did there meanwhile. What was already uploaded stays on the server.
+- Orca keeps its git worktrees in `~/orca/workspaces`. With `only`, that folder has to be on the
+  list too: `spendbranch projects include ~/orca/workspaces`. `projects` and `status` say so when
+  it is missing.
+- A worktree removed before the next sync keeps its repository in Claude Code sessions, as long as
+  the hook or a sync saw the folder while it existed.
 - OpenTelemetry does not say the folder, so `spendbranch relay` discards everything while a folder
   is left out.
 - `spendbranch disable <agent>` pauses an agent: what was waiting is discarded, and what you do

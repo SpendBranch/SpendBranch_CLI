@@ -1,6 +1,6 @@
 //! What readers leave behind: the buffer, pending coverage, seen keys and cursors, all
 //! committed together.
-use super::{Result, Store, account::paused, filter};
+use super::{Result, Store, account::paused, filter, repositories};
 use crate::contract::{CoverageReport, Iso, Source};
 use crate::sources::folders::Folder;
 use crate::sources::outcome::{ReadOutcome, ReaderState, SeenAccount};
@@ -89,6 +89,7 @@ impl Store {
         let mut state = ReaderState::new(cursors, unsupported, untested, is_seen);
         state.skip_before = skip_before.and_then(Iso::from_millis);
         state.filter = self.folder_filter()?;
+        state.repositories = self.repositories()?;
         if source == Source::ClaudeCode {
             state.account = self
                 .meta_get(CLAUDE_ACCOUNT)?
@@ -146,6 +147,7 @@ impl Store {
         write_seen(&tx, name, outcome)?;
         write_cursors(&tx, name, outcome)?;
         write_unsupported(&tx, name, outcome)?;
+        repositories::write(&tx, &outcome.repositories, outcome.read_at)?;
         tx.execute(
             "INSERT INTO source(name, last_read_at, untested_version) VALUES(?1, ?2, ?3)
              ON CONFLICT(name) DO UPDATE SET last_read_at = excluded.last_read_at,

@@ -315,7 +315,7 @@ impl<'a> Scan<'a> {
             },
             fresh: HashSet::new(),
             local,
-            repos: RepoResolver::new(config.home.clone()),
+            repos: RepoResolver::new(config.home.clone()).knowing(state.repositories.clone()),
             folders: Folders::default(),
             cursors: HashMap::new(),
             unsupported: Vec::new(),
@@ -459,6 +459,7 @@ impl<'a> Scan<'a> {
         settle(&mut self.out, &self.state.cursors, self.cursors);
         self.out.unsupported_files = self.unsupported;
         self.out.untested_version = self.untested;
+        self.out.repositories = self.repos.found;
         self.out
     }
 }

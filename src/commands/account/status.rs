@@ -69,7 +69,8 @@ pub fn status(ctx: &mut Ctx) -> Result<i32> {
                 key_in_file: account.keys.backend() == Backend::File,
             };
             let screen = render::status(ctx.style, Some(&remote), &local, now());
-            say(ctx, &screen, 0)
+            say(ctx, &screen, 0)?;
+            crate::commands::projects::say_orca_left_out(ctx, &local.folders)
         }
         Err(text) => local_only(ctx, &text, &local),
     }

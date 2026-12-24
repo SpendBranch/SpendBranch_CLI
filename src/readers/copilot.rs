@@ -47,7 +47,7 @@ struct WorkspaceJson {
 
 pub fn read(cfg: &Config, state: &ReaderState, now: Iso) -> ReadOutcome {
     let mut out = ReadOutcome::empty(Source::Copilot, now);
-    let mut resolver = RepoResolver::new(cfg.home.clone());
+    let mut resolver = RepoResolver::new(cfg.home.clone()).knowing(state.repositories.clone());
     let skip_before = state.skip_before.map(|iso| iso.millis()).unwrap_or(0);
     for ws_root in &cfg.chat_roots {
         if !ws_root.is_dir() {
@@ -81,6 +81,7 @@ pub fn read(cfg: &Config, state: &ReaderState, now: Iso) -> ReadOutcome {
             );
         }
     }
+    out.repositories = resolver.found;
     out
 }
 

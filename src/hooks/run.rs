@@ -1,6 +1,6 @@
 //! The rules of the hook itself: what it may log, and when it starts a `sync`. Pure.
 use crate::contract::Iso;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 /// A `Stop` (or anything that is not the end of a session) starts a `sync` at most this often.
 pub const INTERVAL_MS: i64 = 10 * 60 * 1000;
@@ -22,16 +22,23 @@ pub fn plain(text: &str) -> Option<String> {
     ok.then(|| text.to_owned())
 }
 
-/// The event and the session out of Claude's stdin JSON. The rest of it (the transcript path,
-/// the prompt) is never looked at.
+/// The event and the session out of Claude's stdin JSON. Of the rest of it only [`folder`] is
+/// looked at: never the transcript path nor the prompt.
 pub fn parse_input(bytes: &[u8]) -> (Option<String>, Option<String>) {
-    let Ok(Value::Object(map)) =
-        serde_json::from_slice::<Value>(&bytes[..bytes.len().min(MAX_INPUT)])
-    else {
+    let Some(map) = object(bytes) else {
         return (None, None);
     };
     let field = |k: &str| map.get(k).and_then(Value::as_str).and_then(plain);
     (field("hook_event_name"), field("session_id"))
+}
+
+/// The folder the agent is working in, out of the same JSON. It is never logged.
+pub fn folder(bytes: &[u8]) -> Option<String> {
+    object(bytes)?.get("cwd")?.as_str().map(str::to_owned)
+}
+
+fn object(bytes: &[u8]) -> Option<Map<String, Value>> {
+    serde_json::from_slice(&bytes[..bytes.len().min(MAX_INPUT)]).ok()
 }
 
 /// A line of `hook.log`.
