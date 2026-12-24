@@ -134,14 +134,14 @@ pub(crate) struct OffsetCursor {
 }
 
 /// Reads complete lines added after the previous [`OffsetCursor`] with bounded line length (`MAX_LINE`).
-/// Returns `Ok(None)` if unchanged or vanished; refuses symlinks via `Err`.
+/// `on_line` is told where the read started, and the line. Returns `Ok(None)` if unchanged or vanished; refuses symlinks via `Err`.
 pub(crate) fn read_jsonl_incremental<F>(
     path: &std::path::Path,
     known: Option<&OffsetCursor>,
     mut on_line: F,
 ) -> std::io::Result<Option<OffsetCursor>>
 where
-    F: FnMut(&str),
+    F: FnMut(u64, &str),
 {
     use lines::{Lines, MAX_LINE, Next};
     use std::io::{BufReader, Seek, SeekFrom};
@@ -194,7 +194,7 @@ where
     while let Next::Line { too_long } = reader.next(&mut buf)? {
         if !too_long {
             let line = String::from_utf8_lossy(&buf);
-            on_line(&line);
+            on_line(start, &line);
         }
     }
     let end = reader.complete_end;
@@ -220,8 +220,10 @@ pub(crate) fn uri_to_folder(raw: &str) -> Option<String> {
     if raw.is_empty() || raw.bytes().any(|b| b < 0x20) {
         return None;
     }
-    if raw.len() >= 7 && raw[..7].eq_ignore_ascii_case("file://") {
-        let without_scheme = &raw[7..];
+    // Checked: a letter of several bytes may lie across the seventh.
+    if let Some((scheme, without_scheme)) = raw.split_at_checked(7)
+        && scheme.eq_ignore_ascii_case("file://")
+    {
         let body = without_scheme
             .split(['?', '#'])
             .next()

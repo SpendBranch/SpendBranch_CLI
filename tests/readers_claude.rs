@@ -1299,3 +1299,51 @@ fn a_folder_that_is_still_there_without_an_origin_does_not_use_the_remembered_on
     assert_eq!(out.observations.len(), 1);
     assert!(out.observations[0].repository.is_none());
 }
+
+#[test]
+fn a_payer_named_before_an_incremental_read_still_pays() {
+    let mut rig = Rig::new();
+    let path = rig.path("p/s1.jsonl");
+    let bridge = json!({"type": "bridge-session", "sessionId": "s1",
+        "ownerOrganizationUuid": "org_bridge"});
+    write(
+        &path,
+        &[
+            bridge.to_string(),
+            line("s1", "r1", "2026-06-01T10:00:00Z", 5),
+        ],
+    );
+    rig.collect();
+    append(&path, &[line("s1", "r2", "2026-06-01T10:05:00Z", 5)]);
+    let second = rig.collect();
+    assert_eq!(ids(&second), ["r2"]);
+    assert_eq!(
+        second.observations[0]
+            .payer_account_ref
+            .as_ref()
+            .map(|a| a.as_str()),
+        Some("org_bridge")
+    );
+}
+
+#[test]
+fn an_answer_without_a_request_id_is_held_until_it_settles_too() {
+    let mut rig = Rig::new();
+    let path = rig.path("p/s1.jsonl");
+    let copy = |output: u64| {
+        json!({"type": "assistant", "sessionId": "s1", "timestamp": "2026-06-01T11:59:00Z",
+            "message": {"id": "msg_1", "model": "claude-test-1",
+                "usage": {"input_tokens": 10, "output_tokens": output}}})
+        .to_string()
+    };
+    write(&path, &[copy(1)]);
+    set_age(&path, 5);
+    assert!(rig.collect().observations.is_empty(), "still growing");
+    append(&path, &[copy(40)]);
+    let settled = rig.collect();
+    assert_eq!(ids(&settled), ["msg:msg_1"]);
+    assert_eq!(
+        settled.observations[0].counters.output_tokens.get(),
+        Some(40)
+    );
+}

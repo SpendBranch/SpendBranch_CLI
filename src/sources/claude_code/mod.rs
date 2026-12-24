@@ -69,6 +69,9 @@ pub struct ReadResult {
     /// Every folder named in what was read. Never serialized.
     #[serde(skip)]
     pub seen_folders: Vec<Arc<str>>,
+    /// Who pays, as the transcript says: a later read of the same file starts from it.
+    #[serde(skip)]
+    pub payer: Option<String>,
     pub new_keys: Vec<String>,
     /// 1-based line numbers the parser could not use.
     pub unsupported_lines: Vec<usize>,

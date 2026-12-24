@@ -445,12 +445,22 @@ impl<'a> Scan<'a> {
         }
         self.cursors.insert(key, cursor_json(&cursor));
         self.untested = result.untested_version.clone().or(self.untested.take());
-        for (observation, cwd) in result.observations.into_iter().zip(result.folders) {
+        // The repository and the branch are of the folder the session began in: when that one
+        // is left out, they stay here even if a later turn was made elsewhere.
+        let begun_in = self.folders.of(result.begun_in.as_deref());
+        for (mut observation, cwd) in result.observations.into_iter().zip(result.folders) {
             let folder = self.folders.of(cwd.as_deref());
             if self
                 .state
                 .collects(folder.as_deref(), observation.occurred_at)
             {
+                if begun_in.is_some()
+                    && !self
+                        .state
+                        .collects(begun_in.as_deref(), observation.occurred_at)
+                {
+                    (observation.repository, observation.branch) = (None, None);
+                }
                 self.out.observations.push(observation);
                 self.out.folders.push(folder);
             }

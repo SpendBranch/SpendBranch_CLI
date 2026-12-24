@@ -651,3 +651,44 @@ fn the_speed_in_force_survives_an_incremental_read() {
     fs::write(&file, &text).unwrap();
     assert_eq!(speeds(&rig.collect()), [Some(Speed::Ultrafast)]);
 }
+
+#[test]
+fn a_response_written_again_after_a_read_does_not_stop_the_thread() {
+    let mut rig = Rig::new();
+    let path = rig.session("2026/06/01/rollout-a.jsonl");
+    let (two, three) = (rollout(THREAD, 2, 9), rollout(THREAD, 3, 9));
+    write(&path, &two);
+    rig.collect();
+    let again = two.lines().last().unwrap();
+    append(&path, &format!("{again}\n{}", &three[two.len()..]));
+    let second = rig.collect();
+    assert_eq!(ids(&second), [format!("resp_{THREAD}_2")]);
+    assert!(gaps(&second).is_empty());
+}
+
+#[test]
+fn a_session_begun_in_a_folder_left_out_never_names_its_repository() {
+    use spendbranch::readers::named_folder;
+    use spendbranch::sources::folders::{Mode, Rule};
+    let mut rig = Rig::new();
+    let text = rollout(THREAD, 2, 9)
+        .replace(
+            "\"cli_version\"",
+            "\"cwd\":\"/nonexistent/secret\",\"cli_version\"",
+        )
+        .replace(
+            "\"model\":\"gpt-test-1\"",
+            "\"cwd\":\"/nonexistent/open\",\"model\":\"gpt-test-1\"",
+        );
+    write(&rig.session("2026/06/01/rollout-a.jsonl"), &text);
+    let rule = Rule {
+        mode: Mode::Except,
+        folders: vec![named_folder("/nonexistent/secret", None).0],
+    };
+    rig.store.set_folder_rule(&rule, 0).unwrap();
+    let out = rig.collect();
+    assert_eq!(out.observations.len(), 2, "made in the other folder");
+    for o in &out.observations {
+        assert_eq!((&o.repository, &o.branch), (&None, &None));
+    }
+}

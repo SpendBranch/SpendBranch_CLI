@@ -34,6 +34,12 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// The payer named in the part of the file read before.
+    pub fn paid_by(mut self, payer: Option<String>) -> Self {
+        self.payer = payer;
+        self
+    }
+
     /// A line the reader refused to load (too long to be a usage record). It counts as
     /// an unsupported line, so a file full of them becomes a gap.
     pub fn push_unsupported_line(&mut self) {
@@ -182,7 +188,7 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if m.counters[..4].iter().all(|c| c.is_none_or(|c| c == 0)) {
-                continue; // nothing priced in this message
+                continue; // no usage
             }
             if let Some(observation) = observation_of(&key, m, self.payer.as_deref()) {
                 observations.push(observation);
@@ -199,6 +205,7 @@ impl<'a> Parser<'a> {
             observations,
             folders,
             seen_folders: self.folders,
+            payer: self.payer,
             new_keys,
             unsupported_lines: self.unsupported,
             untested_version: self.untested,

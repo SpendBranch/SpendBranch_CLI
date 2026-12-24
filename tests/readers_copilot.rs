@@ -454,3 +454,97 @@ fn what_waits_to_be_sent_leaves_when_its_folder_is_left_out() {
     rig.store.set_folder_rule(&rule, 0).unwrap();
     assert_eq!(rig.store.pending_counts().unwrap().0, 0);
 }
+
+/// The chat as VS Code writes it: a snapshot, then changes that name what they change (`k`).
+fn log(changes: &[serde_json::Value]) -> Vec<serde_json::Value> {
+    let mut lines = vec![json!({"kind": 0, "v": {"sessionId": "s-log", "requests": []}})];
+    lines.extend_from_slice(changes);
+    lines
+}
+
+fn asked(id: &str) -> serde_json::Value {
+    json!({"kind": 2, "k": ["requests"], "v": [{"requestId": id, "modelId": "copilot/gpt-4o",
+        "timestamp": 1780310000000_i64, "message": {"text": "SECRET"}}]})
+}
+
+fn answered(at: usize, id: &str, output: u64) -> serde_json::Value {
+    json!({"kind": 1, "k": ["requests", at, "result"], "v": {"metadata": {"responseId": id,
+        "resolvedModel": "gpt-4o", "promptTokens": 80, "outputTokens": output}}})
+}
+
+fn outputs(outcome: &ReadOutcome) -> Vec<(&str, Option<u64>)> {
+    outcome
+        .observations
+        .iter()
+        .map(|o| (o.external_event_id.as_str(), o.counters.output_tokens.get()))
+        .collect()
+}
+
+#[test]
+fn the_counters_written_after_the_request_are_read() {
+    let mut rig = Rig::new();
+    let chat = rig.empty_root().join("c.jsonl");
+    rig.write_chat(
+        &chat,
+        &log(&[
+            asked("r1"),
+            json!({"kind": 1, "k": ["requests", 0, "responseId"], "v": "p1"}),
+            answered(0, "p1", 30),
+            asked("r2"),
+            json!({"kind": 1, "k": ["requests", 1, "completionTokens"], "v": 7}),
+        ]),
+    );
+    assert_eq!(outputs(&rig.collect()), [("p1", Some(30)), ("r2", Some(7))]);
+    assert!(rig.collect().observations.is_empty());
+}
+
+#[test]
+fn counters_that_come_in_a_later_read_find_their_request() {
+    let mut rig = Rig::new();
+    let chat = rig.empty_root().join("c.jsonl");
+    rig.write_chat(&chat, &log(&[asked("r1")]));
+    assert!(rig.collect().observations.is_empty());
+    let mut file = fs::OpenOptions::new().append(true).open(&chat).unwrap();
+    writeln!(file, "{}", answered(0, "p1", 30)).unwrap();
+    file.set_modified(SystemTime::now() - Duration::from_secs(3600))
+        .unwrap();
+    assert_eq!(outputs(&rig.collect()), [("r1", Some(30))]);
+}
+
+#[test]
+fn what_was_still_being_written_is_sent_once_the_file_settles() {
+    let mut rig = Rig::new();
+    let chat = rig.empty_root().join("c.jsonl");
+    rig.write_chat(&chat, &log(&[asked("r1"), answered(0, "p1", 30)]));
+    let age = |seconds: u64| {
+        let at = std::time::UNIX_EPOCH
+            + Duration::from_millis(u64::try_from(now().millis()).unwrap() - seconds * 1000);
+        File::options()
+            .write(true)
+            .open(&chat)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+    };
+    age(5);
+    assert!(rig.collect().observations.is_empty());
+    age(5);
+    let later = Iso::from_millis(now().millis() + 60_000).unwrap();
+    let state = rig.store.reader_state(Source::Copilot).unwrap();
+    assert_eq!(
+        outputs(&read(&rig.config(), &state, later)),
+        [("r1", Some(30))]
+    );
+}
+
+#[test]
+fn a_request_asked_again_takes_the_place_of_the_ones_after_it() {
+    let mut rig = Rig::new();
+    let mut again = asked("r3");
+    again["i"] = json!(1);
+    rig.write_chat(
+        &rig.empty_root().join("c.jsonl"),
+        &log(&[asked("r1"), asked("r2"), again, answered(1, "p3", 9)]),
+    );
+    assert_eq!(outputs(&rig.collect()), [("r3", Some(9))]);
+}

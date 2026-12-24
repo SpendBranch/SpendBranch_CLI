@@ -29,8 +29,16 @@ pub fn try_read_state_db(path: &Path) -> std::result::Result<CursorDbData, rusql
     conn.busy_timeout(Duration::from_millis(500))?;
     conn.execute_batch("PRAGMA trusted_schema = OFF; PRAGMA cell_size_check = ON;")?;
     Ok(CursorDbData {
-        bubbles: query_prefix(&conn, "bubbleId:%")?,
-        composers: query_prefix(&conn, "composerData:%")?,
+        bubbles: query_prefix(
+            &conn,
+            "bubbleId:%",
+            &["bubbleId", "createdAt", "modelInfo.modelName", "tokenCount"],
+        )?,
+        composers: query_prefix(
+            &conn,
+            "composerData:%",
+            &["workspace", "workspaceFolder", "folder", "cwd"],
+        )?,
     })
 }
 
@@ -38,21 +46,32 @@ pub fn read_bubbles(path: &Path) -> Vec<(String, String)> {
     read_state_db(path).bubbles
 }
 
+/// The rows under `pattern`, each cut down by SQLite to `fields`: the text of a conversation is
+/// never loaded. A field inside another (`a.b`) comes back inside it, one level deep.
 fn query_prefix(
     conn: &Connection,
     pattern: &str,
+    fields: &[&str],
 ) -> std::result::Result<Vec<(String, String)>, rusqlite::Error> {
-    let mut stmt = conn.prepare(
-        "SELECT key, value FROM cursorDiskKV WHERE key LIKE ?1 AND typeof(value) = 'text' AND length(value) <= ?2",
-    )?;
+    let parts: Vec<String> = fields
+        .iter()
+        .map(|field| {
+            let value = format!("json_extract(v, '$.{field}')");
+            match field.split_once('.') {
+                Some((outer, inner)) => format!("'{outer}', json_object('{inner}', {value})"),
+                None => format!("'{field}', {value}"),
+            }
+        })
+        .collect();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT key, json_object({}) FROM (
+             SELECT key, CAST(value AS TEXT) AS v FROM cursorDiskKV
+             WHERE key LIKE ?1 AND typeof(value) IN ('text', 'blob') AND length(value) <= ?2
+         ) WHERE CASE WHEN json_valid(v) THEN json_type(v) = 'object' ELSE 0 END",
+        parts.join(", ")
+    ))?;
     let rows = stmt.query_map(rusqlite::params![pattern, MAX_KV_BYTES], |row| {
-        let k: String = row.get(0)?;
-        let v: String = row.get(1)?;
-        Ok((k, v))
+        Ok((row.get(0)?, row.get(1)?))
     })?;
-    let mut out = Vec::new();
-    for r in rows {
-        out.push(r?);
-    }
-    Ok(out)
+    rows.collect()
 }

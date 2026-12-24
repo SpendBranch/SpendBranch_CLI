@@ -4,7 +4,8 @@ use crate::contract::{
     AccountRef, AgentRole, Count, CounterOrigin, ExternalId, Iso, Model, ParserVersion,
     PayerEvidence, Source, UsageCounters, UsageObservation,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 pub const PARSER: &str = "copilot/v1";
 
@@ -32,238 +33,283 @@ pub const FIELDS: [&str; 21] = [
     "local:sessions.cwd (only on the device, decides which folders are collected)",
 ];
 
+/// One line of the log a chat is kept as: the chat as it is (`k` missing), or a change to what
+/// `k` names.
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct ChatLine {
-    v: Option<serde_json::Value>,
-}
-
-fn extract_header(
-    obj: &serde_json::Map<String, serde_json::Value>,
-    session_id: &mut Option<String>,
-    account_label: &mut Option<String>,
-) {
-    if session_id.is_none()
-        && let Some(sid) = obj.get("sessionId").and_then(|v| v.as_str())
-    {
-        *session_id = Some(sid.to_owned());
-    }
-    if account_label.is_none()
-        && let Some(lbl) = obj
-            .get("inputState")
-            .and_then(|v| v.get("selectedModel"))
-            .and_then(|v| v.get("metadata"))
-            .and_then(|v| v.get("auth"))
-            .and_then(|v| v.get("accountLabel"))
-            .and_then(|v| v.as_str())
-    {
-        *account_label = Some(lbl.to_owned());
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RequestItem {
-    request_id: Option<String>,
-    response_id: Option<String>,
-    timestamp: Option<serde_json::Value>,
-    response_timestamp: Option<serde_json::Value>,
-    model_id: Option<String>,
-    prompt_tokens: Option<serde_json::Value>,
-    completion_tokens: Option<serde_json::Value>,
-    result: Option<RequestResult>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RequestResult {
-    metadata: Option<ResultMetadata>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ResultMetadata {
-    resolved_model: Option<String>,
-    prompt_tokens: Option<serde_json::Value>,
-    output_tokens: Option<serde_json::Value>,
     #[serde(default)]
-    tool_call_rounds: Vec<ToolCallRound>,
+    kind: u8,
+    k: Option<Vec<Value>>,
+    v: Option<Value>,
+    /// Where the new elements go: the ones from there on are gone.
+    i: Option<usize>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ToolCallRound {
-    thinking: Option<ThinkingTokens>,
+const SET: u8 = 1;
+
+/// The parts of a request that are read; everything else in it is never kept.
+const REQUEST_KEYS: [&str; 8] = [
+    "requestId",
+    "responseId",
+    "timestamp",
+    "responseTimestamp",
+    "modelId",
+    "promptTokens",
+    "completionTokens",
+    "result",
+];
+
+/// A count as the file tells it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+enum Tokens {
+    #[default]
+    Missing,
+    Is(u64),
+    /// Not a count, or one no response can have.
+    Wrong,
 }
 
-#[derive(Deserialize)]
-struct ThinkingTokens {
-    tokens: Option<serde_json::Value>,
-}
-
-fn strict_opt_count(v: Option<&serde_json::Value>) -> Option<Count> {
-    match v {
-        None | Some(serde_json::Value::Null) => Some(Count::UNKNOWN),
-        Some(serde_json::Value::Number(n)) => n.as_u64().and_then(Count::new),
-        _ => None,
-    }
-}
-
-fn strict_thinking_sum(rounds: &[ToolCallRound]) -> Option<Count> {
-    let mut sum: u64 = 0;
-    for r in rounds {
-        let Some(t) = r.thinking.as_ref().and_then(|t| t.tokens.as_ref()) else {
-            continue;
-        };
-        if let Some(n) = strict_opt_count(Some(t))?.get() {
-            sum = sum.checked_add(n)?;
+impl Tokens {
+    fn of(value: &Value) -> Self {
+        match value {
+            Value::Null => Self::Missing,
+            Value::Number(n) => n
+                .as_u64()
+                .filter(|n| Count::new(*n).is_some())
+                .map_or(Self::Wrong, Self::Is),
+            _ => Self::Wrong,
         }
     }
-    if sum == 0 {
-        Some(Count::UNKNOWN)
-    } else {
-        Count::new(sum)
+
+    fn count(self) -> Option<Count> {
+        match self {
+            Self::Missing => Some(Count::UNKNOWN),
+            Self::Is(n) => Count::new(n),
+            Self::Wrong => None,
+        }
+    }
+
+    fn or(self, other: Self) -> Self {
+        if self == Self::Missing { other } else { self }
     }
 }
 
-/// Stateful streaming parser for a VS Code `chatSessions/*.jsonl` transcript.
-pub struct ChatParser {
+/// What is known of one request so far.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Request {
+    id: Option<String>,
+    response: Option<String>,
+    asked_at: Option<i64>,
+    answered_at: Option<i64>,
+    model: Option<String>,
+    resolved_model: Option<String>,
+    /// As the result says, and as the request itself says: the result comes first.
+    input: [Tokens; 2],
+    output: [Tokens; 2],
+    thinking: Tokens,
+    /// Already an observation: only its place in the list still matters.
+    sent: bool,
+}
+
+impl Request {
+    fn of(value: &Value) -> Self {
+        let mut request = Self::default();
+        request.learn(value);
+        request
+    }
+
+    /// Takes in the fields of `value` that are there.
+    fn learn(&mut self, value: &Value) {
+        if self.sent {
+            return;
+        }
+        let text = |v: &Value| v.as_str().map(str::to_owned);
+        let set = |slot: &mut Option<String>, v: &Value| {
+            if let Some(text) = text(v) {
+                *slot = Some(text);
+            }
+        };
+        set(&mut self.id, &value["requestId"]);
+        set(&mut self.response, &value["responseId"]);
+        set(&mut self.model, &value["modelId"]);
+        self.asked_at = value["timestamp"].as_i64().or(self.asked_at);
+        self.answered_at = value["responseTimestamp"].as_i64().or(self.answered_at);
+        let meta = &value["result"]["metadata"];
+        set(&mut self.resolved_model, &meta["resolvedModel"]);
+        for (slots, inner, outer) in [
+            (&mut self.input, "promptTokens", "promptTokens"),
+            (&mut self.output, "outputTokens", "completionTokens"),
+        ] {
+            slots[0] = Tokens::of(&meta[inner]).or(slots[0]);
+            slots[1] = Tokens::of(&value[outer]).or(slots[1]);
+        }
+        if let Some(rounds) = meta["toolCallRounds"].as_array() {
+            self.thinking = thinking(rounds);
+        }
+    }
+}
+
+fn thinking(rounds: &[Value]) -> Tokens {
+    let mut sum = 0u64;
+    for round in rounds {
+        match Tokens::of(&round["thinking"]["tokens"]) {
+            Tokens::Missing => {}
+            Tokens::Is(n) => sum = sum.saturating_add(n),
+            Tokens::Wrong => return Tokens::Wrong,
+        }
+    }
+    match sum {
+        0 => Tokens::Missing,
+        n => Tokens::of(&n.into()),
+    }
+}
+
+/// `value` as it lies under `path`: `["a", "b"]` and `1` make `{"a": {"b": 1}}`. `None` for a
+/// path into a list.
+fn nested(path: &[Value], value: Value) -> Option<Value> {
+    path.iter().rev().try_fold(value, |inside, key| {
+        let mut outer = serde_json::Map::new();
+        outer.insert(key.as_str()?.to_owned(), inside);
+        Some(Value::Object(outer))
+    })
+}
+
+/// A VS Code chat (`chatSessions/*.jsonl`) as far as it was read: metadata only, so it can be
+/// kept until the next read, which goes on from there.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Chat {
     session_id: Option<String>,
     account_label: Option<String>,
-    settled: bool,
+    requests: Vec<Request>,
 }
 
-impl ChatParser {
-    pub fn with_header(
-        settled: bool,
-        session_id: Option<String>,
-        account_label: Option<String>,
-    ) -> Self {
-        Self {
-            session_id,
-            account_label,
-            settled,
-        }
-    }
-
-    pub fn header(&self) -> (Option<String>, Option<String>) {
-        (self.session_id.clone(), self.account_label.clone())
-    }
-
-    pub fn push_line(&mut self, line: &str, out: &mut Vec<UsageObservation>) {
-        let Ok(parsed) = serde_json::from_str::<ChatLine>(line) else {
+impl Chat {
+    pub fn push_line(&mut self, line: &str) {
+        let Ok(ChatLine {
+            kind,
+            k,
+            v: Some(v),
+            i,
+        }) = serde_json::from_str::<ChatLine>(line)
+        else {
             return;
         };
-        let Some(v) = parsed.v else { return };
-        match v {
-            serde_json::Value::Array(items) => self.push_items(items, out),
-            serde_json::Value::Object(mut obj) => {
-                extract_header(&obj, &mut self.session_id, &mut self.account_label);
-                if let Some(serde_json::Value::Array(reqs)) = obj.remove("requests") {
-                    self.push_items(reqs, out);
+        let path = k.unwrap_or_default();
+        match (path.first().and_then(Value::as_str), path.get(1)) {
+            (None, _) if path.is_empty() => match v {
+                Value::Array(_) => self.add(&v, None),
+                _ => {
+                    self.header(&v);
+                    self.add(&v["requests"], None);
+                    if REQUEST_KEYS[..2].iter().any(|key| v.get(key).is_some()) {
+                        self.requests.push(Request::of(&v));
+                    }
                 }
-                if obj.contains_key("requestId") || obj.contains_key("responseId") {
-                    self.push_one(serde_json::Value::Object(obj), out);
+            },
+            (Some("requests"), None) => self.add(&v, if kind == SET { Some(0) } else { i }),
+            (Some("requests"), Some(at)) => {
+                let request = at
+                    .as_u64()
+                    .and_then(|at| self.requests.get_mut(usize::try_from(at).ok()?));
+                let known = path
+                    .get(2)
+                    .is_none_or(|key| key.as_str().is_some_and(|key| REQUEST_KEYS.contains(&key)));
+                if let Some(request) = request.filter(|_| known)
+                    && let Some(change) = nested(&path[2..], v)
+                {
+                    request.learn(&change);
+                }
+            }
+            (Some("sessionId" | "inputState"), _) => {
+                if let Some(change) = nested(&path, v) {
+                    self.header(&change);
                 }
             }
             _ => {}
         }
     }
 
-    fn push_items(&self, items: Vec<serde_json::Value>, out: &mut Vec<UsageObservation>) {
-        for item_val in items {
-            self.push_one(item_val, out);
+    fn header(&mut self, chat: &Value) {
+        let text = |v: &Value| v.as_str().map(str::to_owned);
+        if self.session_id.is_none() {
+            self.session_id = text(&chat["sessionId"]);
+        }
+        if self.account_label.is_none() {
+            let auth = &chat["inputState"]["selectedModel"]["metadata"]["auth"];
+            self.account_label = text(&auth["accountLabel"]);
         }
     }
 
-    fn push_one(&self, val: serde_json::Value, out: &mut Vec<UsageObservation>) {
-        let Ok(item) = serde_json::from_value::<RequestItem>(val) else {
-            return;
-        };
-        if let Some(obs) = build_obs(
-            self.session_id.as_deref(),
-            self.account_label.as_deref(),
-            item,
-            self.settled,
-        ) {
-            out.push(obs);
+    /// New requests, after dropping the ones from `from` on.
+    fn add(&mut self, new: &Value, from: Option<usize>) {
+        if let Some(from) = from {
+            self.requests.truncate(from);
         }
+        if let Some(new) = new.as_array() {
+            self.requests.extend(new.iter().map(Request::of));
+        }
+    }
+
+    /// The requests that became observations since the last time this was asked. Only for a file
+    /// that is not being written any more: an answer still coming has smaller counters.
+    pub fn take_new(&mut self) -> Vec<UsageObservation> {
+        let mut out = Vec::new();
+        let (session, account) = (self.session_id.as_deref(), self.account_label.as_deref());
+        for request in self.requests.iter_mut().filter(|r| !r.sent) {
+            if let Some(observation) = build_obs(session, account, request) {
+                out.push(observation);
+                *request = Request {
+                    sent: true,
+                    ..Request::default()
+                };
+            }
+        }
+        out
     }
 }
 
 /// Parses a VS Code `chatSessions/*.jsonl` file into usage observations.
 pub fn parse_chat_jsonl(content: &str) -> Vec<UsageObservation> {
-    let mut parser = ChatParser::with_header(true, None, None);
-    let mut out = Vec::new();
+    let mut chat = Chat::default();
     for line in content.lines() {
-        parser.push_line(line, &mut out);
+        chat.push_line(line);
     }
-    out
+    chat.take_new()
 }
 
 fn build_obs(
     session_id: Option<&str>,
     account_label: Option<&str>,
-    item: RequestItem,
-    settled: bool,
+    request: &Request,
 ) -> Option<UsageObservation> {
-    let sid = session_id?;
-    let ext_session = ExternalId::new(sid)?;
-    if !settled && item.response_id.is_none() {
-        return None;
-    }
-    let event_id = item.response_id.as_deref().or(item.request_id.as_deref())?;
-    let ext_event = ExternalId::new(event_id)?;
-    let ts_ms = item
-        .response_timestamp
-        .as_ref()
-        .or(item.timestamp.as_ref())
-        .and_then(|v| v.as_i64())?;
-    let occurred_at = Iso::from_millis(ts_ms)?;
-    let meta = item.result.and_then(|r| r.metadata);
-    let raw_model = meta
-        .as_ref()
-        .and_then(|m| m.resolved_model.as_deref())
-        .or(item.model_id.as_deref())?;
-    let model = Model::new(raw_model.strip_prefix("copilot/").unwrap_or(raw_model))?;
-    let input = strict_opt_count(
-        meta.as_ref()
-            .and_then(|m| m.prompt_tokens.as_ref())
-            .or(item.prompt_tokens.as_ref()),
-    )?;
-    let output = strict_opt_count(
-        meta.as_ref()
-            .and_then(|m| m.output_tokens.as_ref())
-            .or(item.completion_tokens.as_ref()),
-    )?;
+    let event_id = request.response.as_deref().or(request.id.as_deref())?;
+    let raw_model = request.resolved_model.as_deref();
+    let raw_model = raw_model.or(request.model.as_deref())?;
+    let input = request.input[0].or(request.input[1]).count()?;
+    let output = request.output[0].or(request.output[1]).count()?;
     if input.get().unwrap_or(0) == 0 && output.get().unwrap_or(0) == 0 {
         return None;
     }
-    let reasoning = match meta.as_ref() {
-        Some(m) => strict_thinking_sum(&m.tool_call_rounds)?,
-        None => Count::UNKNOWN,
-    };
-    let counters = UsageCounters {
-        input_tokens: input,
-        output_tokens: output,
-        cache_read_tokens: Count::UNKNOWN,
-        cache_write_tokens: Count::UNKNOWN,
-        reasoning_tokens: reasoning,
-        cache_write_1h_tokens: None,
-        web_search_requests: None,
-    };
     let payer_account_ref = account_label.and_then(AccountRef::new);
     let payer_evidence = payer_account_ref
         .as_ref()
         .map(|_| PayerEvidence::LocalAccount);
     Some(UsageObservation {
         source: Source::Copilot,
-        external_session_id: ext_session,
-        external_event_id: ext_event,
-        occurred_at,
-        model,
+        external_session_id: ExternalId::new(session_id?)?,
+        external_event_id: ExternalId::new(event_id)?,
+        occurred_at: Iso::from_millis(request.answered_at.or(request.asked_at)?)?,
+        model: Model::new(raw_model.strip_prefix("copilot/").unwrap_or(raw_model))?,
         agent_role: AgentRole::Main,
-        counters,
+        counters: UsageCounters {
+            input_tokens: input,
+            output_tokens: output,
+            cache_read_tokens: Count::UNKNOWN,
+            cache_write_tokens: Count::UNKNOWN,
+            reasoning_tokens: request.thinking.count()?,
+            cache_write_1h_tokens: None,
+            web_search_requests: None,
+        },
         origin: CounterOrigin::ReportedDelta,
         parser_version: ParserVersion::new(PARSER)?,
         source_version: None,

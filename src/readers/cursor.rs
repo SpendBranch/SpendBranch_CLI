@@ -207,7 +207,7 @@ pub fn read_all_checked(
             .get(&key)
             .and_then(|s| serde_json::from_str::<OffsetCursor>(s).ok());
         let mut parsed = Vec::new();
-        match read_jsonl_incremental(&path, prev.as_ref(), |line| {
+        match read_jsonl_incremental(&path, prev.as_ref(), |_, line| {
             if let Some(item) = cursor::parse_agent_line(line) {
                 parsed.push(item);
             }
