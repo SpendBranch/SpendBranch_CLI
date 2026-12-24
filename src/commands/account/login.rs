@@ -108,7 +108,7 @@ fn connect(
     // name to show (and saying so); the organization is still asked about.
     let raw = raw_status(
         &new,
-        Client::with_timeout(server.clone(), VERSION, NAME_WAIT),
+        Client::with_timeout(server.clone(), VERSION, ctx.name_wait.unwrap_or(NAME_WAIT)),
     )
     .ok();
     let member = raw.as_ref().and_then(|r| r.member().map(str::to_owned));

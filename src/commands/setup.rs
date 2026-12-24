@@ -58,13 +58,23 @@ pub(super) fn run(
     let found: Vec<Source> = asked
         .iter()
         .copied()
-        .filter(|s| agent_dir(ctx.env, *s).is_some_and(|d| d.is_dir()))
+        .filter(|s| match s {
+            Source::ClaudeCode | Source::Codex => {
+                agent_dir(ctx.env, *s).is_some_and(|d| d.is_dir())
+            }
+            Source::Cursor => crate::readers::cursor::Config::from_env(ctx.env)
+                .is_some_and(|c| c.root.is_dir() || c.state_db.is_some()),
+            Source::Copilot => {
+                crate::readers::copilot::Config::from_env(ctx.env).is_some_and(|c| {
+                    c.root.is_dir()
+                        || c.chat_roots.iter().any(|r| r.is_dir())
+                        || c.empty_window_roots.iter().any(|r| r.is_dir())
+                })
+            }
+        })
         .collect();
     let seen: Vec<String> = asked
         .iter()
-        .filter(|s| {
-            found.contains(s) || only.is_some() || matches!(s, Source::ClaudeCode | Source::Codex)
-        })
         .filter(|s| {
             found.contains(s) || only.is_some() || matches!(s, Source::ClaudeCode | Source::Codex)
         })
@@ -121,22 +131,31 @@ pub(super) fn run(
         return finish(ctx, false);
     }
 
+    let hook_targets: Vec<Source> = on
+        .iter()
+        .copied()
+        .filter(|s| hooks::supports_hooks(*s))
+        .collect();
     let (hooked, said) = quiet(ctx, |ctx| {
         let mut hooked = Vec::new();
-        for &source in &on {
+        for &source in &hook_targets {
             if hooks::install(ctx, source)? == 0 {
                 hooked.push(source);
             }
         }
         Ok(hooked)
     })?;
-    step(
-        ctx,
-        Mark::of(hooked.len(), on.len()),
-        "Hooks",
-        &names(&hooked, &on),
-        &said,
-    )?;
+    if hook_targets.is_empty() {
+        step(ctx, Mark::Ok, "Hooks", "schedule only", "")?;
+    } else {
+        step(
+            ctx,
+            Mark::of(hooked.len(), hook_targets.len()),
+            "Hooks",
+            &names(&hooked, &hook_targets),
+            &said,
+        )?;
+    }
 
     let scheduled = repair::install_schedule(ctx);
     match &scheduled {
@@ -159,7 +178,7 @@ pub(super) fn run(
     show_step(ctx, mark, "Sync", &detail, &said, false)?;
     finish(
         ctx,
-        !failed && hooked.len() == on.len() && scheduled.is_ok(),
+        !failed && hooked.len() == hook_targets.len() && scheduled.is_ok(),
     )
 }
 
@@ -240,6 +259,7 @@ fn live<T>(ctx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> Result<T>) -> Result<T> {
         interactive: ctx.interactive,
         system: ctx.system,
         style: ctx.style,
+        name_wait: ctx.name_wait,
     })
 }
 

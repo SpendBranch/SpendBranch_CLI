@@ -56,11 +56,13 @@ fn warnings(tally: &Tally) -> Vec<String> {
         }
     }
     for (name, n) in &tally.held {
-        let agent = render::agent_name(if *name == "codex" {
-            Source::Codex
-        } else {
-            Source::ClaudeCode
-        });
+        let source = match *name {
+            "codex" => Source::Codex,
+            "cursor" => Source::Cursor,
+            "copilot" => Source::Copilot,
+            _ => Source::ClaudeCode,
+        };
+        let agent = render::agent_name(source);
         out.push(format!(
             "{n} {agent} items stay in the buffer: the company has not authorized {agent} collection."
         ));

@@ -1,0 +1,325 @@
+//! Cursor reader against temporary SQLite/JSONL folders only (never the real Cursor data).
+use rusqlite::Connection;
+use serde_json::json;
+use spendbranch::contract::{CoverageState, Iso, Source};
+use spendbranch::infra::cursor_db::read_state_db;
+use spendbranch::infra::store::{Commit, SpoolLimits, Store};
+use spendbranch::readers::cursor::{Config, read_all};
+use spendbranch::readers::named_folder;
+use spendbranch::sources::folders::{Mode, Rule};
+use spendbranch::sources::outcome::ReadOutcome;
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+fn now() -> Iso {
+    Iso::parse("2026-06-01T12:00:00Z").unwrap()
+}
+
+fn path_to_uri(dir: &Path) -> String {
+    let raw = dir.to_string_lossy().replace('\\', "/");
+    if raw.starts_with('/') {
+        format!("file://{raw}")
+    } else {
+        format!("file:///{raw}")
+    }
+}
+
+struct Rig {
+    root: tempfile::TempDir,
+    db_dir: tempfile::TempDir,
+    store: Store,
+    _data: tempfile::TempDir,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::open(data.path()).unwrap();
+        Self {
+            root: tempfile::tempdir().unwrap(),
+            db_dir: tempfile::tempdir().unwrap(),
+            store,
+            _data: data,
+        }
+    }
+
+    fn db_path(&self) -> PathBuf {
+        self.db_dir.path().join("state.vscdb")
+    }
+
+    fn write_db(&self, entries: &[(&str, String)]) {
+        let path = self.db_path();
+        let conn = Connection::open(&path).unwrap();
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS cursorDiskKV (key TEXT PRIMARY KEY, value TEXT)",
+            [],
+        )
+        .unwrap();
+        for (k, v) in entries {
+            conn.execute(
+                "INSERT OR REPLACE INTO cursorDiskKV (key, value) VALUES (?1, ?2)",
+                [k, v.as_str()],
+            )
+            .unwrap();
+        }
+        drop(conn);
+        let f = File::options().write(true).open(&path).unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .unwrap();
+    }
+
+    fn write_agent_jsonl(&self, rel: &str, lines: &[serde_json::Value]) {
+        let path = self.root.path().join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut f = File::create(&path).unwrap();
+        for line in lines {
+            writeln!(f, "{line}").unwrap();
+        }
+        f.set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .unwrap();
+    }
+
+    fn config(&self) -> Config {
+        Config {
+            state_db: self.db_path().exists().then(|| self.db_path()),
+            root: self.root.path().to_path_buf(),
+            home: None,
+        }
+    }
+
+    fn collect(&mut self) -> ReadOutcome {
+        let data = self
+            .config()
+            .state_db
+            .as_deref()
+            .map(read_state_db)
+            .unwrap_or_default();
+        let outcome = read_all(
+            &self.config(),
+            &self.store.reader_state(Source::Cursor).unwrap(),
+            now(),
+            &data.bubbles,
+            &data.composers,
+        );
+        assert_eq!(
+            self.store
+                .commit_read(&outcome, SpoolLimits::default())
+                .unwrap(),
+            Commit::Stored
+        );
+        outcome
+    }
+}
+
+#[test]
+fn reads_state_db_bubbles_and_cursor_agent_jsonl_and_dedupes() {
+    let mut rig = Rig::new();
+    let repo_dir = rig.root.path().join("acme-app");
+    fs::create_dir_all(&repo_dir).unwrap();
+    let repo_uri = path_to_uri(&repo_dir);
+
+    rig.write_db(&[
+        (
+            "composerData:comp-1",
+            json!({ "workspace": repo_uri, "text": "SECRET_PROMPT_COMPOSER" }).to_string(),
+        ),
+        (
+            "bubbleId:comp-1:bub-1",
+            json!({
+                "bubbleId": "bub-1",
+                "createdAt": 1780310000000_i64,
+                "modelInfo": { "modelName": "claude-4-sonnet" },
+                "tokenCount": { "inputTokens": 120, "outputTokens": 45, "cacheReadTokens": 10, "cacheWriteTokens": 5 },
+                "text": "SECRET_PROMPT_BUBBLE"
+            })
+            .to_string(),
+        ),
+        (
+            "bubbleId:comp-1:empty",
+            json!({
+                "bubbleId": "empty",
+                "createdAt": 1780310005000_i64,
+                "modelInfo": { "modelName": "claude-4-sonnet" },
+                "tokenCount": { "inputTokens": 0, "outputTokens": 0 }
+            })
+            .to_string(),
+        ),
+    ]);
+
+    rig.write_agent_jsonl(
+        "projects/p1/transcripts/sess.jsonl",
+        &[json!({
+            "session_id": "agent-s1",
+            "event_id": "evt-1",
+            "timestamp": "2026-06-01T10:30:00Z",
+            "model": "gpt-5",
+            "cwd": repo_dir.to_string_lossy(),
+            "prompt": "SECRET_AGENT_PROMPT",
+            "usage": { "input_tokens": 50, "output_tokens": 25 }
+        })],
+    );
+
+    let first = rig.collect();
+    assert_eq!(first.observations.len(), 2);
+    assert_eq!(first.observations.len(), first.folders.len());
+    assert!(
+        first
+            .observations
+            .iter()
+            .all(|o| o.source == Source::Cursor)
+    );
+    assert!(
+        first
+            .coverage
+            .iter()
+            .any(|c| c.state() == CoverageState::Observed)
+    );
+
+    let json = serde_json::to_string(&first.observations).unwrap();
+    assert!(!json.contains("SECRET_PROMPT"));
+    assert!(!json.contains("SECRET_AGENT_PROMPT"));
+    assert!(!json.contains("SECRET_PROMPT_COMPOSER"));
+    assert!(!json.contains("acme-app"));
+
+    let schema_text = include_str!("../schema/ingest-v1.json");
+    let schema: serde_json::Value = serde_json::from_str(schema_text).unwrap();
+    let batch = json!({
+        "contractVersion": "ingest/v1",
+        "installationId": "0193a2b4-c5d6-7e8f-9a0b-1c2d3e4f5a6b",
+        "observations": first.observations,
+        "coverage": first.coverage,
+    });
+    assert!(
+        jsonschema::is_valid(&schema, &batch),
+        "batch must fit ingest-v1.json"
+    );
+
+    let second = rig.collect();
+    assert!(second.observations.is_empty());
+}
+
+#[test]
+fn applies_folder_filter_to_composer_workspace_and_agent_cwd() {
+    let mut rig = Rig::new();
+    let keep_dir = rig.root.path().join("keep");
+    let skip_dir = rig.root.path().join("skip");
+    fs::create_dir_all(&keep_dir).unwrap();
+    fs::create_dir_all(&skip_dir).unwrap();
+
+    let (keep_folder, ok) = named_folder(&keep_dir.to_string_lossy(), None);
+    assert!(ok);
+    let rule = Rule {
+        mode: Mode::Only,
+        folders: vec![keep_folder],
+    };
+    rig.store.set_folder_rule(&rule, 0).unwrap();
+
+    rig.write_db(&[
+        (
+            "composerData:keep",
+            json!({ "workspace": path_to_uri(&keep_dir) }).to_string(),
+        ),
+        (
+            "composerData:skip",
+            json!({ "workspace": path_to_uri(&skip_dir) }).to_string(),
+        ),
+        (
+            "bubbleId:keep:b1",
+            json!({
+                "bubbleId": "b1",
+                "createdAt": 1780310000000_i64,
+                "modelInfo": { "modelName": "claude-4-sonnet" },
+                "tokenCount": { "inputTokens": 20, "outputTokens": 10 }
+            })
+            .to_string(),
+        ),
+        (
+            "bubbleId:skip:b2",
+            json!({
+                "bubbleId": "b2",
+                "createdAt": 1780310000000_i64,
+                "modelInfo": { "modelName": "claude-4-sonnet" },
+                "tokenCount": { "inputTokens": 20, "outputTokens": 10 }
+            })
+            .to_string(),
+        ),
+    ]);
+
+    rig.write_agent_jsonl(
+        "chats/c1/transcript.jsonl",
+        &[json!({
+            "session_id": "agent-skip",
+            "event_id": "evt-skip",
+            "timestamp": "2026-06-01T10:40:00Z",
+            "model": "gpt-5",
+            "cwd": skip_dir.to_string_lossy(),
+            "usage": { "input_tokens": 10, "output_tokens": 5 }
+        })],
+    );
+
+    let outcome = rig.collect();
+    assert_eq!(outcome.observations.len(), 1);
+    assert_eq!(outcome.observations[0].external_session_id.as_str(), "keep");
+}
+
+#[test]
+fn skips_old_db_rows_rejects_out_of_range_counters_and_reports_db_errors() {
+    use spendbranch::contract::{CoverageState, GapReason};
+    use spendbranch::readers::cursor::{db_cursor_unchanged, read_all_checked};
+    use spendbranch::sources::cursor::{parse_agent_line, parse_bubble};
+
+    assert!(
+        parse_bubble(
+            "c1",
+            "b1",
+            r#"{"bubbleId":"b1","createdAt":1780310000000,"modelInfo":{"modelName":"gpt-4o"},"tokenCount":{"inputTokens":1000000000001,"outputTokens":1}}"#
+        )
+        .is_none()
+    );
+    assert!(
+        parse_agent_line(
+            r#"{"session_id":"s1","event_id":"e1","timestamp":"2026-06-01T10:30:00Z","model":"gpt-5","usage":{"input_tokens":-1,"output_tokens":5}}"#
+        )
+        .is_none()
+    );
+
+    let mut rig = Rig::new();
+    rig.write_db(&[(
+        "bubbleId:old:1",
+        json!({
+            "bubbleId": "1",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "modelInfo": { "modelName": "gpt-4o" },
+            "tokenCount": { "inputTokens": 10, "outputTokens": 5 }
+        })
+        .to_string(),
+    )]);
+
+    assert!(!db_cursor_unchanged(
+        &rig.config(),
+        &rig.store.reader_state(Source::Cursor).unwrap()
+    ));
+
+    let err_out = read_all_checked(
+        &rig.config(),
+        &rig.store.reader_state(Source::Cursor).unwrap(),
+        now(),
+        &[],
+        &[],
+        true,
+    );
+    assert!(err_out.coverage.iter().any(|c| c.state()
+        == CoverageState::Unavailable {
+            reason: GapReason::AdapterError
+        }));
+    assert!(!err_out.unsupported_files.is_empty());
+
+    let collected = rig.collect();
+    assert!(collected.observations.is_empty());
+    assert!(db_cursor_unchanged(
+        &rig.config(),
+        &rig.store.reader_state(Source::Cursor).unwrap()
+    ));
+}

@@ -69,6 +69,7 @@ fn run_sized(
             interactive: tty,
             columns,
             system: &Inert,
+            name_wait: None,
         },
     );
     (code, String::from_utf8(out).unwrap())
@@ -290,6 +291,7 @@ fn what_a_command_does_not_take_is_refused_before_it_runs() {
         (&["hooks", "install", "codex", "now"], "now"),
         (&["logout", "-y"], "--yes"),
         (&["relay", "--dry-run"], "--dry-run"),
+        (&["status", "--path", "a.jsonl"], "--path"),
         (&["uninstall", "--port", "1"], "--port"),
         (&["update", "0.3.0"], "0.3.0"),
     ] {

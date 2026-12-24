@@ -122,6 +122,11 @@ fn hooks(ctx: &mut Ctx) -> Result<(Mark, String)> {
             Removal::Absent => {}
             Removal::Failed(why) => return Ok((Mark::Bad, why)),
         }
+        // Only now: beside a file that could not be edited, the backup may be of use.
+        if let Err(e) = hooks::remove_backup(ctx, source) {
+            let agent = render::agent_name(source);
+            return Ok((Mark::Bad, m::uninstall_failed(agent, &e.to_string())));
+        }
     }
     Ok(if removed.is_empty() {
         (Mark::Ok, m::UNINSTALL_NO_HOOKS.into())

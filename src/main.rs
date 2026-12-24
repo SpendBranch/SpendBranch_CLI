@@ -25,6 +25,7 @@ fn main() {
         interactive,
         columns,
         system: &spendbranch::infra::system::Real,
+        name_wait: None,
     };
     let code = spendbranch::cli::run_with(&args, &|k| std::env::var(k).ok(), &mut io);
     std::process::exit(code);

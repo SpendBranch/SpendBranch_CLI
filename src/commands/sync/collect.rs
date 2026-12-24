@@ -3,7 +3,7 @@ use super::super::account::now;
 use super::super::{Ctx, Result};
 use super::super::{redraw, wipe};
 use super::authorization::Answer;
-use super::{BOTH, Read, Tally};
+use super::{BOTH, Import, Read, Tally};
 use crate::cli::{messages as m, render};
 use crate::contract::{Iso, Source};
 use crate::infra::store::{Commit, SpoolLimits, Store};
@@ -52,13 +52,16 @@ pub(super) fn collect(
                     codex::Config::from_env(ctx.env).map(|c| codex::read(&c, &state, at))
                 }
                 Source::Cursor => cursor::Config::from_env(ctx.env).map(|c| {
-                    let bubbles = c
-                        .state_db
-                        .as_deref()
-                        .filter(|p| p.exists())
-                        .map(crate::infra::cursor_db::read_bubbles)
-                        .unwrap_or_default();
-                    cursor::read(&c, &state, at, &bubbles)
+                    let (db, db_err) = match c.state_db.as_deref() {
+                        Some(p) if !cursor::db_cursor_unchanged(&c, &state) => {
+                            match crate::infra::cursor_db::try_read_state_db(p) {
+                                Ok(data) => (data, false),
+                                Err(_) => (Default::default(), true),
+                            }
+                        }
+                        _ => (Default::default(), false),
+                    };
+                    cursor::read_all_checked(&c, &state, at, &db.bubbles, &db.composers, db_err)
                 }),
                 Source::Copilot => {
                     copilot::Config::from_env(ctx.env).map(|c| copilot::read(&c, &state, at))
@@ -98,8 +101,63 @@ pub(super) fn collect(
         }
     }
     wipe(ctx.out, &mut shown)?;
+    if let Some(import) = tally.import.clone() {
+        return imported(ctx, store, tally, authorized, &import, at);
+    }
     if !any_on {
         writeln!(ctx.out, "{}", m::NO_SOURCE_ON)?;
+    }
+    Ok(())
+}
+
+/// `--path`: the one file, under the same rules as the agent's folder (turned on, authorized,
+/// folder filter, pause, window). It moves no cursor: the folder goes on where it was.
+fn imported(
+    ctx: &mut Ctx,
+    store: &mut Store,
+    tally: &mut Tally,
+    authorized: Option<&Answer>,
+    import: &Import,
+    at: Iso,
+) -> Result<()> {
+    let source = import.source;
+    let shown = import.path.display().to_string();
+    if store.source_facts(source)?.enabled_since.is_none() {
+        writeln!(
+            ctx.out,
+            "{}",
+            m::import_off(render::agent_name(source), source.arg())
+        )?;
+        return Ok(());
+    }
+    if authorized.is_some_and(|a| a.outdated(source)) {
+        return Ok(());
+    }
+    let outcome = {
+        let state = store.reader_state(source)?;
+        match source {
+            Source::ClaudeCode => claude_code::Config::from_env(ctx.env)
+                .and_then(|c| claude_code::read_one(&c, &state, &import.path, at)),
+            _ => codex::Config::from_env(ctx.env)
+                .and_then(|c| codex::read_one(&c, &state, &import.path, at)),
+        }
+    };
+    let Some(outcome) = outcome else {
+        writeln!(ctx.out, "{}", m::import_unreadable(&shown))?;
+        return Ok(());
+    };
+    match store.commit_read(&outcome, SpoolLimits::default())? {
+        Commit::Dropped => {}
+        Commit::Stored => {
+            let n = outcome.observations.len() as u64;
+            tally.collected += n;
+            writeln!(ctx.out, "{}", m::imported(&shown, n))?;
+        }
+        Commit::Full => writeln!(
+            ctx.out,
+            "{}: the local buffer is full; nothing was imported.",
+            render::agent_name(source)
+        )?,
     }
     Ok(())
 }

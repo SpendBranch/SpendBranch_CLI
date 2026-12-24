@@ -177,6 +177,11 @@ fn uninstall_removes_everything_and_leaves_the_rest() {
     let left = fs::read_to_string(&settings).unwrap();
     assert!(!left.contains("spendbranch"), "{left}");
     assert!(left.contains("echo bye"), "{left}");
+    let kept: Vec<_> = fs::read_dir(settings.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(kept, ["settings.json"], "no backup of ours is left");
     assert_eq!(fs::read_to_string(&profile).unwrap(), "umask 022\n");
     assert!(!fish.exists(), "the fish file held only our line");
     assert!(!data.exists(), "the data folder is gone");
@@ -225,6 +230,34 @@ fn uninstall_removes_everything_and_leaves_the_rest() {
         "{}",
         out.text
     );
+}
+
+#[test]
+fn the_backup_goes_even_when_the_hook_was_already_out_and_stays_beside_a_file_we_could_not_edit() {
+    let rig = Rig::new();
+    let backup = |dir: &str, file: &str| {
+        let path = rig.dir.path().join(dir).join(file);
+        path.with_file_name(format!("{file}.spendbranch.bak"))
+    };
+    let (claude, codex) = (
+        backup(".claude", "settings.json"),
+        backup(".codex", "hooks.json"),
+    );
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    fs::write(claude.with_file_name("settings.json"), "{}").unwrap();
+    for args in [["hooks", "install"], ["hooks", "uninstall"]] {
+        let out = run(&rig, &[args[0], args[1], "claude-code"], "", false);
+        assert_eq!(out.code, 0, "{}", out.text);
+    }
+    assert!(claude.exists());
+    fs::create_dir_all(codex.parent().unwrap()).unwrap();
+    fs::write(codex.with_file_name("hooks.json"), "{ nope").unwrap();
+    fs::write(&codex, "{}").unwrap();
+
+    let out = run(&rig, &["uninstall", "--yes"], "", false);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(!claude.exists());
+    assert_eq!(fs::read_to_string(&codex).unwrap(), "{}");
 }
 
 #[test]

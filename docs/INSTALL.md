@@ -1,9 +1,10 @@
 # Install and uninstall the SpendBranch CLI
 
 The CLI is one program. Install it once per computer, outside any project. It reads only what your
-company authorized from Claude Code and Codex sessions, and sends metadata: IDs, model, token
-counts, repository, branch and the identifier of the provider account that pays. Prompts,
-responses, code and local paths never leave your computer.
+company authorized from Claude Code, Codex, Cursor and GitHub Copilot sessions, and sends metadata:
+IDs, model, token counts, repository, branch and the identifier of the provider account that pays.
+Prompts, responses, code and local paths never leave your computer. Inline ghost-text completions in
+Copilot leave no local session log and are not collected.
 
 ## Install: one command
 
@@ -56,7 +57,8 @@ $env:SPENDBRANCH_SERVER = 'https://...'; irm https://github.com/SpendBranch/Spen
 command again. Both check the SHA-256 and replace the program in place, so the hooks and the
 scheduled sync keep working. If Claude Code sends its logs through `spendbranch relay`, also run
 `spendbranch otel claude-code` again and reload the file it writes: the settings it hands Claude
-Code can change between versions.
+Code can change between versions. On Windows, close a `spendbranch relay` left open since an earlier
+update first: the program it runs cannot be replaced.
 
 ### Options
 
@@ -154,10 +156,11 @@ Windows, choose "More info" then "Run anyway" in SmartScreen. The install script
 
 ## After installing
 
-`setup` connects this device to your organization, finds Claude Code and Codex, asks which folders
-to collect, turns on reading, installs their session-end hooks, schedules a sync every 30 minutes
-and at login, and sends what is already there. An agent your company did not authorize is left out.
-It is safe to run again.
+`setup` connects this device to your organization, finds Claude Code, Codex, Cursor and GitHub
+Copilot, asks which folders to collect, turns on reading, installs session-end hooks for Claude Code
+and Codex, schedules a sync every 30 minutes and at login (which also collects Cursor and Copilot),
+and sends what is already there. An agent your company did not authorize is left out. It is safe to
+run again.
 
 ```sh
 spendbranch status    # what is connected, what is waiting, and what to fix
@@ -176,6 +179,10 @@ spendbranch projects exclude ~/personal   # or leave one out
 spendbranch projects                      # show the choice
 spendbranch sync --dry-run                # what would be uploaded now; sends nothing
 ```
+
+A transcript kept outside the agent's folder (a copy, a backup) can be read too, under the same
+choice of folders: `spendbranch sync --path <file>`. A `rollout-*.jsonl` (or `.jsonl.zst`) is
+taken for Codex, any other `.jsonl` for Claude Code. What was already sent is not sent again.
 
 - The folder is the one the agent was working in, and a folder covers everything inside it. Usage
   of no known folder is left out by `only` and collected otherwise.
@@ -203,7 +210,8 @@ spendbranch sync --dry-run                # what would be uploaded now; sends no
 - A sync started by the schedule or by a hook also puts back the schedule and the hooks that `setup`
   installed, when they are gone or were written by an older version. What you took out with
   `spendbranch hooks uninstall <agent>` or `spendbranch logout`, or turned off with
-  `spendbranch disable <agent>`, stays out.
+  `spendbranch disable <agent>`, stays out. A schedule you turned off with the system's own tools
+  (Task Scheduler, `systemctl --user disable`, a commented crontab line, `launchctl disable`) stays off.
 - During a sync, what the company authorized is asked at most every 10 minutes, or on every sync
   while it keeps an agent from being read; `spendbranch status` always asks the server.
 - A batch the server refuses as out of contract, or as too large, is split until the item at
@@ -222,7 +230,8 @@ spendbranch uninstall
 It asks first, then:
 
 1. disconnects the device (revokes it on the server and deletes its key);
-2. removes the Claude Code and Codex hooks (other hooks stay untouched) and the scheduled sync;
+2. removes the Claude Code and Codex hooks (other hooks stay untouched), the
+   `.spendbranch.bak` copies kept beside those files, and the scheduled sync;
 3. takes out the `PATH` lines the install script added (on Windows, the folder in your user
    `Path`);
 4. deletes the data folder and the program itself.
@@ -241,7 +250,7 @@ If the program is already gone, remove what is left:
 | Program | `~/.local/bin/spendbranch` | `%LOCALAPPDATA%\Programs\spendbranch` |
 | PATH | the line marked `# added by the SpendBranch CLI installer` in `~/.profile`, `~/.bashrc`, `~/.bash_profile`, `~/.zshrc`, and `~/.config/fish/conf.d/spendbranch.fish` | that folder in your user `Path` |
 | Data | `~/.config/spendbranch` (or `$XDG_CONFIG_HOME/spendbranch`) | `%APPDATA%\spendbranch` |
-| Hooks | the `spendbranch hook` entries in `~/.claude/settings.json` and `~/.codex/hooks.json` | the same, under your user folder |
+| Hooks | the `spendbranch hook` entries in `~/.claude/settings.json` and `~/.codex/hooks.json`, and the `.spendbranch.bak` file beside each | the same, under your user folder |
 | Schedule | `systemctl --user disable --now spendbranch-sync.timer` (or the `# spendbranch-sync` crontab lines); macOS: `launchctl remove com.spendbranch.sync` | `schtasks /Delete /TN SpendBranchSync /F` |
 
 The device stays registered until it expires; revoke it in "My devices" on the web.

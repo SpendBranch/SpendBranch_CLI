@@ -298,6 +298,31 @@ fn has_timer(env: Env) -> bool {
     systemd_dir(env).is_ok_and(|d| d.join(format!("{}.timer", text::SYSTEMD_UNIT)).exists())
 }
 
+/// What is installed was turned off by the person, with the system's own tools. When the system
+/// does not say, it is on.
+pub fn turned_off(sys: &dyn System, env: Env, platform: Platform) -> bool {
+    let said = |program: &str, args: &[&str]| {
+        sys.run(program, args, None)
+            .map(|ran| ran.stdout)
+            .unwrap_or_default()
+    };
+    match platform {
+        Platform::Linux if has_timer(env) => {
+            let timer = format!("{}.timer", text::SYSTEMD_UNIT);
+            text::systemd_off(&said("systemctl", &["--user", "is-enabled", &timer]))
+        }
+        Platform::Linux => crontab(sys).is_ok_and(|c| text::cron_off(&c)),
+        Platform::MacOs => {
+            let domain = format!("gui/{}", said("id", &["-u"]).trim());
+            text::launchd_off(&said("launchctl", &["print-disabled", &domain]))
+        }
+        Platform::Windows => {
+            let args = ["/Query", "/TN", text::WINDOWS_TASK, "/XML"];
+            text::windows_task_off(&said("schtasks", &args))
+        }
+    }
+}
+
 pub fn installed(sys: &dyn System, env: Env, platform: Platform) -> bool {
     match platform {
         Platform::Linux => has_timer(env) || crontab(sys).is_ok_and(|c| text::has_cron(&c)),

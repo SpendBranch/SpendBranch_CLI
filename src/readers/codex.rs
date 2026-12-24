@@ -495,6 +495,28 @@ impl<'a> Scan<'a> {
     }
 }
 
+/// One rollout kept outside the Codex folder (a copy, a backup), for `sync --path`: plain or
+/// compressed (`.zst`), under the same folder filter and pause as the folder. `None` when it
+/// could not be read.
+pub fn read_one(
+    config: &Config,
+    state: &ReaderState,
+    path: &Path,
+    now: Iso,
+) -> Option<ReadOutcome> {
+    let mut scan = Scan::new(config, state, now);
+    scan.rollout(&Rollout {
+        path: path.to_path_buf(),
+        archived: path.extension().is_some_and(|e| e == "zst"),
+    });
+    let key = format!("file:{}", path.to_string_lossy());
+    let unreadable = scan
+        .unsupported
+        .iter()
+        .any(|k| *k == key || Path::new(k) == path);
+    super::imported(scan.finish(), state, unreadable)
+}
+
 /// Everything new in the rollouts since `state`, ready for `Store::commit_read`.
 pub fn read(config: &Config, state: &ReaderState, now: Iso) -> ReadOutcome {
     let mut scan = Scan::new(config, state, now);

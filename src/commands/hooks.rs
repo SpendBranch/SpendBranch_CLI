@@ -7,6 +7,10 @@ use crate::hooks::{self as rules, Plan, Problem, State};
 use crate::infra::{agent_files, hook_log, paths, system::Platform};
 use std::{io, path::PathBuf};
 
+pub(super) fn supports_hooks(source: Source) -> bool {
+    matches!(source, Source::ClaudeCode | Source::Codex)
+}
+
 pub(super) fn hook_file(ctx: &Ctx, source: Source) -> Option<PathBuf> {
     let name = match source {
         Source::ClaudeCode => "settings.json",
@@ -53,6 +57,14 @@ fn read(file: &std::path::Path) -> Result<Read> {
 }
 
 pub(super) fn install(ctx: &mut Ctx, source: Source) -> Result<i32> {
+    if !supports_hooks(source) {
+        let agent = render::agent_name(source);
+        return say(
+            ctx,
+            &format!("{agent} uses the scheduled sync and has no hooks to install."),
+            2,
+        );
+    }
     let agent = render::agent_name(source);
     let Some(file) = hook_file(ctx, source) else {
         return say(ctx, m::NO_HOME, 1);
@@ -144,7 +156,20 @@ pub(super) fn remove(ctx: &Ctx, source: Source) -> Result<Removal> {
     }
 }
 
+/// Deletes the backup kept beside the agent's file: for `uninstall`, which leaves nothing of ours.
+pub(super) fn remove_backup(ctx: &Ctx, source: Source) -> std::io::Result<()> {
+    hook_file(ctx, source).map_or(Ok(()), |file| agent_files::remove_backup(&file))
+}
+
 pub(super) fn uninstall(ctx: &mut Ctx, source: Source) -> Result<i32> {
+    if !supports_hooks(source) {
+        let agent = render::agent_name(source);
+        return say(
+            ctx,
+            &format!("{agent} uses the scheduled sync and has no hooks to remove."),
+            0,
+        );
+    }
     let agent = render::agent_name(source);
     // Before the file: even one that cannot be edited is not to be filled in again.
     repair::hook_removed(ctx, source)?;

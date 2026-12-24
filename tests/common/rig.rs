@@ -121,6 +121,7 @@ impl System for FakeSystem {
         let task = args
             .iter()
             .position(|a| *a == "/XML")
+            .filter(|_| args[0] == "/Create")
             .map(|at| utf16(&std::fs::read(args[at + 1]).unwrap()));
         self.ran.borrow_mut().push((
             program.to_owned(),
@@ -229,6 +230,7 @@ impl Rig {
                 interactive: tty,
                 columns: None,
                 system: &self.system,
+                name_wait: Some(std::time::Duration::from_millis(120)),
             },
         );
         Out {

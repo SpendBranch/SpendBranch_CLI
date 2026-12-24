@@ -37,6 +37,8 @@ pub struct Ctx<'a> {
     pub system: &'a dyn System,
     /// How screens are drawn: color, borders and marks.
     pub style: crate::cli::screen::Style,
+    /// Optional override for `login`'s member-name fetch timeout (`None` uses production `5 s`).
+    pub name_wait: Option<Duration>,
 }
 
 pub use home::home;
@@ -59,8 +61,13 @@ pub fn run(command: Command, ctx: &mut Ctx) -> Result<i32> {
         Command::Status => account::status(ctx),
         Command::Projects { action, folders } => projects::run(ctx, action.as_deref(), &folders),
         Command::Relay { port } => relay::run(ctx, port),
-        Command::Sync { dry_run: false } => sync::run(ctx),
-        Command::Sync { dry_run: true } => sync::dry_run(ctx),
+        Command::Sync { dry_run, path } => match path.as_deref().map(sync::Import::of) {
+            Some(Err(why)) => say(ctx, &why, 2),
+            Some(Ok(import)) if dry_run => sync::dry_run(ctx, Some(&import)),
+            Some(Ok(import)) => sync::run(ctx, Some(&import)),
+            None if dry_run => sync::dry_run(ctx, None),
+            None => sync::run(ctx, None),
+        },
         Command::Enable(s) => match s.as_deref().and_then(Source::parse) {
             Some(source) => account::enable(ctx, source),
             None => say(ctx, m::USAGE_ENABLE, 2),
@@ -250,6 +257,7 @@ pub(super) fn captured<T>(
         interactive: ctx.interactive,
         system: ctx.system,
         style: ctx.style,
+        name_wait: ctx.name_wait,
     })?;
     Ok((value, String::from_utf8_lossy(&held.held).into_owned()))
 }

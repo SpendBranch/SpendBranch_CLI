@@ -338,6 +338,34 @@ fn a_running_program_is_swapped() {
     assert!(!old.exists());
 }
 
+/// `relay` stays open for days: the program an earlier update moved aside may still be running, and
+/// then this one has nowhere to go.
+#[cfg(windows)]
+#[test]
+fn when_the_program_moved_aside_still_runs_the_update_says_to_close_the_relay() {
+    let r = Release::of(NEW);
+    let old = r.rig.system.exe.with_file_name("spendbranch.exe.old");
+    let root = std::env::var("SystemRoot").unwrap();
+    fs::copy(format!(r"{root}\System32\PING.EXE"), &old).unwrap();
+    let mut running = std::process::Command::new(&old)
+        .args(["-n", "30", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let out = r.update();
+    running.kill().unwrap();
+    running.wait().unwrap();
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(
+        out.text.contains("close `spendbranch relay`"),
+        "{}",
+        out.text
+    );
+    assert_eq!(r.program(), "old program");
+    assert_eq!(r.update().code, 0);
+    assert_eq!(r.program(), "new program");
+}
+
 #[test]
 fn a_swap_that_fails_leaves_the_program_in_place() {
     let dir = tempfile::tempdir().unwrap();

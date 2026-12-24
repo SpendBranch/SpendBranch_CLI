@@ -72,7 +72,10 @@ pub(in crate::commands) fn enable_with(
         "Collection on for {agent}. Reading: {}",
         folder_of(source, ctx)
     )?;
-    if hint && super::super::hooks::state(ctx, source) != crate::hooks::State::Installed {
+    if hint
+        && super::super::hooks::supports_hooks(source)
+        && super::super::hooks::state(ctx, source) != crate::hooks::State::Installed
+    {
         writeln!(ctx.out, "{}", m::hook_hint(agent, source.arg()))?;
     }
     Ok(Enabled::On)

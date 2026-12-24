@@ -44,6 +44,8 @@ mod readers_claude;
 mod readers_codex;
 #[path = "readers_copilot.rs"]
 mod readers_copilot;
+#[path = "readers_cursor.rs"]
+mod readers_cursor;
 #[path = "readers_git.rs"]
 mod readers_git;
 #[path = "readers_hold.rs"]
@@ -64,6 +66,8 @@ mod scheduler;
 mod setup;
 #[path = "sync.rs"]
 mod sync;
+#[path = "sync_path.rs"]
+mod sync_path;
 #[path = "sync_rules.rs"]
 mod sync_rules;
 #[path = "tls.rs"]

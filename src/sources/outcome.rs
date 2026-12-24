@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+/// How long an event key is remembered (`SEEN_KEEP_MS` = 45 days).
+pub const SEEN_KEEP_MS: i64 = 45 * 24 * 60 * 60 * 1000;
+
 /// The account last seen logged in on this machine, for an agent whose session files do not
 /// always say who pays.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
