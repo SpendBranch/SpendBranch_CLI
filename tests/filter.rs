@@ -1367,6 +1367,71 @@ fn the_hook_remembers_nothing_of_an_agent_that_is_off() {
 }
 
 #[test]
+fn turning_an_agent_off_or_logging_out_forgets_the_repositories() {
+    for command in [&["disable", "claude-code"][..], &["logout"]] {
+        let rig = Rig::ready();
+        let Some(work) = repository(&rig, "work") else {
+            return;
+        };
+        stop_in(&rig, &work);
+        assert_eq!(remembered(&rig), 1);
+        assert_eq!(rig.run(command).code, 0);
+        assert_eq!(remembered(&rig), 0, "{command:?}");
+    }
+}
+
+#[test]
+fn a_folder_used_again_without_an_origin_is_forgotten() {
+    let rig = Rig::ready();
+    let Some(tree) = repository(&rig, "work") else {
+        return;
+    };
+    for by_hook in [true, false] {
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&tree)
+                .output()
+                .unwrap();
+            assert!(done.status.success());
+        };
+        stop_in(&rig, &tree);
+        assert_eq!(remembered(&rig), 1);
+        git(&["remote", "remove", "origin"]);
+        if by_hook {
+            stop_in(&rig, &tree);
+        } else {
+            let cwd = tree.to_str().unwrap();
+            append(&claude_file(&rig, "sess-1"), &[claude("r1", cwd, MINUTE)]);
+            sync(&rig);
+        }
+        assert_eq!(remembered(&rig), 0, "by the hook: {by_hook}");
+        git(&[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/portal.git",
+        ]);
+    }
+}
+
+#[test]
+fn a_busy_database_does_not_hold_the_agent() {
+    let rig = Rig::ready();
+    let Some(work) = repository(&rig, "work") else {
+        return;
+    };
+    sync(&rig);
+    let other = rusqlite::Connection::open(rig.dir.path().join("state.db")).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let started = std::time::Instant::now();
+    stop_in(&rig, &work);
+    let took = started.elapsed();
+    other.execute_batch("ROLLBACK").unwrap();
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+}
+
+#[test]
 fn projects_and_status_say_when_the_worktrees_of_orca_are_left_out() {
     let rig = Rig::ready();
     let orca = rig.dir.path().join("orca/workspaces");

@@ -18,8 +18,18 @@ pub struct RepoResolver {
     timeout: Duration,
     cache: HashMap<String, Option<String>>,
     known: HashMap<u64, String>,
-    /// What git answered now, to be remembered: [`folder_hash`] and the repository.
-    pub found: Vec<(u64, String)>,
+    /// What git answered now, by [`folder_hash`]: the repository to remember, or `None` for a
+    /// folder that is there without one, whose old repository must be forgotten.
+    pub found: Vec<(u64, Option<String>)>,
+}
+
+/// What asking git came to.
+enum Answer {
+    Repository(String),
+    /// Git ended without naming one.
+    NoRepository,
+    /// Git did not start or took too long: nothing was learned.
+    Unknown,
 }
 
 /// What stands for a folder where its repository is remembered: its name is not kept.
@@ -57,19 +67,28 @@ impl RepoResolver {
         if let Some(known) = self.cache.get(cwd) {
             return known.clone();
         }
-        let found = self
-            .is_project_folder(cwd)
-            .then(|| self.ask_git(cwd).or_else(|| self.remembered(cwd)))
-            .flatten();
+        let found = self.is_project_folder(cwd).then(|| self.ask(cwd)).flatten();
         self.cache.insert(cwd.to_owned(), found.clone());
         found
     }
 
-    fn remembered(&self, cwd: &str) -> Option<String> {
-        let gone =
-            std::fs::symlink_metadata(cwd).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
-        gone.then(|| self.known.get(&folder_hash(cwd)).cloned())
-            .flatten()
+    fn ask(&mut self, cwd: &str) -> Option<String> {
+        let hash = folder_hash(cwd);
+        let answer = self.run_git(cwd);
+        if let Answer::Repository(repository) = answer {
+            self.found.push((hash, Some(repository.clone())));
+            return Some(repository);
+        }
+        match std::fs::symlink_metadata(cwd) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.known.get(&hash).cloned(),
+            // Another project took the folder: once it is gone too, its sessions must not go to
+            // the repository of the one before.
+            Ok(_) if matches!(answer, Answer::NoRepository) => {
+                self.found.push((hash, None));
+                None
+            }
+            _ => None,
+        }
     }
 
     fn is_project_folder(&self, cwd: &str) -> bool {
@@ -111,13 +130,15 @@ impl RepoResolver {
         command
     }
 
-    fn ask_git(&mut self, cwd: &str) -> Option<String> {
-        let repository = self.run_git(cwd)?;
-        self.found.push((folder_hash(cwd), repository.clone()));
-        Some(repository)
+    fn run_git(&self, cwd: &str) -> Answer {
+        match self.origin(cwd) {
+            Some(text) => repository_key_of(&text).map_or(Answer::NoRepository, Answer::Repository),
+            None => Answer::Unknown,
+        }
     }
 
-    fn run_git(&self, cwd: &str) -> Option<String> {
+    /// What git printed, empty when it ended with an error. `None` when it did not get to answer.
+    fn origin(&self, cwd: &str) -> Option<String> {
         let mut command = self.build_command(cwd);
         let mut child = command.spawn().ok()?;
         let deadline = Instant::now() + self.timeout;
@@ -139,7 +160,7 @@ impl RepoResolver {
             .take(4096)
             .read_to_string(&mut out)
             .ok()?;
-        status.success().then(|| repository_key_of(&out)).flatten()
+        Some(if status.success() { out } else { String::new() })
     }
 }
 

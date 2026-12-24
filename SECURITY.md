@@ -27,6 +27,7 @@ These are the properties worth trying to break:
 - **The repository of a folder is remembered without its name.** A git worktree may be removed
   before its sessions are read, so the local database keeps a hash of each folder with its
   repository for 45 days. Nothing is kept of a folder left out or of an agent that is off.
+  Turning an agent off, changing the list of folders and logging out forget all of them.
 - **Nothing is trusted from the transcripts.** They are read as untrusted text: every field
   is validated against the contract before it is kept, and everything else is skipped without
   being stored.

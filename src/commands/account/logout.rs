@@ -66,6 +66,7 @@ pub fn disconnect(ctx: &mut Ctx, wait: Wait) -> Result<Disconnected> {
         account.store.meta_delete(key)?;
     }
     account.store.forget_grants()?;
+    account.store.forget_repositories()?;
     Ok(Disconnected::Done { revoked, kept })
 }
 

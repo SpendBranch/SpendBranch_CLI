@@ -80,6 +80,9 @@ impl From<serde_json::Error> for Error {
     }
 }
 
+/// How long to wait for another process that holds the database.
+const BUSY_WAIT: Duration = Duration::from_secs(5);
+
 /// Index = schema version - 1. Never edit an applied entry: append a new one.
 const MIGRATIONS: &[&str] = &[
     "
@@ -171,23 +174,31 @@ impl Store {
     /// Opens (creating and migrating if needed) `<dir>/state.db`, owner-only, WAL.
     /// Safe to call from several processes at once (a hook and the scheduler, say).
     pub fn open(dir: &Path) -> Result<Self> {
+        Self::open_waiting(dir, BUSY_WAIT)
+    }
+
+    /// The same, giving up after `wait` each time another process holds the database: for the
+    /// hook, which an agent waits for.
+    pub fn open_waiting(dir: &Path, wait: Duration) -> Result<Self> {
         private_fs::create_dir(dir)?;
         let path = dir.join(DB_FILE);
         // Create it 0600 first: SQLite gives the -wal and -shm files the same mode.
         private_fs::open(&path, false)?;
         let mut conn = Connection::open(&path)?;
-        conn.busy_timeout(Duration::from_secs(5))?;
+        conn.busy_timeout(wait)?;
         // The file lives in the user's folder but could still be tampered with: do not let
         // a crafted schema run functions, and double-check cell sizes while reading.
         conn.execute_batch("PRAGMA trusted_schema = OFF; PRAGMA cell_size_check = ON;")?;
         // Switching to WAL and migrating can fail with "busy" without ever consulting the busy
         // timeout when several processes start together (Windows shows it first), so both
         // are retried for a few seconds.
-        retry_busy(|| Ok(conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?))?;
+        retry_busy(wait, || {
+            Ok(conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?)
+        })?;
         // With WAL, NORMAL cannot corrupt the file; at worst the last commit is repeated,
         // and every write here is idempotent.
         conn.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA cache_size = -8192;")?;
-        retry_busy(|| migrate(&mut conn))?;
+        retry_busy(wait, || migrate(&mut conn))?;
         Ok(Self { conn })
     }
 
@@ -263,9 +274,9 @@ impl Store {
     }
 }
 
-/// Runs `op` again while SQLite says the database is busy, for up to 5 seconds.
-fn retry_busy<T>(mut op: impl FnMut() -> Result<T>) -> Result<T> {
-    let deadline = Instant::now() + Duration::from_secs(5);
+/// Runs `op` again while SQLite says the database is busy, for up to `wait`.
+fn retry_busy<T>(wait: Duration, mut op: impl FnMut() -> Result<T>) -> Result<T> {
+    let deadline = Instant::now() + wait;
     loop {
         match op() {
             Err(Error::Sqlite(rusqlite::Error::SqliteFailure(e, _)))

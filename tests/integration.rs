@@ -42,6 +42,8 @@ mod parsers;
 mod readers_claude;
 #[path = "readers_codex.rs"]
 mod readers_codex;
+#[path = "readers_copilot.rs"]
+mod readers_copilot;
 #[path = "readers_git.rs"]
 mod readers_git;
 #[path = "readers_hold.rs"]

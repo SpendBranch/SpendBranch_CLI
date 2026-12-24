@@ -6,10 +6,13 @@ use crate::contract::{Iso, Source};
 use crate::env::user_home;
 use crate::hooks;
 use crate::infra::{hook_log, paths, store::Store};
-use crate::readers::{
-    folder_on_disk,
-    git::{RepoResolver, folder_hash},
-};
+use crate::readers::{folder_on_disk, git::RepoResolver};
+use std::time::Duration;
+
+/// How long [`remember`] waits for a busy database, and for git. Both together leave room in the
+/// three seconds the agent gives the end of a session; what is missed here, a sync still sees.
+const DATABASE_WAIT: Duration = Duration::from_millis(250);
+const GIT_WAIT: Duration = Duration::from_secs(1);
 
 pub(super) fn run(ctx: &mut Ctx, agent: Option<&str>, event: Option<&str>) -> Result<i32> {
     // Only the spellings the hook lines write: an agent never says `claude_code`.
@@ -39,7 +42,7 @@ fn remember(ctx: &Ctx, source: Source, cwd: &str, at: Iso) -> Result<()> {
     if !Store::exists(&dir) {
         return Ok(());
     }
-    let store = Store::open(&dir)?;
+    let store = Store::open_waiting(&dir, DATABASE_WAIT)?;
     if !store.is_connected()?
         || !store.source_enabled(source)?
         || !store
@@ -48,10 +51,14 @@ fn remember(ctx: &Ctx, source: Source, cwd: &str, at: Iso) -> Result<()> {
     {
         return Ok(());
     }
-    let mut git = RepoResolver::new(user_home(ctx.env));
-    // Asked every time: another repository may have taken the folder. Only news is written.
-    if let Some(repository) = git.resolve(cwd)
-        && store.repositories()?.get(&folder_hash(cwd)) != Some(&repository)
+    let mut git = RepoResolver::with_program("git".into(), user_home(ctx.env), GIT_WAIT);
+    // Asked every time: another project may have taken the folder. Only news is written.
+    git.resolve(cwd);
+    let known = store.repositories()?;
+    if git
+        .found
+        .iter()
+        .any(|(hash, now)| known.get(hash) != now.as_ref())
     {
         store.remember_repositories(&git.found, at)?;
     }

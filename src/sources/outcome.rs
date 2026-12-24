@@ -112,8 +112,9 @@ pub struct ReadOutcome {
     pub untested_version: Option<String>,
     /// The local account to remember, when this read found it changed.
     pub account: Option<SeenAccount>,
-    /// The repositories git named in this read, by the hash of the folder.
-    pub repositories: Vec<(u64, String)>,
+    /// What git said in this read, by the hash of the folder: its repository, or `None` to forget
+    /// the one it had.
+    pub repositories: Vec<(u64, Option<String>)>,
 }
 
 impl ReadOutcome {

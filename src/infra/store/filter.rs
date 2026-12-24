@@ -1,6 +1,6 @@
 //! The folder filter in `state.db`: every version of the rule, and the cleaning of the buffer
 //! when it changes.
-use super::{Result, Store};
+use super::{Result, Store, repositories};
 use crate::sources::folders::{Filter, Folder, Rule};
 use rusqlite::{Connection, TransactionBehavior, params};
 
@@ -64,8 +64,7 @@ impl Store {
         for id in &dropped {
             tx.execute("DELETE FROM spool WHERE id = ?1", [id])?;
         }
-        // Only a hash says whose folder each one is: all are forgotten, and learned again.
-        tx.execute("DELETE FROM folder_repository", [])?;
+        repositories::forget_all(&tx)?;
         // A waiting report may carry the hours of what is now left out. A full buffer is
         // about no folder, so that gap stays.
         if rule.filters() {

@@ -178,8 +178,26 @@ fn the_hook_exits_in_under_200_ms() {
     {
         let store = Store::open(dir.path()).unwrap();
         store.meta_set("device_id", "dev-1").unwrap();
+        store.enable_source(Source::ClaudeCode, now()).unwrap();
     }
-    let body = br#"{"hook_event_name":"SessionEnd","session_id":"s1","transcript_path":"/x"}"#;
+    // A folder with an `origin`: the hook asks git about it and remembers the answer.
+    let folder = dir.path().join("work");
+    std::fs::create_dir(&folder).unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/portal.git",
+        ],
+    ] {
+        let done = Command::new("git").args(args).current_dir(&folder).status();
+        assert!(done.unwrap().success());
+    }
+    let body = serde_json::json!({"hook_event_name": "SessionEnd", "session_id": "s1",
+        "transcript_path": "/x", "cwd": folder})
+    .to_string();
     let mut times = Vec::new();
     for _ in 0..15 {
         let started = Instant::now();
@@ -191,7 +209,12 @@ fn the_hook_exits_in_under_200_ms() {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        child.stdin.take().unwrap().write_all(body).unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(body.as_bytes())
+            .unwrap();
         let out = child.wait_with_output().unwrap();
         times.push(started.elapsed());
         assert!(out.status.success());

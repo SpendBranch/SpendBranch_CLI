@@ -5,21 +5,32 @@ use crate::contract::Iso;
 use rusqlite::{Connection, params};
 use std::collections::HashMap;
 
-/// Remembers what git said at `at`, and forgets what was not seen for as long as an event key
-/// is kept.
-pub(super) fn write(conn: &Connection, found: &[(u64, String)], at: Iso) -> Result<()> {
+/// Remembers what git said at `at`, and forgets the folders that have no repository any more and
+/// what was not seen for as long as an event key is kept.
+pub(super) fn write(conn: &Connection, found: &[(u64, Option<String>)], at: Iso) -> Result<()> {
     let mut upsert = conn.prepare_cached(
         "INSERT INTO folder_repository(folder_hash, repository, seen_ms) VALUES(?1, ?2, ?3)
          ON CONFLICT(folder_hash) DO UPDATE SET repository = excluded.repository,
                                                 seen_ms = excluded.seen_ms",
     )?;
+    let mut forget = conn.prepare_cached("DELETE FROM folder_repository WHERE folder_hash = ?1")?;
     for (hash, repository) in found {
-        upsert.execute(params![*hash as i64, repository, at.millis()])?;
+        match repository {
+            Some(name) => upsert.execute(params![*hash as i64, name, at.millis()])?,
+            None => forget.execute([*hash as i64])?,
+        };
     }
     conn.execute(
         "DELETE FROM folder_repository WHERE seen_ms < ?1",
         [at.millis() - SEEN_KEEP_MS],
     )?;
+    Ok(())
+}
+
+/// Only a hash says whose folder each one is, so they cannot be told apart: all are forgotten,
+/// and learned again.
+pub(super) fn forget_all(conn: &Connection) -> Result<()> {
+    conn.execute("DELETE FROM folder_repository", [])?;
     Ok(())
 }
 
@@ -32,7 +43,12 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn remember_repositories(&self, found: &[(u64, String)], at: Iso) -> Result<()> {
+    pub fn remember_repositories(&self, found: &[(u64, Option<String>)], at: Iso) -> Result<()> {
         write(&self.conn, found, at)
+    }
+
+    /// For a computer that stops collecting: nothing would let the old ones expire.
+    pub fn forget_repositories(&self) -> Result<()> {
+        forget_all(&self.conn)
     }
 }
