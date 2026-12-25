@@ -56,7 +56,11 @@ fn run_sized(
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
-    let env = move |k: &str| vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    // The key in a file, unless a test says otherwise: the real keychain is never touched.
+    let env = move |k: &str| {
+        let set = vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        set.or_else(|| (k == "SPENDBRANCH_KEY_STORE").then(|| "file".to_owned()))
+    };
     let mut out = Vec::new();
     let code = cli::run_with(
         &args,
@@ -421,6 +425,7 @@ fn an_unusable_data_folder_is_an_unexpected_error() {
     let blocker = dir.path().join("a-file");
     std::fs::write(&blocker, "x").unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_spendbranch"))
+        .env("SPENDBRANCH_KEY_STORE", "file")
         .arg("status")
         .env("SPENDBRANCH_HOME", &blocker)
         .output()
@@ -567,6 +572,7 @@ fn an_argument_that_is_not_text_is_a_usage_error_not_a_crash() {
         &[b"--server", b"\xc3\x28"],
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_spendbranch"))
+            .env("SPENDBRANCH_KEY_STORE", "file")
             .args(args.iter().map(|a| std::ffi::OsStr::from_bytes(a)))
             .env("SPENDBRANCH_HOME", dir.path().join("data"))
             .output()
@@ -612,6 +618,7 @@ fn an_unwritable_stderr_does_not_turn_an_error_into_a_panic() {
         .open("/dev/full")
         .unwrap();
     let status = Command::new(env!("CARGO_BIN_EXE_spendbranch"))
+        .env("SPENDBRANCH_KEY_STORE", "file")
         .arg("status")
         .env("SPENDBRANCH_HOME", &blocker)
         .stderr(full)
@@ -623,6 +630,7 @@ fn an_unwritable_stderr_does_not_turn_an_error_into_a_panic() {
 #[test]
 fn a_relative_data_folder_is_refused_with_a_clear_message() {
     let out = Command::new(env!("CARGO_BIN_EXE_spendbranch"))
+        .env("SPENDBRANCH_KEY_STORE", "file")
         .arg("status")
         .env("SPENDBRANCH_HOME", "state")
         .output()
