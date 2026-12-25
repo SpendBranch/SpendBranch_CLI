@@ -113,7 +113,10 @@ jobs:
         run: |
           bin="target/release/spendbranch${{ runner.os == 'Windows' && '.exe' || '' }}"
           code=0
-          out=$(SPENDBRANCH_HOME="$RUNNER_TEMP/no-server" SPENDBRANCH_KEY_STORE=file "$bin" setup) || code=$?
+          # Inside the profile: on Windows the runner's temp folder is not, and setup refuses a
+          # data folder that other users could read.
+          data="${USERPROFILE:-$HOME}/spendbranch-no-server"
+          out=$(SPENDBRANCH_HOME="$data" SPENDBRANCH_KEY_STORE=file "$bin" setup) || code=$?
           echo "$out"
           test "$code" = 2
           grep -qF 'spendbranch setup --server https://' <<< "$out"
