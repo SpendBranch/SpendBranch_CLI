@@ -9,17 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const INGEST: &str = "/api/ingest/v1/events";
 pub(super) const MAX_PASSES: usize = 100_000;
-pub(in crate::commands) const BOTH: [Source; 4] = [
-    Source::ClaudeCode,
-    Source::Codex,
-    Source::Cursor,
-    Source::Copilot,
-];
 
 /// What this run did, for the last lines.
 #[derive(Default)]
 pub(super) struct Tally {
-    pub(super) collected: u64,
     pub(super) accepted: u64,
     pub(super) sent_any: bool,
     pub(super) rejected: BTreeMap<String, u64>,
@@ -36,6 +29,43 @@ pub(super) struct Tally {
     pub(super) unread: Vec<(Source, u64)>,
     /// Batches sent so far, for the line that turns while one goes.
     pub(super) batches: u64,
+    /// The file of `--path`, read after the agents' folders.
+    pub(super) import: Option<Import>,
+}
+
+/// One transcript kept outside the agent's folder (`sync --path`), and whose it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Import {
+    pub(super) path: std::path::PathBuf,
+    pub(super) source: Source,
+}
+
+impl Import {
+    /// Whose file it is, by its name: Codex names its rollouts `rollout-*.jsonl` (`.zst` once
+    /// archived); any other `.jsonl` is taken for a Claude Code transcript. `Err` is what to say.
+    pub fn of(path: &str) -> std::result::Result<Self, String> {
+        let file = std::path::Path::new(path);
+        let name = file
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        let source = if name.starts_with("rollout-")
+            && (name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"))
+        {
+            Source::Codex
+        } else if name.ends_with(".jsonl") {
+            Source::ClaudeCode
+        } else {
+            return Err(m::IMPORT_KIND.to_owned());
+        };
+        if !file.is_file() {
+            return Err(m::import_missing(path));
+        }
+        Ok(Self {
+            path: file.to_path_buf(),
+            source,
+        })
+    }
 }
 
 /// What reading a source gave.
@@ -79,7 +109,7 @@ struct Opened {
 
 /// `Err` is the exit code of a run that cannot start: why is already on the screen.
 fn start(ctx: &mut Ctx) -> Result<std::result::Result<Opened, i32>> {
-    let dir = crate::infra::paths::data_dir(ctx.env)?;
+    let dir = account::data_dir(ctx)?;
     let Some(_lock) = lock::try_acquire(&dir)? else {
         return say(ctx, m::SYNC_RUNNING, 0).map(Err);
     };
@@ -122,12 +152,15 @@ fn sent(opened: &Opened) -> Result<()> {
     Ok(())
 }
 
-pub fn run(ctx: &mut Ctx) -> Result<i32> {
+pub fn run(ctx: &mut Ctx, import: Option<&Import>) -> Result<i32> {
     let mut opened = match start(ctx)? {
         Ok(opened) => opened,
         Err(code) => return Ok(code),
     };
-    let mut tally = Tally::default();
+    let mut tally = Tally {
+        import: import.cloned(),
+        ..Tally::default()
+    };
     if ctx.style.tty {
         return steps(ctx, &mut opened, &mut tally);
     }
@@ -166,8 +199,8 @@ pub(super) fn first(ctx: &mut Ctx) -> (Mark, String, String) {
 
 /// `sync --dry-run`: the same reading and the same batches, over a copy of the state held in
 /// memory, and no request at all.
-pub fn dry_run(ctx: &mut Ctx) -> Result<i32> {
-    let dir = crate::infra::paths::data_dir(ctx.env)?;
+pub fn dry_run(ctx: &mut Ctx, import: Option<&Import>) -> Result<i32> {
+    let dir = account::data_dir(ctx)?;
     let mut copy = {
         let store = crate::infra::store::Store::open(&dir)?;
         if !store.is_connected()? {
@@ -176,7 +209,10 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<i32> {
         store.scratch_copy()?
     };
     say(ctx, m::DRY_RUN, 0)?;
-    let mut tally = Tally::default();
+    let mut tally = Tally {
+        import: import.cloned(),
+        ..Tally::default()
+    };
     let last = saved(&copy, LAST_GRANTS)?;
     collect(ctx, &mut copy, &mut tally, last.as_ref())?;
     let Some(preview) = preview(&mut copy, &mut tally)? else {
@@ -189,7 +225,7 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<i32> {
     for body in &preview.bodies {
         say(ctx, &String::from_utf8_lossy(body), 0)?;
     }
-    for source in BOTH {
+    for source in Source::ALL {
         if let Some(n) = tally.held.get(source.name()) {
             say(ctx, &m::dry_run_held(render::agent_name(source), *n), 0)?;
         }
@@ -199,7 +235,7 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<i32> {
     }
     say(
         ctx,
-        &m::dry_run_end(preview.bodies.len(), preview.events),
+        &m::dry_run_end(preview.bodies.len() as u64, preview.events as u64),
         0,
     )
 }

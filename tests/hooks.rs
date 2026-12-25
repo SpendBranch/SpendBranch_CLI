@@ -162,7 +162,7 @@ fn uninstall_removes_the_hooks_key_only_when_it_is_left_empty_by_us() {
 }
 
 #[test]
-fn the_line_the_typescript_cli_wrote_is_replaced_not_duplicated() {
+fn the_line_an_older_version_wrote_is_replaced_not_duplicated() {
     let old = "node '/home/me/.npm/spendbranch/dist/cli.js' hook claude-code";
     let original = json!({"hooks": {
         "SessionEnd": [{"hooks": [{"type": "command", "command": old, "async": true, "timeout": 10}]}],
@@ -378,6 +378,21 @@ fn the_command_is_quoted_for_the_shell_of_each_system() {
         ),
         r#"C:\Windows\System32\cmd.exe /d /c "C:\Users\me\AppData\spendbranch.exe" hook claude-code"#
     );
+}
+
+#[test]
+fn the_folder_comes_only_from_its_own_field() {
+    use spendbranch::hooks::folder;
+    let input = json!({"cwd": "/w/app", "transcript_path": "/secret"}).to_string();
+    assert_eq!(folder(input.as_bytes()).as_deref(), Some("/w/app"));
+    for body in [
+        r#"{"cwd": 5}"#,
+        r#"{"transcript_path": "/secret"}"#,
+        "garbage",
+        "",
+    ] {
+        assert_eq!(folder(body.as_bytes()), None, "{body}");
+    }
 }
 
 // --- the hook itself ------------------------------------------------------------------

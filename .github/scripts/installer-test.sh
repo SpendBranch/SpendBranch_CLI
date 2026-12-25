@@ -102,6 +102,22 @@ odd="$work/d/my bin's"
 check "installs into SPENDBRANCH_INSTALL_DIR" "run_installer '$h' \"SPENDBRANCH_INSTALL_DIR=$odd\" && [ -x \"$odd/spendbranch\" ]"
 check "that folder is on the new PATH, quoted" "env -i HOME='$h' PATH=/usr/bin:/bin sh -c '. \"\$HOME/.profile\"; command -v spendbranch' | grep -qxF \"$odd/spendbranch\""
 
+# A shell file that cannot be written: said, and never taken for one that already has the line.
+h="$work/shut"
+mkdir -p "$h/.profile"
+check "a shell file that cannot be written is named" "run_installer '$h' && grep -q 'could not write ~/.profile' '$h/out.txt' && ! grep -q 'already in your shell files' '$h/out.txt'"
+
+# A wget that cannot be held to https (BusyBox) is refused before it downloads anything.
+h="$work/busybox"
+mkdir -p "$h/bin"
+for tool in sh cat uname id mktemp rm grep sed tr tail basename dirname awk wc cut mkdir sleep env; do
+  ln -s "$(command -v "$tool")" "$h/bin/$tool"
+done
+# shellcheck disable=SC2016 # the stub's own variables
+printf '#!/bin/sh\n[ "$1" = --help ] && { echo "Usage: wget [-cqS] URL"; exit; }\n: > "$HOME/downloaded"\n' > "$h/bin/wget"
+chmod 755 "$h/bin/wget"
+check "a wget without --https-only is refused" "! run_installer '$h' PATH='$h/bin' SPENDBRANCH_DOWNLOAD_URL=https://example.invalid && grep -q 'install curl' '$h/out.txt' && [ ! -e '$h/downloaded' ]"
+
 # Refusals: nothing is installed.
 h="$work/e"
 cp -R "$dist" "$work/bad"

@@ -49,14 +49,18 @@ pub struct BubbleModelInfo {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BubbleTokenCount {
-    pub input_tokens: Option<u64>,
-    pub output_tokens: Option<u64>,
-    pub cache_read_tokens: Option<u64>,
-    pub cache_write_tokens: Option<u64>,
+    pub input_tokens: Option<serde_json::Value>,
+    pub output_tokens: Option<serde_json::Value>,
+    pub cache_read_tokens: Option<serde_json::Value>,
+    pub cache_write_tokens: Option<serde_json::Value>,
 }
 
-fn opt_count(v: Option<u64>) -> Count {
-    v.and_then(Count::new).unwrap_or(Count::UNKNOWN)
+fn strict_opt_count(v: Option<&serde_json::Value>) -> Option<Count> {
+    match v {
+        None | Some(serde_json::Value::Null) => Some(Count::UNKNOWN),
+        Some(serde_json::Value::Number(n)) => n.as_u64().and_then(Count::new),
+        _ => None,
+    }
 }
 
 pub fn parse_bubble(
@@ -66,9 +70,11 @@ pub fn parse_bubble(
 ) -> Option<UsageObservation> {
     let rec: BubbleRecord = serde_json::from_str(json).ok()?;
     let tokens = rec.token_count?;
-    let input = tokens.input_tokens.unwrap_or(0);
-    let output = tokens.output_tokens.unwrap_or(0);
-    if input == 0 && output == 0 {
+    let input = strict_opt_count(tokens.input_tokens.as_ref())?;
+    let output = strict_opt_count(tokens.output_tokens.as_ref())?;
+    let cache_read = strict_opt_count(tokens.cache_read_tokens.as_ref())?;
+    let cache_write = strict_opt_count(tokens.cache_write_tokens.as_ref())?;
+    if input.get().unwrap_or(0) == 0 && output.get().unwrap_or(0) == 0 {
         return None;
     }
     let model_name = rec.model_info.and_then(|m| m.model_name)?;
@@ -78,10 +84,10 @@ pub fn parse_bubble(
     let ext_event = ExternalId::new(event_id)?;
     let occurred_at = parse_timestamp(rec.created_at.as_ref()?)?;
     let counters = UsageCounters {
-        input_tokens: opt_count(tokens.input_tokens),
-        output_tokens: opt_count(tokens.output_tokens),
-        cache_read_tokens: opt_count(tokens.cache_read_tokens),
-        cache_write_tokens: opt_count(tokens.cache_write_tokens),
+        input_tokens: input,
+        output_tokens: output,
+        cache_read_tokens: cache_read,
+        cache_write_tokens: cache_write,
         reasoning_tokens: Count::UNKNOWN,
         cache_write_1h_tokens: None,
         web_search_requests: None,
@@ -116,49 +122,69 @@ fn parse_timestamp(v: &serde_json::Value) -> Option<Iso> {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ComposerRecord {
+    workspace: Option<String>,
+    workspace_folder: Option<String>,
+    folder: Option<String>,
+    cwd: Option<String>,
+}
+
+/// Extracts a local folder path from allowlisted `composerData` fields, if present.
+pub fn parse_composer_workspace(json: &str) -> Option<String> {
+    let rec: ComposerRecord = serde_json::from_str(json).ok()?;
+    rec.workspace
+        .or(rec.workspace_folder)
+        .or(rec.folder)
+        .or(rec.cwd)
+        .filter(|s| !s.trim().is_empty())
+}
+
+#[derive(Deserialize)]
 struct AgentLine {
     session_id: Option<String>,
     event_id: Option<String>,
     timestamp: Option<serde_json::Value>,
     model: Option<String>,
+    cwd: Option<String>,
     usage: Option<AgentUsage>,
 }
 
 #[derive(Deserialize)]
 struct AgentUsage {
-    input_tokens: Option<u64>,
-    output_tokens: Option<u64>,
-    cache_read_tokens: Option<u64>,
-    cache_creation_tokens: Option<u64>,
+    input_tokens: Option<serde_json::Value>,
+    output_tokens: Option<serde_json::Value>,
+    cache_read_tokens: Option<serde_json::Value>,
+    cache_creation_tokens: Option<serde_json::Value>,
 }
 
 /// Parses `cursor-agent` JSONL output lines into usage observations.
 pub fn parse_agent_jsonl(content: &str) -> Vec<UsageObservation> {
-    let mut out = Vec::new();
-    for line in content.lines() {
-        let Ok(rec) = serde_json::from_str::<AgentLine>(line) else {
-            continue;
-        };
-        let Some(usage) = rec.usage else { continue };
-        if usage.input_tokens.unwrap_or(0) == 0 && usage.output_tokens.unwrap_or(0) == 0 {
-            continue;
-        }
-        let Some(ext_session) = rec.session_id.as_deref().and_then(ExternalId::new) else {
-            continue;
-        };
-        let Some(ext_event) = rec.event_id.as_deref().and_then(ExternalId::new) else {
-            continue;
-        };
-        let Some(occurred_at) = rec.timestamp.as_ref().and_then(parse_timestamp) else {
-            continue;
-        };
-        let Some(model) = rec.model.as_deref().and_then(Model::new) else {
-            continue;
-        };
-        let Some(parser_version) = ParserVersion::new(PARSER) else {
-            continue;
-        };
-        out.push(UsageObservation {
+    parse_agent_jsonl_with_cwds(content)
+        .into_iter()
+        .map(|(obs, _)| obs)
+        .collect()
+}
+
+/// Parses a single `cursor-agent` JSONL line into `(observation, local_cwd)` if valid.
+pub fn parse_agent_line(line: &str) -> Option<(UsageObservation, Option<String>)> {
+    let rec = serde_json::from_str::<AgentLine>(line).ok()?;
+    let usage = rec.usage?;
+    let input = strict_opt_count(usage.input_tokens.as_ref())?;
+    let output = strict_opt_count(usage.output_tokens.as_ref())?;
+    let cache_read = strict_opt_count(usage.cache_read_tokens.as_ref())?;
+    let cache_write = strict_opt_count(usage.cache_creation_tokens.as_ref())?;
+    if input.get().unwrap_or(0) == 0 && output.get().unwrap_or(0) == 0 {
+        return None;
+    }
+    let ext_session = ExternalId::new(rec.session_id.as_deref()?)?;
+    let ext_event = ExternalId::new(rec.event_id.as_deref()?)?;
+    let occurred_at = parse_timestamp(rec.timestamp.as_ref()?)?;
+    let model = Model::new(rec.model.as_deref()?)?;
+    let parser_version = ParserVersion::new(PARSER)?;
+    let cwd = rec.cwd.filter(|s| !s.trim().is_empty());
+    Some((
+        UsageObservation {
             source: Source::Cursor,
             external_session_id: ext_session,
             external_event_id: ext_event,
@@ -166,10 +192,10 @@ pub fn parse_agent_jsonl(content: &str) -> Vec<UsageObservation> {
             model,
             agent_role: AgentRole::Main,
             counters: UsageCounters {
-                input_tokens: opt_count(usage.input_tokens),
-                output_tokens: opt_count(usage.output_tokens),
-                cache_read_tokens: opt_count(usage.cache_read_tokens),
-                cache_write_tokens: opt_count(usage.cache_creation_tokens),
+                input_tokens: input,
+                output_tokens: output,
+                cache_read_tokens: cache_read,
+                cache_write_tokens: cache_write,
                 reasoning_tokens: Count::UNKNOWN,
                 cache_write_1h_tokens: None,
                 web_search_requests: None,
@@ -184,9 +210,14 @@ pub fn parse_agent_jsonl(content: &str) -> Vec<UsageObservation> {
             inference_region: None,
             repository: None,
             branch: None,
-        });
-    }
-    out
+        },
+        cwd,
+    ))
+}
+
+/// Parses `cursor-agent` JSONL output lines into `(observation, local_cwd)` pairs.
+pub fn parse_agent_jsonl_with_cwds(content: &str) -> Vec<(UsageObservation, Option<String>)> {
+    content.lines().filter_map(parse_agent_line).collect()
 }
 
 #[cfg(test)]

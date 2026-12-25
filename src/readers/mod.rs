@@ -113,6 +113,212 @@ pub(crate) fn cursor_json<T: serde::Serialize>(cursor: &T) -> String {
     serde_json::to_string(cursor).unwrap_or_default()
 }
 
+/// True when `path` exists as a regular file (never following symlinks).
+pub(crate) fn is_real_file(path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_symlink() && m.is_file())
+}
+
+/// True when `dir` exists as a directory (never following symlinks).
+pub(crate) fn is_real_dir(dir: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(dir).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir())
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct OffsetCursor {
+    pub dev: u64,
+    pub ino: u64,
+    pub size: u64,
+    pub mtime_ms: i64,
+    pub offset: u64,
+    pub tail: u64,
+}
+
+/// Reads complete lines added after the previous [`OffsetCursor`] with bounded line length (`MAX_LINE`).
+/// `on_line` is told where the read started, and the line. Returns `Ok(None)` if unchanged or vanished; refuses symlinks via `Err`.
+pub(crate) fn read_jsonl_incremental<F>(
+    path: &std::path::Path,
+    known: Option<&OffsetCursor>,
+    mut on_line: F,
+) -> std::io::Result<Option<OffsetCursor>>
+where
+    F: FnMut(u64, &str),
+{
+    use lines::{Lines, MAX_LINE, Next};
+    use std::io::{BufReader, Seek, SeekFrom};
+
+    let Ok(sym) = std::fs::symlink_metadata(path) else {
+        return Ok(None);
+    };
+    if sym.file_type().is_symlink() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "symlinks are never read",
+        ));
+    }
+    if !sym.is_file() {
+        return Ok(None);
+    }
+    let (dev, ino) = identity(&sym);
+    let size = sym.len();
+    let modified = mtime_ms(&sym);
+    let same_file = known.is_some_and(|k| k.dev == dev && k.ino == ino);
+    if let Some(k) = known.filter(|_| same_file)
+        && k.size == size
+        && k.mtime_ms == modified
+        && k.offset == size
+    {
+        return Ok(None);
+    }
+    let mut file = std::fs::File::open(path)?;
+    let start = known
+        .filter(|_| same_file)
+        .filter(|k| {
+            size >= k.offset
+                && (k.offset == 0 || tail_hash(&mut file, k.offset).ok() == Some(k.tail))
+        })
+        .map_or(0, |k| k.offset);
+    if size == start {
+        let tail = known.filter(|_| start > 0).map_or(0, |k| k.tail);
+        return Ok(Some(OffsetCursor {
+            dev,
+            ino,
+            size,
+            mtime_ms: modified,
+            offset: start,
+            tail,
+        }));
+    }
+    file.seek(SeekFrom::Start(start))?;
+    let mut reader = Lines::new(BufReader::with_capacity(64 * 1024, file), start, MAX_LINE);
+    let mut buf = Vec::new();
+    while let Next::Line { too_long } = reader.next(&mut buf)? {
+        if !too_long {
+            let line = String::from_utf8_lossy(&buf);
+            on_line(start, &line);
+        }
+    }
+    let end = reader.complete_end;
+    let mut file = reader.into_inner().into_inner();
+    let tail = if end == 0 {
+        0
+    } else {
+        tail_hash(&mut file, end)?
+    };
+    Ok(Some(OffsetCursor {
+        dev,
+        ino,
+        size,
+        mtime_ms: modified,
+        offset: end,
+        tail,
+    }))
+}
+
+/// Converts a `file://` URI or local path string to a local folder path.
+pub(crate) fn uri_to_folder(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.bytes().any(|b| b < 0x20) {
+        return None;
+    }
+    // Checked: a letter of several bytes may lie across the seventh.
+    if let Some((scheme, without_scheme)) = raw.split_at_checked(7)
+        && scheme.eq_ignore_ascii_case("file://")
+    {
+        let body = without_scheme
+            .split(['?', '#'])
+            .next()
+            .unwrap_or(without_scheme);
+        let decoded = percent_decode(body)?;
+        if decoded.bytes().any(|b| b < 0x20) {
+            return None;
+        }
+        if let Some(after_host) = decoded.strip_prefix("localhost/").or_else(|| {
+            decoded
+                .get(..10)
+                .filter(|p| p.eq_ignore_ascii_case("localhost/"))
+                .map(|_| &decoded[10..])
+        }) {
+            return Some(if after_host.as_bytes().get(1) == Some(&b':') {
+                after_host.to_owned()
+            } else {
+                format!("/{after_host}")
+            });
+        }
+        if let Some(rest) = decoded.strip_prefix('/') {
+            return Some(if rest.as_bytes().get(1) == Some(&b':') {
+                rest.to_owned()
+            } else if rest.starts_with("//") {
+                format!("/{rest}")
+            } else {
+                decoded
+            });
+        }
+        if decoded.is_empty() {
+            return None;
+        }
+        return Some(format!("//{decoded}"));
+    }
+    if raw.contains("://") {
+        return None;
+    }
+    Some(raw.to_owned())
+}
+
+fn percent_decode(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            let b = (hi << 4) | lo;
+            if b == 0 {
+                return None;
+            }
+            out.push(b);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    Some(String::from_utf8_lossy(&out).into_owned())
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// A read of one file a person pointed at (`sync --path`) as the store should keep it: only the
+/// observations and the event keys. No cursor is set or removed, so the regular reading of the
+/// agent's folder goes on where it was; no coverage, since one file says nothing of the hours
+/// around it; and what is remembered of the folder (unreadable files, the version, the account)
+/// stays as it was. `None` when the file could not be read at all.
+pub(crate) fn imported(
+    mut out: crate::sources::outcome::ReadOutcome,
+    state: &crate::sources::outcome::ReaderState,
+    unreadable: bool,
+) -> Option<crate::sources::outcome::ReadOutcome> {
+    if unreadable && out.observations.is_empty() {
+        return None;
+    }
+    out.coverage.clear();
+    out.cursor_set.clear();
+    out.cursor_remove.clear();
+    out.unsupported_files = state.unsupported_files.iter().cloned().collect();
+    out.unsupported_files.sort();
+    out.untested_version = state.untested_version.clone();
+    out.account = None;
+    Some(out)
+}
+
 /// Closes a read: adds the `observed` range, and turns the cursors found now into what the
 /// store must change (set what differs, remove what is gone).
 pub(crate) fn settle(

@@ -44,7 +44,7 @@ fn setup_connects_turns_collection_on_installs_both_hooks_and_the_schedule() {
     assert_eq!(out.code, 0, "{}", out.text);
     for expected in [
         "[ok] Connect     Acme Inc.",
-        "[ok] Agents      Claude Code found · Codex found",
+        "[ok] Agents      Claude Code, Codex found",
         "[ok] Reading     Claude Code · Codex",
         "    Collection on for Claude Code",
         "    Reads 35 fields from Claude Code sessions", // the list itself is `enable`'s
@@ -120,7 +120,7 @@ fn setup_without_any_agent_says_so_and_fails() {
     assert_eq!(out.code, 1);
     assert!(
         out.text
-            .contains("[x] Agents      Claude Code not found · Codex not found")
+            .contains("[x] Agents      Claude Code, Codex not found")
             && out.text.contains(m::SETUP_NO_AGENT),
         "{}",
         out.text
@@ -585,4 +585,25 @@ fn on_a_terminal_setup_and_status_fit_80_columns_and_the_box_closes() {
         setup.text
     );
     assert!(redrawn.iter().all(|s| s.contains('│')), "{redrawn:?}");
+}
+
+#[test]
+fn the_start_screen_shows_the_agents_without_a_hook_when_they_are_read() {
+    let rig = Rig::new();
+    authorize(&rig);
+    assert_eq!(rig.run(&["login"]).code, 0);
+    let screen = |rig: &Rig| rig.run_with(&[], "", true, &[]).text;
+    assert!(!screen(&rig).contains("Cursor"));
+    let now = spendbranch::contract::Iso::from_millis(rig::now_ms()).unwrap();
+    let store = rig.store();
+    store
+        .enable_source(spendbranch::contract::Source::Cursor, now)
+        .unwrap();
+    let text = screen(&rig);
+    let line = text.lines().find(|l| l.contains("Cursor")).unwrap();
+    assert!(line.contains("scheduled"), "{line}");
+    assert!(
+        text.contains("spendbranch status"),
+        "nothing to fix: {text}"
+    );
 }

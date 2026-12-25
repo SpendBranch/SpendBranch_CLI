@@ -17,7 +17,7 @@ pub(super) fn run(ctx: &mut Ctx, action: Option<&str>, typed: &[String]) -> Resu
     };
     // `only` and `except` name the whole list; `include` and `exclude` change one on it.
     let (mut next, include, whole) = match (action, typed.is_empty()) {
-        (None, true) => return say(ctx, &m::projects_view(&rule), 0),
+        (None, true) => return view(ctx, &rule),
         (Some("all"), true) => return keep(ctx, &mut store, &Rule::default()),
         (Some("only"), false) => (empty(Mode::Only), true, true),
         (Some("except"), false) => (empty(Mode::Except), false, true),
@@ -47,7 +47,7 @@ pub(super) fn run(ctx: &mut Ctx, action: Option<&str>, typed: &[String]) -> Resu
         }
     }
     if next == rule {
-        return say(ctx, &m::projects_view(&rule), 0);
+        return view(ctx, &rule);
     }
     keep(ctx, &mut store, &next)
 }
@@ -57,7 +57,25 @@ fn keep(ctx: &mut Ctx, store: &mut Store, rule: &Rule) -> Result<i32> {
     if dropped > 0 {
         say(ctx, &m::left_the_buffer(dropped), 0)?;
     }
-    say(ctx, &m::projects_view(rule), 0)
+    view(ctx, rule)
+}
+
+fn view(ctx: &mut Ctx, rule: &Rule) -> Result<i32> {
+    say(ctx, &m::projects_view(rule), 0)?;
+    say_orca_left_out(ctx, rule)
+}
+
+/// Orca puts worktrees in a folder of its own, which a list of work folders easily misses. Only
+/// said of such a list: who leaves folders out by name knows which.
+pub(super) fn say_orca_left_out(ctx: &mut Ctx, rule: &Rule) -> Result<i32> {
+    let Some(home) = user_home(ctx.env).filter(|_| rule.mode == Mode::Only) else {
+        return Ok(0);
+    };
+    let (folder, there) = named_folder("~/orca/workspaces", Some(&home));
+    if there && !rule.takes(Some(&folder)) {
+        say(ctx, &m::orca_left_out(&folder.path), 0)?;
+    }
+    Ok(0)
 }
 
 /// Asks on a terminal which folders are collected, each line led by `nest`. `None` when nobody

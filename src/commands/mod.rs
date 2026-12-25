@@ -37,11 +37,25 @@ pub struct Ctx<'a> {
     pub system: &'a dyn System,
     /// How screens are drawn: color, borders and marks.
     pub style: crate::cli::screen::Style,
+    /// Optional override for `login`'s member-name fetch timeout (`None` uses production `5 s`).
+    pub name_wait: Option<Duration>,
 }
 
 pub use home::home;
 
 pub(super) type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+/// The command cannot go on, for a reason the person can act on: shown as it is.
+#[derive(Debug)]
+pub struct Refused(String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Error for Refused {}
 
 pub fn run(command: Command, ctx: &mut Ctx) -> Result<i32> {
     match command {
@@ -59,8 +73,13 @@ pub fn run(command: Command, ctx: &mut Ctx) -> Result<i32> {
         Command::Status => account::status(ctx),
         Command::Projects { action, folders } => projects::run(ctx, action.as_deref(), &folders),
         Command::Relay { port } => relay::run(ctx, port),
-        Command::Sync { dry_run: false } => sync::run(ctx),
-        Command::Sync { dry_run: true } => sync::dry_run(ctx),
+        Command::Sync { dry_run, path } => match path.as_deref().map(sync::Import::of) {
+            Some(Err(why)) => say(ctx, &why, 2),
+            Some(Ok(import)) if dry_run => sync::dry_run(ctx, Some(&import)),
+            Some(Ok(import)) => sync::run(ctx, Some(&import)),
+            None if dry_run => sync::dry_run(ctx, None),
+            None => sync::run(ctx, None),
+        },
         Command::Enable(s) => match s.as_deref().and_then(Source::parse) {
             Some(source) => account::enable(ctx, source),
             None => say(ctx, m::USAGE_ENABLE, 2),
@@ -250,6 +269,7 @@ pub(super) fn captured<T>(
         interactive: ctx.interactive,
         system: ctx.system,
         style: ctx.style,
+        name_wait: ctx.name_wait,
     })?;
     Ok((value, String::from_utf8_lossy(&held.held).into_owned()))
 }
@@ -302,7 +322,7 @@ fn ask_yes_no(ctx: &mut Ctx, text: &str, enter_is_no: bool) -> Result<bool> {
             "y" | "yes" => return Ok(true),
             "n" | "no" => return Ok(false),
             "" if enter_is_no => return Ok(false),
-            _ if !st.tty => return Ok(false),
+            _ if !ctx.interactive => return Ok(false),
             _ => {}
         }
         writeln!(ctx.out, "{}", screen::answer_hint(st, enter_is_no))?;

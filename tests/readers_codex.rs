@@ -651,3 +651,107 @@ fn the_speed_in_force_survives_an_incremental_read() {
     fs::write(&file, &text).unwrap();
     assert_eq!(speeds(&rig.collect()), [Some(Speed::Ultrafast)]);
 }
+
+#[test]
+fn a_response_written_again_after_a_read_does_not_stop_the_thread() {
+    let mut rig = Rig::new();
+    let path = rig.session("2026/06/01/rollout-a.jsonl");
+    let (two, three) = (rollout(THREAD, 2, 9), rollout(THREAD, 3, 9));
+    write(&path, &two);
+    rig.collect();
+    let again = two.lines().last().unwrap();
+    append(&path, &format!("{again}\n{}", &three[two.len()..]));
+    let second = rig.collect();
+    assert_eq!(ids(&second), [format!("resp_{THREAD}_2")]);
+    assert!(gaps(&second).is_empty());
+}
+
+/// A folder that is not there, with a full path on this system.
+fn missing(name: &str) -> String {
+    let root = if cfg!(windows) { "C:" } else { "" };
+    format!("{root}/nonexistent/{name}")
+}
+
+/// A session begun in one folder, with its turns made in another.
+fn moved_session() -> String {
+    rollout(THREAD, 2, 9)
+        .replace(
+            "\"cli_version\"",
+            &format!("\"cwd\":\"{}\",\"cli_version\"", missing("secret")),
+        )
+        .replace(
+            "\"model\":\"gpt-test-1\"",
+            &format!("\"cwd\":\"{}\",\"model\":\"gpt-test-1\"", missing("open")),
+        )
+}
+
+#[test]
+fn a_session_begun_in_a_folder_left_out_never_names_its_repository() {
+    use spendbranch::readers::named_folder;
+    use spendbranch::sources::folders::{Mode, Rule};
+    let mut rig = Rig::new();
+    write(&rig.session("2026/06/01/rollout-a.jsonl"), &moved_session());
+    let rule = Rule {
+        mode: Mode::Except,
+        folders: vec![named_folder(&missing("secret"), None).0],
+    };
+    rig.store.set_folder_rule(&rule, 0).unwrap();
+    let out = rig.collect();
+    assert_eq!(out.observations.len(), 2, "made in the other folder");
+    for o in &out.observations {
+        assert_eq!((&o.repository, &o.branch), (&None, &None));
+    }
+}
+
+#[test]
+fn leaving_out_the_folder_a_session_began_in_takes_its_repository_from_what_waits() {
+    use spendbranch::readers::named_folder;
+    use spendbranch::sources::folders::{Mode, Rule};
+    let mut rig = Rig::new();
+    write(&rig.session("2026/06/01/rollout-a.jsonl"), &moved_session());
+    rig.collect();
+    let waiting = |rig: &Rig| -> Vec<Value> {
+        let items = rig.store.queued(&["codex"], i64::MAX, 10).unwrap();
+        items
+            .iter()
+            .map(|i| serde_json::from_str(&i.payload).unwrap())
+            .collect()
+    };
+    let before = waiting(&rig);
+    assert_eq!(before.len(), 2);
+    assert!(before.iter().all(|o| o["branch"] == "main"));
+    let except = |folder: &str| Rule {
+        mode: Mode::Except,
+        folders: vec![named_folder(folder, None).0],
+    };
+    // Another folder: nothing of this session changes.
+    rig.store
+        .set_folder_rule(&except(&missing("else")), 0)
+        .unwrap();
+    assert_eq!(waiting(&rig), before);
+    // An item put back keeps knowing where its session began.
+    let first = rig.store.queued(&["codex"], i64::MAX, 1).unwrap().remove(0);
+    rig.store
+        .apply(&spendbranch::infra::store::Change {
+            requeue: vec![first],
+            ..Default::default()
+        })
+        .unwrap();
+    let dropped = rig
+        .store
+        .set_folder_rule(&except(&missing("secret")), 0)
+        .unwrap();
+    assert_eq!(dropped, 0, "the usage was made in the other folder");
+    let after = waiting(&rig);
+    assert_eq!(after.len(), 2);
+    for mut o in after {
+        assert_eq!((o.get("repository"), o.get("branch")), (None, None));
+        // Nothing else of it changed.
+        let same = before
+            .iter()
+            .find(|b| b["externalEventId"] == o["externalEventId"])
+            .unwrap();
+        (o["repository"], o["branch"]) = (same["repository"].clone(), same["branch"].clone());
+        assert_eq!(&o, same);
+    }
+}

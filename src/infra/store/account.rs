@@ -1,5 +1,5 @@
 //! What `login`, `logout`, `status` and `disable` need from `state.db`.
-use super::{Result, Store};
+use super::{Result, Store, repositories};
 use crate::contract::{Iso, Source};
 use crate::sources::outcome::SourceFacts;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -38,6 +38,7 @@ impl Store {
                 [source.name()],
             )?;
         }
+        repositories::forget_all(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -47,9 +48,10 @@ impl Store {
         paused(&self.conn, source.name())
     }
 
+    /// Every source goes off as if paused: turned on again, each starts from that moment.
     pub fn disable_all_sources(&self) -> Result<()> {
         self.conn
-            .execute("UPDATE source SET enabled_since = NULL", [])?;
+            .execute("UPDATE source SET enabled_since = NULL, paused = 1", [])?;
         Ok(())
     }
 
@@ -63,6 +65,7 @@ impl Store {
         for table in ["spool", "pending_coverage", "sync_state", "rejected"] {
             tx.execute(&format!("DELETE FROM {table}"), [])?;
         }
+        repositories::forget_all(&tx)?;
         tx.commit()?;
         Ok(())
     }

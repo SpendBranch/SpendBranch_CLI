@@ -113,8 +113,8 @@ pub fn signing_string(
     text
 }
 
-/// Signs one attempt. A retry must call this again with a new `nonce` and `timestamp_ms`:
-/// a repeated nonce makes the server treat the device as compromised.
+/// Signs one attempt. A retry must call this again with a new `nonce` and `timestamp_ms`: each
+/// signature is good for one request.
 pub fn sign_request(
     key: &DeviceKey,
     device: &DeviceId,

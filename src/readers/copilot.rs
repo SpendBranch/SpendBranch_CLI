@@ -1,18 +1,27 @@
 //! Reads GitHub Copilot local usage from VS Code `chatSessions/*.jsonl` (+ `workspace.json`).
-use super::{folder_on_disk, git::RepoResolver};
-use crate::contract::{Iso, Repository, Source};
+use super::{
+    Folders, OffsetCursor, cursor_json, git::RepoResolver, is_real_dir, is_real_file,
+    read_jsonl_incremental, settle, uri_to_folder,
+};
+use crate::contract::{GapReason, Iso, Repository, Source};
 use crate::env::{Env, agent_dir, user_home};
 use crate::sources::{
     copilot,
+    coverage::failure_now,
+    key_hash,
     outcome::{ReadOutcome, ReaderState},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+const OPEN_MESSAGE_MS: i64 = 30_000;
 
 pub struct Config {
     pub root: PathBuf,
     pub chat_roots: Vec<PathBuf>,
+    pub empty_window_roots: Vec<PathBuf>,
     pub home: Option<PathBuf>,
 }
 
@@ -21,20 +30,23 @@ impl Config {
         let root = agent_dir(env, Source::Copilot)?;
         let home = user_home(env);
         let mut chat_roots = Vec::new();
+        let mut empty_window_roots = Vec::new();
         if let Some(appdata) = env("APPDATA").filter(|v| !v.is_empty()) {
-            chat_roots.push(PathBuf::from(appdata).join("Code/User/workspaceStorage"));
+            let user = PathBuf::from(appdata).join("Code/User");
+            chat_roots.push(user.join("workspaceStorage"));
+            empty_window_roots.push(user.join("globalStorage/emptyWindowChatSessions"));
         }
         if let Some(h) = &home {
-            for rel in [
-                "Library/Application Support/Code/User/workspaceStorage",
-                ".config/Code/User/workspaceStorage",
-            ] {
-                chat_roots.push(h.join(rel));
+            for rel in ["Library/Application Support/Code/User", ".config/Code/User"] {
+                let user = h.join(rel);
+                chat_roots.push(user.join("workspaceStorage"));
+                empty_window_roots.push(user.join("globalStorage/emptyWindowChatSessions"));
             }
         }
         Some(Self {
             root,
             chat_roots,
+            empty_window_roots,
             home,
         })
     }
@@ -45,82 +57,166 @@ struct WorkspaceJson {
     folder: Option<String>,
 }
 
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct CopilotCursor {
+    file: OffsetCursor,
+    chat: copilot::Chat,
+}
+
+struct Scan<'a> {
+    state: &'a ReaderState<'a>,
+    now: Iso,
+    out: ReadOutcome,
+    resolver: RepoResolver,
+    folders: Folders,
+    fresh: HashSet<u64>,
+    cursors: HashMap<String, String>,
+}
+
+impl<'a> Scan<'a> {
+    fn new(cfg: &Config, state: &'a ReaderState<'a>, now: Iso) -> Self {
+        Self {
+            state,
+            now,
+            out: ReadOutcome {
+                filter_version: state.filter.version(),
+                ..ReadOutcome::empty(Source::Copilot, now)
+            },
+            resolver: RepoResolver::new(cfg.home.clone()).knowing(state.repositories.clone()),
+            folders: Folders::default(),
+            fresh: HashSet::new(),
+            cursors: HashMap::new(),
+        }
+    }
+
+    /// A chat that could not be read is a gap, told once.
+    fn unreadable(&mut self, key: String, folder_path: Option<&str>) {
+        let folder = self.folders.of(folder_path);
+        if !self.state.unsupported_files.contains(&key)
+            && self.state.collects(folder.as_deref(), self.now)
+        {
+            self.out.coverage.push(failure_now(
+                Source::Copilot,
+                self.now,
+                GapReason::AdapterError,
+            ));
+        }
+        self.out.unsupported_files.push(key);
+    }
+
+    fn read_chat_dir(&mut self, chat_dir: &Path, folder_path: Option<&str>) {
+        let Ok(files) = fs::read_dir(chat_dir) else {
+            return;
+        };
+        let mut paths: Vec<PathBuf> = files
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|k| !k.is_symlink() && k.is_file()))
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("jsonl"))
+            .collect();
+        paths.sort();
+        if paths.is_empty() {
+            return;
+        }
+        for path in paths {
+            let key = path.to_string_lossy().into_owned();
+            let prev = self
+                .state
+                .cursors
+                .get(&key)
+                .and_then(|s| serde_json::from_str::<CopilotCursor>(s).ok());
+            let mut chat = prev.as_ref().map(|c| c.chat.clone()).unwrap_or_default();
+            let mut started_over = false;
+            let read =
+                read_jsonl_incremental(&path, prev.as_ref().map(|c| &c.file), |start, line| {
+                    if start == 0 && !started_over {
+                        // From the top (a new or rewritten file): what was known is not of it.
+                        (chat, started_over) = (copilot::Chat::default(), true);
+                    }
+                    chat.push_line(line);
+                });
+            let file = match (read, prev) {
+                (Ok(Some(file)), _) => file,
+                (Ok(None), Some(prev)) => prev.file,
+                (Ok(None), None) => continue,
+                (Err(_), _) => {
+                    self.unreadable(key, folder_path);
+                    continue;
+                }
+            };
+            // A time ahead of the clock says nothing of the age: such a file counts as settled.
+            let settled = !(0..OPEN_MESSAGE_MS).contains(&(self.now.millis() - file.mtime_ms));
+            let parsed = if settled { chat.take_new() } else { Vec::new() };
+            self.cursors
+                .insert(key, cursor_json(&CopilotCursor { file, chat }));
+            for mut obs in parsed {
+                let hash = key_hash(&format!(
+                    "{}:{}",
+                    obs.external_session_id.as_str(),
+                    obs.external_event_id.as_str()
+                ));
+                if self.fresh.contains(&hash) || self.state.is_seen(hash) {
+                    continue;
+                }
+                self.fresh.insert(hash);
+                self.out.seen.push((hash, obs.occurred_at));
+                let folder = self.folders.of(folder_path);
+                if !self.state.collects(folder.as_deref(), obs.occurred_at) {
+                    continue;
+                }
+                if obs.repository.is_none() {
+                    // Only here: git is not asked about a folder that is left out.
+                    obs.repository = folder_path
+                        .and_then(|p| self.resolver.resolve(p))
+                        .and_then(|r| Repository::new(&r));
+                }
+                self.out.observations.push(obs);
+                self.out.folders.push(folder);
+            }
+        }
+    }
+}
+
 pub fn read(cfg: &Config, state: &ReaderState, now: Iso) -> ReadOutcome {
-    let mut out = ReadOutcome::empty(Source::Copilot, now);
-    let mut resolver = RepoResolver::new(cfg.home.clone());
-    let skip_before = state.skip_before.map(|iso| iso.millis()).unwrap_or(0);
+    let mut scan = Scan::new(cfg, state, now);
     for ws_root in &cfg.chat_roots {
-        if !ws_root.is_dir() {
+        if !is_real_dir(ws_root) {
             continue;
         }
         let Ok(entries) = fs::read_dir(ws_root) else {
             continue;
         };
-        for entry in entries.flatten() {
-            let ws_dir = entry.path();
-            if !ws_dir.is_dir() {
-                continue;
-            }
+        let mut dirs: Vec<PathBuf> = entries
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|k| !k.is_symlink() && k.is_dir()))
+            .map(|e| e.path())
+            .collect();
+        dirs.sort();
+        for ws_dir in dirs {
             let chat_dir = ws_dir.join("chatSessions");
-            if !chat_dir.is_dir() {
+            if !is_real_dir(&chat_dir) {
                 continue;
             }
             let folder_path = read_workspace_folder(&ws_dir);
-            let folder = folder_path.as_deref().map(folder_on_disk);
-            let repo = folder_path
-                .as_deref()
-                .and_then(|p| resolver.resolve(p))
-                .and_then(|r| Repository::new(&r));
-            read_chat_dir(
-                &chat_dir,
-                state,
-                folder.as_ref(),
-                skip_before,
-                repo.as_ref(),
-                &mut out,
-            );
+            scan.read_chat_dir(&chat_dir, folder_path.as_deref());
         }
     }
-    out
+    for empty_dir in &cfg.empty_window_roots {
+        if is_real_dir(empty_dir) {
+            scan.read_chat_dir(empty_dir, None);
+        }
+    }
+    scan.out.repositories = scan.resolver.found;
+    settle(&mut scan.out, &state.cursors, scan.cursors);
+    scan.out
 }
 
 fn read_workspace_folder(ws_dir: &Path) -> Option<String> {
-    let content = fs::read_to_string(ws_dir.join("workspace.json")).ok()?;
-    let ws: WorkspaceJson = serde_json::from_str(&content).ok()?;
-    let uri = ws.folder?;
-    let stripped = uri.strip_prefix("file:///")?;
-    Some(stripped.replace("%3A", ":").replace("%20", " "))
-}
-
-fn read_chat_dir(
-    chat_dir: &Path,
-    state: &ReaderState,
-    folder: Option<&crate::sources::folders::Folder>,
-    skip_before: i64,
-    repo: Option<&Repository>,
-    out: &mut ReadOutcome,
-) {
-    let Ok(files) = fs::read_dir(chat_dir) else {
-        return;
-    };
-    for file in files.flatten() {
-        let path = file.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
-            continue;
-        }
-        let Ok(content) = fs::read_to_string(&path) else {
-            continue;
-        };
-        for mut obs in copilot::parse_chat_jsonl(&content) {
-            if obs.occurred_at.millis() < skip_before
-                || !state.filter.takes(folder, obs.occurred_at.millis())
-            {
-                continue;
-            }
-            if obs.repository.is_none() {
-                obs.repository = repo.cloned();
-            }
-            out.observations.push(obs);
-        }
+    let path = ws_dir.join("workspace.json");
+    if !is_real_file(&path) {
+        return None;
     }
+    let content = fs::read_to_string(path).ok()?;
+    let ws: WorkspaceJson = serde_json::from_str(&content).ok()?;
+    uri_to_folder(&ws.folder?)
 }

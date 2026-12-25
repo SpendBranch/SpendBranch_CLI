@@ -5,7 +5,14 @@ use crate::contract::Source;
 use crate::env::agent_dir;
 use crate::hooks::{self as rules, Plan, Problem, State};
 use crate::infra::{agent_files, hook_log, paths, system::Platform};
-use std::{io, path::PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
+
+pub(super) fn supports_hooks(source: Source) -> bool {
+    matches!(source, Source::ClaudeCode | Source::Codex)
+}
 
 pub(super) fn hook_file(ctx: &Ctx, source: Source) -> Option<PathBuf> {
     let name = match source {
@@ -44,7 +51,7 @@ enum Read {
     Unusable,
 }
 
-fn read(file: &std::path::Path) -> Result<Read> {
+fn read(file: &Path) -> Result<Read> {
     match agent_files::read(file) {
         Ok(text) => Ok(Read::Text(text)),
         Err(e) if e.kind() == io::ErrorKind::InvalidData => Ok(Read::Unusable),
@@ -53,6 +60,14 @@ fn read(file: &std::path::Path) -> Result<Read> {
 }
 
 pub(super) fn install(ctx: &mut Ctx, source: Source) -> Result<i32> {
+    if !supports_hooks(source) {
+        let agent = render::agent_name(source);
+        return say(
+            ctx,
+            &format!("{agent} uses the scheduled sync and has no hooks to install."),
+            2,
+        );
+    }
     let agent = render::agent_name(source);
     let Some(file) = hook_file(ctx, source) else {
         return say(ctx, m::NO_HOME, 1);
@@ -122,34 +137,80 @@ pub(super) enum Removal {
     Failed(String),
 }
 
-/// Takes our hook out of the agent's file; says nothing (`uninstall` prints it as a step).
-pub(super) fn remove(ctx: &Ctx, source: Source) -> Result<Removal> {
-    let Some(file) = hook_file(ctx, source) else {
-        return Ok(Removal::Failed(m::NO_HOME.into()));
-    };
+/// The files that may hold our hook: the one of this environment, and the others it was put in
+/// (`CLAUDE_CONFIG_DIR` or `CODEX_HOME` set in one terminal only).
+pub(super) fn hook_files(ctx: &Ctx, source: Source) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = hook_file(ctx, source).into_iter().collect();
+    for noted in repair::noted_hook_files(ctx, source) {
+        if !files.contains(&noted) {
+            files.push(noted);
+        }
+    }
+    files
+}
+
+/// Takes our hook out of each of `files`; says nothing (`uninstall` prints it as a step). One
+/// that could not be edited does not keep it in the others.
+pub(super) fn remove(source: Source, files: &[PathBuf]) -> Removal {
+    if files.is_empty() {
+        return Removal::Failed(m::NO_HOME.into());
+    }
+    let (mut removed, mut failed) = (Vec::new(), Vec::new());
+    for file in files {
+        match remove_from(source, file) {
+            Ok(true) => removed.push(file.display().to_string()),
+            Ok(false) => {}
+            Err(why) => failed.push(why),
+        }
+    }
+    if !failed.is_empty() {
+        Removal::Failed(failed.join("; "))
+    } else if removed.is_empty() {
+        Removal::Absent
+    } else {
+        Removal::Removed(removed.join(", "))
+    }
+}
+
+/// Whether there was a hook of ours in `file`, now gone.
+fn remove_from(source: Source, file: &Path) -> std::result::Result<bool, String> {
     let shown = file.display().to_string();
-    let Read::Text(original) = read(&file)? else {
-        return Ok(Removal::Failed(m::hook_file_problem(&shown, false)));
+    let failed = |e: String| m::uninstall_failed(&shown, &e);
+    // A file that cannot be edited is only trouble when a hook of ours may be in it.
+    let unusable = |layout| match agent_files::may_be_ours(file, "spendbranch") {
+        Ok(false) => Ok(false),
+        _ => Err(m::hook_file_problem(&shown, layout)),
+    };
+    let Read::Text(original) = read(file).map_err(|e| failed(e.to_string()))? else {
+        return unusable(false);
     };
     match rules::uninstall(source, original.as_deref()) {
-        Err(problem) => Ok(Removal::Failed(m::hook_file_problem(
-            &shown,
-            problem == Problem::Layout,
-        ))),
-        Ok(Plan::Unchanged) => Ok(Removal::Absent),
-        Ok(Plan::Write(text)) => {
-            agent_files::write(&file, &text)?;
-            Ok(Removal::Removed(shown))
-        }
+        Err(problem) => unusable(problem == Problem::Layout),
+        Ok(Plan::Unchanged) => Ok(false),
+        Ok(Plan::Write(text)) => agent_files::write(file, &text)
+            .map(|()| true)
+            .map_err(|e| failed(e.to_string())),
     }
 }
 
 pub(super) fn uninstall(ctx: &mut Ctx, source: Source) -> Result<i32> {
+    if !supports_hooks(source) {
+        let agent = render::agent_name(source);
+        return say(
+            ctx,
+            &format!("{agent} uses the scheduled sync and has no hooks to remove."),
+            0,
+        );
+    }
     let agent = render::agent_name(source);
-    // Before the file: even one that cannot be edited is not to be filled in again.
+    let files = hook_files(ctx, source);
+    // Before the files: even one that cannot be edited is not to be filled in again.
     repair::hook_removed(ctx, source)?;
-    match remove(ctx, source)? {
-        Removal::Failed(why) => say(ctx, &why, 1),
+    match remove(source, &files) {
+        Removal::Failed(why) => {
+            repair::hook_left(ctx, source, &files);
+            say(ctx, &why, 1)
+        }
         Removal::Absent => say(ctx, &m::hook_absent(agent), 0),
         Removal::Removed(shown) => say(ctx, &m::hook_removed(agent, &shown), 0),
     }

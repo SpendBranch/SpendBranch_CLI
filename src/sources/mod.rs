@@ -6,12 +6,9 @@
 //! substring: lines without usage still feed format detection, the version warning and
 //! the paying account.
 //!
-//! Known differences from implementations in other languages, all in the safe direction
-//! (the line becomes a gap, never a wrong number):
-//! - timestamps must be RFC 3339 with an offset or `Z`, and a real calendar date; JavaScript's
-//!   `Date.parse` also takes date-only and offset-less text (read as local time) and rolls
-//!   `02-30` over to March;
-//! - a key repeated inside one line makes that line unsupported (JavaScript keeps the last);
+//! What is not clear is refused, so a line becomes a gap and never a wrong number:
+//! - timestamps must be RFC 3339 with an offset or `Z`, and a real calendar date;
+//! - a key repeated inside one line makes that line unsupported;
 //! - repository URLs with international host names or percent-escapes give no repository.
 pub mod claude_code;
 pub mod codex;
@@ -45,7 +42,7 @@ impl Source {
         parser_version == parser && fields.iter().map(String::as_str).eq(read.iter().copied())
     }
 
-    /// The spelling the agents' hook lines and our own messages use: `claude-code`, `codex`.
+    /// The spelling the agents' hook lines and our own messages use, such as `claude-code`.
     pub fn arg(self) -> &'static str {
         match self {
             Self::ClaudeCode => "claude-code",
@@ -55,7 +52,7 @@ impl Source {
         }
     }
 
-    /// Accepts the CLI spellings: `claude-code`, `claude_code` and `codex`.
+    /// The agent a person typed: [`arg`](Self::arg), or `claude_code`.
     pub fn parse(text: &str) -> Option<Self> {
         match text {
             "claude-code" | "claude_code" => Some(Self::ClaudeCode),

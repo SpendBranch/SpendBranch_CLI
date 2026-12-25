@@ -10,8 +10,14 @@ pub(super) fn folder_of(source: Source, ctx: &Ctx) -> String {
     let folder = match source {
         Source::ClaudeCode => claude_code::Config::from_env(ctx.env).map(|c| c.projects_dir),
         Source::Codex => codex::Config::from_env(ctx.env).map(|c| c.root),
-        Source::Cursor => cursor::Config::from_env(ctx.env).map(|c| c.root),
-        Source::Copilot => copilot::Config::from_env(ctx.env).map(|c| c.root),
+        Source::Cursor => cursor::Config::from_env(ctx.env).map(|c| c.state_db.unwrap_or(c.root)),
+        Source::Copilot => copilot::Config::from_env(ctx.env).map(|c| {
+            let editor = c.chat_roots.into_iter().chain(c.empty_window_roots);
+            std::iter::once(c.root.clone())
+                .chain(editor)
+                .find(|p| p.is_dir())
+                .unwrap_or(c.root)
+        }),
     };
     folder.map_or_else(|| "unknown".into(), |p| p.display().to_string())
 }
@@ -19,17 +25,11 @@ pub(super) fn folder_of(source: Source, ctx: &Ctx) -> String {
 pub(super) fn local_status(ctx: &Ctx, store: &Store) -> Result<render::Local> {
     let (items, coverage) = store.pending_counts()?;
     let mut sources = Vec::new();
-    for source in [
-        Source::ClaudeCode,
-        Source::Codex,
-        Source::Cursor,
-        Source::Copilot,
-    ] {
+    for source in Source::ALL {
         sources.push(render::LocalSource {
             source,
             facts: store.source_facts(source)?,
             last_used: store.last_used(source)?,
-            folder: folder_of(source, ctx),
             hook: super::super::hooks::view(ctx, source),
         });
     }
@@ -69,7 +69,8 @@ pub fn status(ctx: &mut Ctx) -> Result<i32> {
                 key_in_file: account.keys.backend() == Backend::File,
             };
             let screen = render::status(ctx.style, Some(&remote), &local, now());
-            say(ctx, &screen, 0)
+            say(ctx, &screen, 0)?;
+            crate::commands::projects::say_orca_left_out(ctx, &local.folders)
         }
         Err(text) => local_only(ctx, &text, &local),
     }

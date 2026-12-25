@@ -66,6 +66,16 @@ pub struct PeerChecks<'a> {
     pub on_connection: PeerCheck<'a>,
 }
 
+impl PeerChecks<'static> {
+    /// Only clients of this user get in.
+    pub fn this_user() -> Self {
+        Self {
+            at_accept: &same_user_quick,
+            on_connection: &same_user_slow,
+        }
+    }
+}
+
 /// Serves until `stop` is set; after setting it, connect to the listener once, so the wait for
 /// the next connection ends. Connections are handled on their own threads, at most 32 at once.
 /// Only a request that carries `token` gets past the door.
@@ -76,21 +86,44 @@ pub fn serve(
     forward: Forward,
     events: &Sender<Event>,
 ) -> io::Result<()> {
-    let checks = PeerChecks {
-        at_accept: &same_user_quick,
-        on_connection: &same_user_slow,
-    };
-    serve_checked(listener, stop, token, forward, events, checks)
+    serve_with(
+        listener,
+        stop,
+        token,
+        forward,
+        events,
+        PeerChecks::this_user(),
+        Timeouts::default(),
+    )
 }
 
-/// `serve`, with the user checks given.
-pub fn serve_checked(
+/// How long a connection may take.
+#[derive(Clone, Copy)]
+pub struct Timeouts {
+    pub read: Duration,
+    pub request: Duration,
+    pub head: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            read: READ_WAIT,
+            request: REQUEST_WAIT,
+            head: HEAD_WAIT,
+        }
+    }
+}
+
+/// `serve`, with the user checks and the timeouts given.
+pub fn serve_with(
     listener: &TcpListener,
     stop: &AtomicBool,
     token: &str,
     forward: Forward,
     events: &Sender<Event>,
     checks: PeerChecks,
+    timeouts: Timeouts,
 ) -> io::Result<()> {
     let limit = Mutex::new(RateLimit::default());
     let active = AtomicUsize::new(0);
@@ -114,7 +147,7 @@ pub fn serve_checked(
                     scope.spawn(move || {
                         // Another account: closed before a byte is read.
                         if (checks.on_connection)(&stream, peer) {
-                            let _ = handle(stream, peer, token, limit, forward, &events);
+                            let _ = handle(stream, peer, token, limit, forward, &events, timeouts);
                         }
                         active.fetch_sub(1, Ordering::SeqCst);
                     });
@@ -260,7 +293,7 @@ fn reply_early(
     let mut taken = 0u64;
     let mut chunk = [0u8; 8192];
     while taken < left {
-        let Some(n) = read_by(stream, &mut chunk, deadline) else {
+        let Some(n) = read_by(stream, &mut chunk, deadline, READ_WAIT) else {
             break;
         };
         taken += n as u64;
@@ -270,10 +303,15 @@ fn reply_early(
 
 /// One read that never waits past `deadline`: a client that trickles bytes cannot hold a slot
 /// longer than the request's whole allowance. `None` when gone, too slow or out of time.
-fn read_by(mut stream: &TcpStream, buf: &mut [u8], deadline: Instant) -> Option<usize> {
+fn read_by(
+    mut stream: &TcpStream,
+    buf: &mut [u8],
+    deadline: Instant,
+    read_wait: Duration,
+) -> Option<usize> {
     let left = deadline.checked_duration_since(Instant::now())?;
     stream
-        .set_read_timeout(Some(left.min(READ_WAIT).max(Duration::from_millis(1))))
+        .set_read_timeout(Some(left.min(read_wait).max(Duration::from_millis(1))))
         .ok()?;
     match stream.read(buf) {
         Ok(0) | Err(_) => None,
@@ -282,7 +320,11 @@ fn read_by(mut stream: &TcpStream, buf: &mut [u8], deadline: Instant) -> Option<
 }
 
 /// The request line and headers as text, and the body bytes that came with them.
-fn read_head(stream: &TcpStream, deadline: Instant) -> Result<(String, Vec<u8>), u16> {
+fn read_head(
+    stream: &TcpStream,
+    deadline: Instant,
+    read_wait: Duration,
+) -> Result<(String, Vec<u8>), u16> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     loop {
@@ -294,7 +336,7 @@ fn read_head(stream: &TcpStream, deadline: Instant) -> Result<(String, Vec<u8>),
             return Err(400);
         }
         // Gone, too slow or out of time: nothing to answer.
-        let n = read_by(stream, &mut chunk, deadline).ok_or(0u16)?;
+        let n = read_by(stream, &mut chunk, deadline, read_wait).ok_or(0u16)?;
         buf.extend_from_slice(&chunk[..n]);
     }
 }
@@ -369,12 +411,13 @@ fn read_body(
     mut body: Vec<u8>,
     wanted: usize,
     deadline: Instant,
+    read_wait: Duration,
 ) -> Option<Vec<u8>> {
     body.truncate(wanted); // bytes sent after the body (pipelining) are not ours
     let mut chunk = [0u8; 8192];
     while body.len() < wanted {
         let room = (wanted - body.len()).min(chunk.len());
-        let n = read_by(stream, &mut chunk[..room], deadline)?;
+        let n = read_by(stream, &mut chunk[..room], deadline, read_wait)?;
         body.extend_from_slice(&chunk[..n]);
     }
     Some(body)
@@ -387,11 +430,12 @@ fn handle(
     limit: &Mutex<RateLimit>,
     forward: Forward,
     events: &Sender<Event>,
+    timeouts: Timeouts,
 ) -> io::Result<()> {
-    stream.set_write_timeout(Some(READ_WAIT))?;
+    stream.set_write_timeout(Some(timeouts.read))?;
     let started = Instant::now();
-    let deadline = started + REQUEST_WAIT;
-    let (head, body) = match read_head(&stream, started + HEAD_WAIT) {
+    let deadline = started + timeouts.request;
+    let (head, body) = match read_head(&stream, started + timeouts.head, timeouts.read) {
         Ok(h) => h,
         Err(0) => return Ok(()),
         Err(status) => return reply_early(&stream, status, None, 0),
@@ -412,7 +456,7 @@ fn handle(
     {
         return reply_early(&stream, 429, announced, body.len());
     }
-    let Some(body) = read_body(&stream, body, wanted, deadline) else {
+    let Some(body) = read_body(&stream, body, wanted, deadline, timeouts.read) else {
         return Ok(()); // gone or too slow: nothing to answer
     };
     let prepared = match relay::prepare(&body) {

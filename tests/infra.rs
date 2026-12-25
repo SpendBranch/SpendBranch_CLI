@@ -27,7 +27,7 @@ fn a_new_database_has_the_schema_wal_and_private_permissions() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("data");
     let store = Store::open(&dir).unwrap();
-    assert_eq!(user_version(&dir), 5);
+    assert_eq!(user_version(&dir), 7);
     let conn = Connection::open(dir.join("state.db")).unwrap();
     for table in [
         "meta",
@@ -73,7 +73,7 @@ fn reopening_keeps_the_data_and_does_not_migrate_again() {
         Some("http://localhost:3000")
     );
     assert_eq!(again.meta_get("missing").unwrap(), None);
-    assert_eq!(user_version(dir.path()), 5);
+    assert_eq!(user_version(dir.path()), 7);
 }
 
 #[test]
@@ -244,7 +244,7 @@ fn many_processes_opening_a_new_database_at_once_all_succeed() {
                 .unwrap()
                 .unwrap_or_else(|e| panic!("round {round}: every opener must succeed: {e}"));
         }
-        assert_eq!(user_version(&path), 5);
+        assert_eq!(user_version(&path), 7);
     }
 }
 
@@ -254,11 +254,11 @@ fn a_newer_database_is_a_typed_error() {
     Store::open(dir.path()).unwrap();
     Connection::open(dir.path().join("state.db"))
         .unwrap()
-        .pragma_update(None, "user_version", 7)
+        .pragma_update(None, "user_version", 8)
         .unwrap();
     assert!(matches!(
         Store::open(dir.path()),
-        Err(spendbranch::infra::store::Error::NewerSchema { found: 7, known: 5 })
+        Err(spendbranch::infra::store::Error::NewerSchema { found: 8, known: 7 })
     ));
 }
 
@@ -558,7 +558,7 @@ fn migration_2_keeps_what_was_buffered_and_dates_it_as_entering_now() {
         .unwrap();
     }
     let store = Store::open(dir.path()).unwrap();
-    assert_eq!(user_version(dir.path()), 5);
+    assert_eq!(user_version(dir.path()), 7);
     let items = store.queued(&["codex"], i64::MAX, 10).unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].id, 7, "the id is kept, so the order is");
@@ -687,12 +687,15 @@ fn the_size_of_the_buffer_is_kept_by_the_database_on_every_change() {
     assert_eq!(check().0, 3);
     store
         .apply(&Change {
-            discard_session: Some(("codex".into(), "s".into())),
+            discard_sessions: [("codex".into(), "s".into())].into(),
             ..Change::default()
         })
         .unwrap();
     check();
     // The ceiling goes by the kept size: a buffer one byte short of room refuses the read.
+    store
+        .commit_read(&outcome_of(&["d"]), SpoolLimits::default())
+        .unwrap();
     let (_, bytes) = check();
     let room = SpoolLimits {
         items: 100,
@@ -702,6 +705,67 @@ fn the_size_of_the_buffer_is_kept_by_the_database_on_every_change() {
         store.commit_read(&outcome_of(&["e"]), room).unwrap(),
         spendbranch::infra::store::Commit::Full
     );
+}
+
+/// The most the buffer takes in these tests: two items.
+const TWO: spendbranch::infra::store::SpoolLimits = spendbranch::infra::store::SpoolLimits {
+    items: 2,
+    bytes: u64::MAX,
+};
+
+#[test]
+fn a_read_bigger_than_the_whole_buffer_goes_in_when_nothing_of_its_agent_waits() {
+    use spendbranch::infra::store::{Commit, SpoolLimits};
+    let by_size = SpoolLimits {
+        items: u64::MAX,
+        bytes: 10,
+    };
+    for limits in [TWO, by_size] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        let first = outcome_of(&["a", "b", "c"]);
+        assert_eq!(store.commit_read(&first, limits).unwrap(), Commit::Stored);
+        assert_eq!(store.pending_counts().unwrap().0, 3);
+        // What comes next waits for room, big or small.
+        for next in [&["d"][..], &["d", "e", "f"]] {
+            let next = outcome_of(next);
+            assert_eq!(store.commit_read(&next, limits).unwrap(), Commit::Full);
+        }
+        assert_eq!(store.pending_counts().unwrap().0, 3);
+    }
+}
+
+#[test]
+fn what_waits_of_another_agent_does_not_keep_a_big_read_out_forever() {
+    use spendbranch::contract::Source;
+    use spendbranch::infra::store::Commit;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    // Waiting for an authorization that may never come.
+    assert_eq!(
+        store.commit_read(&outcome_of(&["a", "b"]), TWO).unwrap(),
+        Commit::Stored
+    );
+    let of_claude = |ids: &[&str]| {
+        let mut read = outcome_of(ids);
+        read.source = Source::ClaudeCode;
+        for o in &mut read.observations {
+            o.source = Source::ClaudeCode;
+        }
+        read
+    };
+    // A read that would fit in an empty buffer waits for its turn, as always.
+    assert_eq!(
+        store.commit_read(&of_claude(&["c"]), TWO).unwrap(),
+        Commit::Full
+    );
+    assert_eq!(
+        store
+            .commit_read(&of_claude(&["c", "d", "e"]), TWO)
+            .unwrap(),
+        Commit::Stored
+    );
+    assert_eq!(store.pending_counts().unwrap().0, 5);
 }
 
 #[test]
@@ -725,12 +789,14 @@ fn migration_3_counts_what_was_already_buffered() {
              DROP INDEX spool_source; DROP INDEX pending_coverage_source; DROP INDEX seen_age;
              ALTER TABLE source DROP COLUMN paused; ALTER TABLE source DROP COLUMN skip_before;
              DROP TABLE folder_rule; ALTER TABLE spool DROP COLUMN folder;
+             ALTER TABLE spool DROP COLUMN begun_in;
+             DROP TABLE folder_repository;
              PRAGMA user_version = 2;",
         )
         .unwrap();
     }
     let store = Store::open(dir.path()).unwrap();
-    assert_eq!(user_version(dir.path()), 5);
+    assert_eq!(user_version(dir.path()), 7);
     assert_eq!(store.pending_counts().unwrap().0, 2);
     let conn = Connection::open(dir.path().join("state.db")).unwrap();
     let items: i64 = conn
@@ -757,4 +823,41 @@ fn windows_gets_the_address_to_open_in_quotes_and_nothing_that_could_leave_them(
     ] {
         assert_eq!(browser::quoted(url), None, "{url:?}");
     }
+}
+
+#[test]
+fn a_repository_found_too_late_is_not_remembered() {
+    use spendbranch::contract::{Iso, Source};
+    use spendbranch::sources::folders::Rule;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let at = Iso::parse("2026-12-01T10:00:00Z").unwrap();
+    let found = [(7, Some("acme/portal".to_owned()))];
+    let kept = |store: &mut Store, version: i64| {
+        store
+            .remember_repositories(Source::Codex, version, &found, at)
+            .unwrap();
+        let kept = !store.repositories().unwrap().is_empty();
+        store.forget_repositories().unwrap();
+        kept
+    };
+    assert!(!kept(&mut store, 0), "not connected");
+    store.meta_set("device_id", "dev-1").unwrap();
+    assert!(kept(&mut store, 0));
+    store
+        .set_folder_rule(&Rule::default(), at.millis())
+        .unwrap();
+    assert!(!kept(&mut store, 0), "the filter changed meanwhile");
+    let version = store.folder_filter().unwrap().version();
+    store.pause_source(Source::Codex).unwrap();
+    assert!(!kept(&mut store, version), "turned off meanwhile");
+}
+
+#[test]
+fn what_is_kept_on_this_computer_has_these_limits() {
+    use spendbranch::infra::{hook_log, store::SEEN_KEEP_MS, store::SpoolLimits};
+    let spool = SpoolLimits::default();
+    assert_eq!(SEEN_KEEP_MS, 45 * 24 * 60 * 60 * 1000);
+    assert_eq!((spool.items, spool.bytes), (100_000, 50 * 1024 * 1024));
+    assert_eq!(hook_log::MAX_BYTES, 1024 * 1024);
 }

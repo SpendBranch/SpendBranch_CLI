@@ -22,6 +22,8 @@ mod contract;
 mod filter;
 #[path = "fixtures.rs"]
 mod fixtures;
+#[path = "four_agents.rs"]
+mod four_agents;
 #[path = "hooks.rs"]
 mod hooks;
 #[path = "hooks_cli.rs"]
@@ -42,6 +44,10 @@ mod parsers;
 mod readers_claude;
 #[path = "readers_codex.rs"]
 mod readers_codex;
+#[path = "readers_copilot.rs"]
+mod readers_copilot;
+#[path = "readers_cursor.rs"]
+mod readers_cursor;
 #[path = "readers_git.rs"]
 mod readers_git;
 #[path = "readers_hold.rs"]
@@ -54,14 +60,14 @@ mod relay_rules;
 mod renew;
 #[path = "repair.rs"]
 mod repair;
-#[path = "retention_terms.rs"]
-mod retention_terms;
 #[path = "scheduler.rs"]
 mod scheduler;
 #[path = "setup.rs"]
 mod setup;
 #[path = "sync.rs"]
 mod sync;
+#[path = "sync_path.rs"]
+mod sync_path;
 #[path = "sync_rules.rs"]
 mod sync_rules;
 #[path = "tls.rs"]

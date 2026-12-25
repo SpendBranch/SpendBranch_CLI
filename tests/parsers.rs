@@ -1,6 +1,8 @@
 //! Parser parity: every fixture must give exactly the expected output, deterministically.
 use serde_json::{Value, json};
-use spendbranch::sources::{claude_code, codex, key_hash, repository::repository_key_of, version};
+use spendbranch::sources::{
+    claude_code, codex, copilot, cursor, key_hash, repository::repository_key_of, version,
+};
 use std::{
     collections::HashSet,
     fs,
@@ -108,6 +110,8 @@ fn allowlists_are_byte_identical_to_the_authorized_lists() {
     for (name, fields) in [
         ("claude-code", &claude_code::FIELDS[..]),
         ("codex", &codex::FIELDS[..]),
+        ("cursor", &cursor::FIELDS[..]),
+        ("copilot", &copilot::FIELDS[..]),
     ] {
         let expected = fs::read_to_string(dir.join(format!("{name}.txt"))).unwrap();
         assert_eq!(format!("{}\n", fields.join("\n")), expected, "{name}");
@@ -118,6 +122,8 @@ fn allowlists_are_byte_identical_to_the_authorized_lists() {
 fn parser_versions_match_the_contract() {
     assert_eq!(claude_code::PARSER, "claude-code/v3");
     assert_eq!(codex::PARSER, "codex/v3");
+    assert_eq!(cursor::PARSER, "cursor/v1");
+    assert_eq!(copilot::PARSER, "copilot/v1");
 }
 
 #[test]

@@ -40,6 +40,9 @@ pub(super) fn run(ctx: &mut Ctx, port: Option<u16>) -> Result<i32> {
         Loaded::Ready(c) => c,
     };
     let store = &account.store;
+    if !store.source_enabled(Source::ClaudeCode)? {
+        return say(ctx, m::OTEL_AGENT_OFF, 1);
+    }
     let (Some(token), Some(agent_port)) = (
         store.meta_get(TOKEN_KEY)?,
         store
@@ -186,7 +189,7 @@ fn kept_here(store: &crate::infra::store::Result<Store>) -> Option<String> {
 }
 
 fn why_kept(store: &Store) -> Result<Option<String>> {
-    if store.is_paused(Source::ClaudeCode)? {
+    if !store.source_enabled(Source::ClaudeCode)? {
         return Ok(Some(m::RELAY_PAUSED.into()));
     }
     // The server would refuse it; the transcripts are read once the company renews.

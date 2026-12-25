@@ -1,10 +1,21 @@
 //! `hook claude-code` / `hook codex <Event>`: what the agents run. Never writes a word, never
-//! fails: whatever goes wrong here must not reach the agent. It reads nothing but the event
-//! and the session id, and starts a `sync` that outlives it.
-use super::{Ctx, Result, account::now};
+//! fails: whatever goes wrong here must not reach the agent. It reads nothing but the event,
+//! the session id and the folder, and starts a `sync` that outlives it.
+use super::{
+    Ctx, Result,
+    account::{self, now},
+};
 use crate::contract::{Iso, Source};
+use crate::env::user_home;
 use crate::hooks;
-use crate::infra::{hook_log, paths, store::Store};
+use crate::infra::{hook_log, store::Store};
+use crate::readers::{folder_on_disk, git::RepoResolver};
+use std::time::Duration;
+
+/// How long [`remember`] waits for a busy database, and for git. Both together leave room in the
+/// three seconds the agent gives the end of a session; what is missed here, a sync still sees.
+const DATABASE_WAIT: Duration = Duration::from_millis(250);
+const GIT_WAIT: Duration = Duration::from_secs(1);
 
 pub(super) fn run(ctx: &mut Ctx, agent: Option<&str>, event: Option<&str>) -> Result<i32> {
     // Only the spellings the hook lines write: an agent never says `claude_code`.
@@ -14,14 +25,57 @@ pub(super) fn run(ctx: &mut Ctx, agent: Option<&str>, event: Option<&str>) -> Re
     else {
         return Ok(2);
     };
-    let _ = fire(ctx, source, event, now());
+    let at = now();
+    // Codex's stdin carries the last answer of the assistant: it is never read.
+    let input = (source == Source::ClaudeCode)
+        .then(|| ctx.system.stdin_brief())
+        .flatten();
+    let _ = fire(ctx, source, event, input.as_deref(), at);
+    // Last: the agent gives the end of a session three seconds, and the sync matters more.
+    if let Some(cwd) = input.as_deref().and_then(hooks::folder) {
+        let _ = remember(ctx, source, &cwd, at);
+    }
     Ok(0)
 }
 
-fn fire(ctx: &Ctx, source: Source, argv_event: Option<&str>, at: Iso) -> Result<()> {
-    let dir = paths::data_dir(ctx.env)?;
+/// Keeps the repository of the folder while it is there: a worktree may be removed before the
+/// next `sync` reads the session.
+fn remember(ctx: &Ctx, source: Source, cwd: &str, at: Iso) -> Result<()> {
+    let dir = account::data_dir(ctx)?;
+    if !Store::exists(&dir) {
+        return Ok(());
+    }
+    let mut store = Store::open_waiting(&dir, DATABASE_WAIT)?;
+    let filter = store.folder_filter()?;
+    if !store.is_connected()?
+        || !store.source_enabled(source)?
+        || !filter.takes(Some(&folder_on_disk(cwd)), at.millis())
+    {
+        return Ok(());
+    }
+    let mut git = RepoResolver::with_program("git".into(), user_home(ctx.env), GIT_WAIT);
+    // Asked every time: another project may have taken the folder. Only news is written.
+    git.resolve(cwd);
+    let known = store.repositories()?;
+    if git
+        .found
+        .iter()
+        .any(|(hash, now)| known.get(hash) != now.as_ref())
+    {
+        store.remember_repositories(source, filter.version(), &git.found, at)?;
+    }
+    Ok(())
+}
+
+fn fire(
+    ctx: &Ctx,
+    source: Source,
+    argv_event: Option<&str>,
+    input: Option<&[u8]>,
+    at: Iso,
+) -> Result<()> {
+    let dir = account::data_dir(ctx)?;
     let (event, session) = match source {
-        // Codex's stdin carries the last answer of the assistant: it is never read.
         Source::Codex => (
             Some(format!(
                 "codex:{}",
@@ -31,10 +85,7 @@ fn fire(ctx: &Ctx, source: Source, argv_event: Option<&str>, at: Iso) -> Result<
             )),
             None,
         ),
-        Source::ClaudeCode => ctx
-            .system
-            .stdin_brief()
-            .map_or((None, None), |bytes| hooks::parse_input(&bytes)),
+        Source::ClaudeCode => input.map_or((None, None), hooks::parse_input),
         Source::Cursor | Source::Copilot => (None, None),
     };
     let label = event.clone().unwrap_or_else(|| "unknown".into());

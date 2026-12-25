@@ -772,12 +772,18 @@ fn a_full_buffer_commits_nothing_and_loses_nothing() {
         &rig.store.reader_state(Source::ClaudeCode).unwrap(),
         now(),
     );
+    // Something of the agent already waits: one item.
+    let mut waiting = ReadOutcome::empty(Source::ClaudeCode, now());
+    waiting.observations = vec![outcome.observations[0].clone()];
+    rig.store
+        .commit_read(&waiting, SpoolLimits::default())
+        .unwrap();
     let tiny = SpoolLimits {
         items: 1,
         bytes: u64::MAX,
     };
     assert_eq!(rig.store.commit_read(&outcome, tiny).unwrap(), Commit::Full);
-    assert_eq!(rig.store.pending_counts().unwrap(), (0, 0));
+    assert_eq!(rig.store.pending_counts().unwrap(), (1, 0));
     assert!(
         rig.store
             .reader_state(Source::ClaudeCode)
@@ -801,7 +807,7 @@ fn a_full_buffer_commits_nothing_and_loses_nothing() {
             .unwrap(),
         Commit::Stored
     );
-    assert_eq!(rig.store.pending_counts().unwrap().0, 2);
+    assert_eq!(rig.store.pending_counts().unwrap().0, 3);
 }
 
 #[test]
@@ -1208,6 +1214,12 @@ fn a_switch_is_remembered_even_when_nothing_else_of_the_read_is_kept() {
     let state = rig.store.reader_state(Source::ClaudeCode).unwrap();
     let outcome = read(&rig.config(), &state, on_day("11:00:00"));
     drop(state);
+    // The first account's answer still waits, so nothing more fits.
+    let mut waiting = ReadOutcome::empty(Source::ClaudeCode, on_day("10:00:00"));
+    waiting.observations = vec![outcome.observations[0].clone()];
+    rig.store
+        .commit_read(&waiting, SpoolLimits::default())
+        .unwrap();
     let no_room = SpoolLimits { items: 0, bytes: 0 };
     assert_eq!(
         rig.store.commit_read(&outcome, no_room).unwrap(),
@@ -1217,4 +1229,133 @@ fn a_switch_is_remembered_even_when_nothing_else_of_the_read_is_kept() {
     // Back before there is room again: what was done meanwhile is not the first account's.
     log_in(&rig, "org_a");
     assert_eq!(payers(&rig.collect_at(on_day("12:00:00"))), [nobody("r1")]);
+}
+
+/// A repository with an `origin` and a worktree of it, which can be removed. `None` without git.
+fn worktree(root: &Path) -> Option<(PathBuf, impl Fn(&[&str]) + use<>)> {
+    std::process::Command::new("git")
+        .arg("--version")
+        .output()
+        .ok()?;
+    let main = root.join("work/portal");
+    fs::create_dir_all(&main).unwrap();
+    let git = move |args: &[&str]| {
+        let done = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(&main)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{args:?}: {done:?}");
+    };
+    let tree = root.join("orca/workspaces/portal/abc-1");
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "x"]);
+    git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/acme/portal.git",
+    ]);
+    git(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "me/abc-1",
+        tree.to_str().unwrap(),
+    ]);
+    Some((tree, git))
+}
+
+#[test]
+fn a_worktree_removed_before_the_next_read_keeps_its_repository() {
+    let mut rig = Rig::new();
+    let Some((tree, git)) = worktree(rig.root.path()) else {
+        return; // no git on this machine
+    };
+    let cwd = tree.to_str().unwrap().to_owned();
+    let file = rig.path("p/s1.jsonl");
+    let first = line_in("s1", "r1", "2026-06-01T10:00:00Z", 5, &cwd);
+    write(&file, std::slice::from_ref(&first));
+    rig.collect();
+
+    git(&["worktree", "remove", &cwd]);
+    let second = line_in("s1", "r2", "2026-06-01T10:05:00Z", 5, &cwd);
+    write(&file, &[first, second]);
+    let out = rig.collect();
+    let found: Vec<_> = out
+        .observations
+        .iter()
+        .map(|o| o.repository.as_ref().map(|r| r.as_str()))
+        .collect();
+    assert_eq!(found, [Some("github.com/acme/portal")]);
+}
+
+#[test]
+fn a_folder_that_is_still_there_without_an_origin_does_not_use_the_remembered_one() {
+    let mut rig = Rig::new();
+    let Some((tree, git)) = worktree(rig.root.path()) else {
+        return;
+    };
+    let cwd = tree.to_str().unwrap().to_owned();
+    let file = rig.path("p/s1.jsonl");
+    let first = line_in("s1", "r1", "2026-06-01T10:00:00Z", 5, &cwd);
+    write(&file, std::slice::from_ref(&first));
+    rig.collect();
+
+    git(&["remote", "remove", "origin"]);
+    let second = line_in("s1", "r2", "2026-06-01T10:05:00Z", 5, &cwd);
+    write(&file, &[first, second]);
+    let out = rig.collect();
+    assert_eq!(out.observations.len(), 1);
+    assert!(out.observations[0].repository.is_none());
+}
+
+#[test]
+fn a_payer_named_before_an_incremental_read_still_pays() {
+    let mut rig = Rig::new();
+    let path = rig.path("p/s1.jsonl");
+    let bridge = json!({"type": "bridge-session", "sessionId": "s1",
+        "ownerOrganizationUuid": "org_bridge"});
+    write(
+        &path,
+        &[
+            bridge.to_string(),
+            line("s1", "r1", "2026-06-01T10:00:00Z", 5),
+        ],
+    );
+    rig.collect();
+    append(&path, &[line("s1", "r2", "2026-06-01T10:05:00Z", 5)]);
+    let second = rig.collect();
+    assert_eq!(ids(&second), ["r2"]);
+    assert_eq!(
+        second.observations[0]
+            .payer_account_ref
+            .as_ref()
+            .map(|a| a.as_str()),
+        Some("org_bridge")
+    );
+}
+
+#[test]
+fn an_answer_without_a_request_id_is_held_until_it_settles_too() {
+    let mut rig = Rig::new();
+    let path = rig.path("p/s1.jsonl");
+    let copy = |output: u64| {
+        json!({"type": "assistant", "sessionId": "s1", "timestamp": "2026-06-01T11:59:00Z",
+            "message": {"id": "msg_1", "model": "claude-test-1",
+                "usage": {"input_tokens": 10, "output_tokens": output}}})
+        .to_string()
+    };
+    write(&path, &[copy(1)]);
+    set_age(&path, 5);
+    assert!(rig.collect().observations.is_empty(), "still growing");
+    append(&path, &[copy(40)]);
+    let settled = rig.collect();
+    assert_eq!(ids(&settled), ["msg:msg_1"]);
+    assert_eq!(
+        settled.observations[0].counters.output_tokens.get(),
+        Some(40)
+    );
 }

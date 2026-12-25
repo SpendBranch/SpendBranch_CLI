@@ -11,6 +11,7 @@ fn otel_writes_a_private_environment_file_with_no_secret_in_it() {
     let rig = Rig::new();
     authorize(&rig);
     assert_eq!(rig.run(&["login"]).code, 0);
+    assert_eq!(rig.run(&["enable", "claude-code"]).code, 0);
     let out = rig.run(&["otel", "claude-code"]);
     assert_eq!(out.code, 0, "{}", out.text);
     let file = rig.dir.path().join("otel-claude_code.env");
@@ -117,6 +118,7 @@ fn on_windows_otel_writes_a_powershell_file() {
     rig.system.platform = spendbranch::infra::system::Platform::Windows;
     authorize(&rig);
     assert_eq!(rig.run(&["login"]).code, 0);
+    assert_eq!(rig.run(&["enable", "claude-code"]).code, 0);
     let out = rig.run(&["otel", "claude-code"]);
     assert_eq!(out.code, 0, "{}", out.text);
     let text = fs::read_to_string(rig.dir.path().join("otel-claude_code.ps1")).unwrap();
@@ -153,6 +155,7 @@ fn the_command_announces_the_address_and_ends_when_told_to_stop() {
     let rig = Rig::new();
     authorize(&rig);
     assert_eq!(rig.run(&["login"]).code, 0);
+    assert_eq!(rig.run(&["enable", "claude-code"]).code, 0);
     assert_eq!(rig.run(&["otel", "claude-code"]).code, 0);
     let port = free_port();
     let out = rig.run(&["relay", "--port", &port.to_string()]); // the fake system says: stop now
@@ -171,4 +174,28 @@ fn the_command_announces_the_address_and_ends_when_told_to_stop() {
         "{}",
         out.text
     );
+}
+
+#[test]
+fn neither_otel_nor_the_relay_starts_for_an_agent_that_is_off() {
+    use spendbranch::cli::messages::OTEL_AGENT_OFF;
+    let rig = Rig::new();
+    authorize(&rig);
+    assert_eq!(rig.run(&["login"]).code, 0);
+    let file = rig.dir.path().join("otel-claude_code.env");
+    // Never turned on here.
+    for command in [&["otel", "claude-code"][..], &["relay"]] {
+        let out = rig.run(command);
+        assert_eq!(out.code, 1, "{command:?}: {}", out.text);
+        assert_eq!(out.text, format!("{OTEL_AGENT_OFF}\n"), "{command:?}");
+    }
+    assert!(!file.exists());
+    assert_eq!(rig.store().meta_get("relay_token").unwrap(), None);
+
+    // Turned off after the endpoint was handed out.
+    assert_eq!(rig.run(&["enable", "claude-code"]).code, 0);
+    assert_eq!(rig.run(&["otel", "claude-code"]).code, 0);
+    assert_eq!(rig.run(&["disable", "claude-code"]).code, 0);
+    let out = rig.run(&["relay"]);
+    assert_eq!((out.code, out.text), (1, format!("{OTEL_AGENT_OFF}\n")));
 }

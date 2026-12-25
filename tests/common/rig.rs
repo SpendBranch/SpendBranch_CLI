@@ -121,6 +121,7 @@ impl System for FakeSystem {
         let task = args
             .iter()
             .position(|a| *a == "/XML")
+            .filter(|_| args[0] == "/Create")
             .map(|at| utf16(&std::fs::read(args[at + 1]).unwrap()));
         self.ran.borrow_mut().push((
             program.to_owned(),
@@ -168,10 +169,17 @@ fn utf16(bytes: &[u8]) -> String {
     String::from_utf16(&units[1..]).unwrap()
 }
 
+/// Something done to the data folder.
+pub type Change = Box<dyn FnOnce(&Path)>;
+
 pub struct Rig {
     pub dir: tempfile::TempDir,
     pub server: FakeServer,
     pub system: FakeSystem,
+    /// What happens on the machine while the command waits, once.
+    pub meanwhile: RefCell<Option<Change>>,
+    /// How wide its terminal is; wide enough when not said.
+    pub columns: Cell<Option<u16>>,
 }
 
 impl Rig {
@@ -182,6 +190,8 @@ impl Rig {
             dir: tempfile::tempdir().unwrap(),
             server,
             system: FakeSystem::new(),
+            meanwhile: RefCell::default(),
+            columns: Cell::new(None),
         }
     }
 
@@ -224,11 +234,17 @@ impl Rig {
             &mut Io {
                 out: &mut out,
                 input: &mut keyboard,
-                sleep: &|d| sleeps.borrow_mut().push(d.as_secs()),
+                sleep: &|d| {
+                    sleeps.borrow_mut().push(d.as_secs());
+                    if let Some(change) = self.meanwhile.borrow_mut().take() {
+                        change(self.dir.path());
+                    }
+                },
                 open_url: &|u| opened.borrow_mut().push(u.to_owned()),
                 interactive: tty,
-                columns: None,
+                columns: self.columns.get(),
                 system: &self.system,
+                name_wait: Some(std::time::Duration::from_millis(120)),
             },
         );
         Out {
@@ -338,9 +354,12 @@ impl Rig {
 
     /// The environment of this rig's home, plus `extra` variables.
     pub fn env_of(&self, extra: &[(&str, &str)]) -> HashMap<String, String> {
-        // Both names of the home folder: which one is read depends on the machine, not the pretend system.
+        // Both names of the home folder: which one is read depends on the machine, not the pretend system
+        // (and so does where the data folder usually is).
         let home = self.dir.path().to_str().unwrap();
-        let mut env: HashMap<String, String> = [("HOME", home), ("USERPROFILE", home)]
+        let names = ["HOME", "USERPROFILE", "APPDATA"];
+        let mut env: HashMap<String, String> = names
+            .map(|name| (name, home))
             .map(|(k, v)| (k.into(), v.into()))
             .into();
         env.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));

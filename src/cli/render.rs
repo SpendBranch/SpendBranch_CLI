@@ -1,6 +1,6 @@
 //! The text of `status`: pure functions from facts to lines.
 use super::messages as m;
-use super::screen::{DIVIDER, Style, WIDTH, boxed, fit, section, width, wrap};
+use super::screen::{DIVIDER, Style, WIDTH, boxed, fit, fit_end, section, width, wrap};
 use crate::api::{SourceState, StatusView, UsageSum, UsageView};
 use crate::contract::{Iso, Source};
 use crate::sources::{folders::Rule, outcome::SourceFacts};
@@ -44,8 +44,6 @@ pub struct LocalSource {
     /// When the last event read from it happened.
     pub last_used: Option<Iso>,
     pub hook: HookView,
-    /// The folder that is read: shown here, never sent.
-    pub folder: String,
 }
 
 pub struct Local {
@@ -73,6 +71,8 @@ pub struct Remote<'a> {
 }
 
 const LABEL: usize = 15;
+/// The most columns of a value beside its label.
+const VALUE: usize = 60;
 const COLUMN: usize = 14;
 
 fn row(label: &str, value: &str) -> String {
@@ -148,9 +148,15 @@ fn usage_text(u: &UsageSum, when: &str) -> String {
         (_, 0) => format!("no sessions sent {when} yet"),
         (0, 1) => format!("{sum} {when}, 1 session"),
         (0, n) => format!("{sum} {when}, {n} sessions"),
-        (unpriced, n) => format!("at least {sum} {when}, {unpriced} of {n} sessions unpriced"),
+        (unpriced, n) => {
+            let text = format!("at least {sum} {when}, {unpriced} of {n} sessions unpriced");
+            if width(&text) <= VALUE {
+                return text;
+            }
+            format!("at least {sum} {when}, {unpriced} of {n} unpriced")
+        }
     };
-    fit(&text, 60)
+    fit(&text, VALUE)
 }
 
 fn device_lines(st: Style, r: &Remote, now: Iso, warnings: &mut Vec<String>) -> Vec<String> {
@@ -225,11 +231,16 @@ fn agent_lines(
     } else {
         format!("{} off", off())
     }];
-    cells.push(match s.hook.state {
-        State::Installed => format!("{} hook", st.ok()),
-        State::NotInstalled => format!("{} no hook", st.warn()),
-        State::Outdated => format!("{} old hook", st.warn()),
-        State::Invalid => format!("{} hook file", st.bad()),
+    let has_hooks = matches!(s.source, Source::ClaudeCode | Source::Codex);
+    cells.push(if !has_hooks {
+        format!("{} schedule", off())
+    } else {
+        match s.hook.state {
+            State::Installed => format!("{} hook", st.ok()),
+            State::NotInstalled => format!("{} no hook", st.warn()),
+            State::Outdated => format!("{} old hook", st.warn()),
+            State::Invalid => format!("{} hook file", st.bad()),
+        }
     });
     let mut detail = Vec::new();
     let granted = view.and_then(|v| v.sources.iter().find(|g| g.source == s.source));
@@ -280,7 +291,7 @@ fn agent_lines(
             ));
         }
     }
-    if reading {
+    if reading && has_hooks {
         match s.hook.state {
             State::NotInstalled => warnings.push(format!(
                 "{name} has no hook: run `spendbranch hooks install {arg}`."
@@ -324,11 +335,8 @@ fn folder_lines(st: Style, rule: &Rule) -> Vec<String> {
     const PATH: usize = 60;
     let mut out = vec![row("Folders", &m::folders_summary(rule))];
     for folder in &rule.folders {
-        let long = folder.path.chars().count().saturating_sub(PATH);
-        let path = if st.tty && long > 0 {
-            std::iter::once('\u{2026}')
-                .chain(folder.path.chars().skip(long + 1))
-                .collect()
+        let path = if st.tty {
+            fit_end(&folder.path, PATH)
         } else {
             folder.path.clone()
         };
@@ -344,8 +352,8 @@ fn source_warnings(s: &LocalSource, now: Iso, outdated: bool) -> Vec<String> {
     let mut out = Vec::new();
     if s.facts.unreadable_files > 0 {
         out.push(format!(
-            "{name}: {} files could not be read (unknown format or no permission); they become gaps, not zero spending.",
-            s.facts.unreadable_files
+            "{name}: {} could not be read (unknown format or no permission): a gap, not zero spending.",
+            m::count(s.facts.unreadable_files, "file")
         ));
     }
     if let Some(v) = s
@@ -374,7 +382,10 @@ fn source_warnings(s: &LocalSource, now: Iso, outdated: bool) -> Vec<String> {
 fn upload_lines(st: Style, local: &Local, warnings: &mut Vec<String>) -> Vec<String> {
     let mut waiting = format!("{} waiting", local.items);
     if local.coverage > 0 {
-        waiting.push_str(&format!(" · {} coverage reports", local.coverage));
+        waiting.push_str(&format!(
+            " · {}",
+            m::count(local.coverage, "coverage report")
+        ));
     }
     let mut out = vec![row("Upload", &waiting)];
     for (label, value) in [
@@ -405,7 +416,8 @@ fn upload_lines(st: Style, local: &Local, warnings: &mut Vec<String>) -> Vec<Str
     }
     if let Some((n, code)) = &local.stuck {
         warnings.push(format!(
-            "{n} items keep failing on the server ({}); they stay in the buffer and are tried again.",
+            "{} ({}): kept in the buffer and tried again.",
+            m::stuck_items(*n),
             m::failure_message(code)
         ));
     }

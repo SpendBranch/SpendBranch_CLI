@@ -31,9 +31,11 @@ pub enum Command {
         action: Option<String>,
         folders: Vec<String>,
     },
-    /// `--dry-run`: show what would be uploaded, send nothing.
+    /// `--dry-run`: show what would be uploaded, send nothing. `--path`: also import one
+    /// transcript kept outside the agent's folder.
     Sync {
         dry_run: bool,
+        path: Option<String>,
     },
     Enable(Option<String>),
     Disable(Option<String>),
@@ -59,7 +61,7 @@ pub enum Command {
 
 /// `Err` carries what was wrong; the caller prints it as a usage error and exits 2.
 pub fn parse(args: &[String]) -> Result<Parsed, String> {
-    let (mut server, mut source, mut port) = (None, None, None);
+    let (mut server, mut source, mut port, mut path) = (None, None, None, None);
     let (mut relogin, mut version, mut help, mut yes) = (false, false, false, false);
     let mut dry_run = false;
     let mut positionals = Vec::new();
@@ -77,6 +79,7 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
             Long("server") => server = Some(p.value().map_err(e)?.string().map_err(e)?),
             Long("source") => source = Some(p.value().map_err(e)?.string().map_err(e)?),
             Long("port") => port = Some(p.value().map_err(e)?.string().map_err(e)?),
+            Long("path") => path = Some(p.value().map_err(e)?.string().map_err(e)?),
             Long("relogin") => relogin = true,
             Long("dry-run") => dry_run = true,
             Short('y') | Long("yes") => yes = true,
@@ -113,7 +116,7 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
             action: a1,
             folders: a2.into_iter().chain(pos).collect(),
         },
-        Some("sync") => Command::Sync { dry_run },
+        Some("sync") => Command::Sync { dry_run, path },
         Some("enable") => Command::Enable(a1),
         Some("disable") => Command::Disable(a1),
         Some("hooks") => Command::Hooks {
@@ -139,10 +142,11 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
     Ok(Parsed::Run(run))
 }
 
-const OPTIONS: [&str; 6] = [
+const OPTIONS: [&str; 7] = [
     "--server",
     "--source",
     "--port",
+    "--path",
     "--relogin",
     "--dry-run",
     "--yes",
@@ -162,7 +166,7 @@ fn refused(
     let (options, words): (&[&str], usize) = match command {
         "setup" => (&["--server", "--source", "--relogin"], 0),
         "login" => (&["--server"], 0),
-        "sync" => (&["--dry-run"], 0),
+        "sync" => (&["--dry-run", "--path"], 0),
         "uninstall" => (&["--yes"], 0),
         "relay" => (&["--port"], 0),
         "status" | "logout" | "update" => (&[], 0),

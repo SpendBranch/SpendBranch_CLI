@@ -192,7 +192,7 @@ fn the_dropped_items_are_announced_on_the_first_and_every_fiftieth() {
         });
         let out = rig.run(&["sync"]);
         assert_eq!(
-            out.text.contains("item(s) so far"),
+            out.text.contains(" so far: refused by the server"),
             said,
             "after {before}: {}",
             out.text
@@ -336,14 +336,14 @@ fn an_item_the_server_keeps_failing_on_stays_in_the_buffer_and_status_says_so() 
     );
     let text = rig.run(&["status"]).text;
     assert!(
-        text.contains("1 items keep failing on the server")
+        text.contains("1 item keeps failing on the server")
             && text.contains(&messages::failure_message("UNAVAILABLE")),
         "{text}"
     );
     // once the server takes it, the warning goes
     rig.server.configure(|s| s.ingest.refuse_batch.clear());
     sync_until(&rig, |r| r.buffered() == 0);
-    assert!(!rig.run(&["status"]).text.contains("keep failing"));
+    assert!(!rig.run(&["status"]).text.contains("failing on"));
 }
 
 #[test]
@@ -478,14 +478,10 @@ fn one_item_the_server_calls_out_of_contract_is_found_by_halving_and_only_it_is_
     });
     let out = rig.run(&["sync"]);
     assert_eq!(out.code, 0, "{}", out.text);
-    assert!(
-        out.text.contains("Dropped 1 item(s) so far"),
-        "{}",
-        out.text
-    );
+    assert!(out.text.contains("Dropped 1 item so far"), "{}", out.text);
     assert!(
         out.text
-            .contains("1 events dropped: the server said they were out of contract"),
+            .contains("1 event dropped: refused by the server as out of contract"),
         "{}",
         out.text
     );
@@ -583,11 +579,11 @@ fn clock_skew_puts_an_item_back_and_after_a_day_it_is_dropped_and_counted() {
     assert_eq!(out.code, 0, "{}", out.text);
     assert!(
         out.text
-            .contains("1 items dropped: their time was ahead of the server"),
+            .contains("1 item dropped: dated ahead of the server"),
         "{}",
         out.text
     );
-    assert!(out.text.contains("Uploaded 1 usage events."));
+    assert!(out.text.contains("Uploaded 1 usage event."));
     // the young one is back at the end of the queue, as old as it was
     let left = rig.store().queued(&["codex"], i64::MAX, 10).unwrap();
     assert_eq!(left.len(), 1);
@@ -681,7 +677,7 @@ fn what_is_before_the_authorized_window_is_not_sent_and_is_counted() {
     assert_eq!(out.code, 0, "{}", out.text);
     assert!(
         out.text
-            .contains("1 events dropped: they are from before the collection window"),
+            .contains("1 event dropped: from before the collection window"),
         "{}",
         out.text
     );
@@ -706,7 +702,7 @@ fn a_source_the_company_has_not_authorized_stays_in_the_buffer_unsent() {
     let out = rig.run(&["sync"]);
     assert_eq!(out.code, 0, "{}", out.text);
     assert!(
-        out.text.contains("1 Claude Code items stay in the buffer"),
+        out.text.contains("1 Claude Code item stays in the buffer"),
         "{}",
         out.text
     );
@@ -728,7 +724,7 @@ fn a_row_that_no_longer_passes_the_contract_is_removed_and_counted() {
     assert_eq!(out.code, 0, "{}", out.text);
     assert!(
         out.text
-            .contains("1 events dropped: they did not pass the local check"),
+            .contains("1 event dropped: did not pass the local check"),
         "{}",
         out.text
     );
@@ -889,11 +885,7 @@ fn the_buffer_reaches_the_server_from_real_session_files() {
     drop(f);
     settle(&file);
     let out = rig.run_with(&["sync"], "", false, &env);
-    assert!(
-        out.text.contains("Uploaded 1 usage events."),
-        "{}",
-        out.text
-    );
+    assert!(out.text.contains("Uploaded 1 usage event."), "{}", out.text);
     assert_eq!(rig.server.state.lock().unwrap().stored.len(), 3);
 }
 
@@ -1172,11 +1164,7 @@ fn what_the_company_authorized_is_asked_once_per_ten_minutes_and_status_always_a
         vec![observation("codex", "s1", "later", &at_now())],
     );
     let out = rig.run(&["sync"]);
-    assert!(
-        out.text.contains("Uploaded 1 usage events."),
-        "{}",
-        out.text
-    );
+    assert!(out.text.contains("Uploaded 1 usage event."), "{}", out.text);
     assert_eq!(
         status_calls(&rig),
         before + 1,
@@ -1255,7 +1243,7 @@ fn a_refusal_over_the_authorization_asks_again_and_keeps_what_a_reused_answer_se
         "asked again after the refusal"
     );
     assert!(
-        out.text.contains("1 Codex items stay in the buffer"),
+        out.text.contains("1 Codex item stays in the buffer"),
         "{}",
         out.text
     );
@@ -1311,11 +1299,7 @@ fn a_reused_answer_never_drops_an_item_as_before_the_window() {
     );
     let out = rig.run(&["sync"]);
     assert_eq!(out.code, 0, "{}", out.text);
-    assert!(
-        out.text.contains("Uploaded 1 usage events."),
-        "{}",
-        out.text
-    );
+    assert!(out.text.contains("Uploaded 1 usage event."), "{}", out.text);
     assert!(rig.store().rejected_counts().unwrap().is_empty());
 }
 
@@ -1418,4 +1402,270 @@ fn on_a_terminal_the_wait_before_another_try_counts_down() {
     );
     // The wait is slept in ticks, and adds up to one wait off a terminal (at most 8 s).
     assert!(out.sleeps.iter().all(|s| *s == 0) && !out.sleeps.is_empty());
+}
+
+fn sizes(rig: &Rig) -> Vec<(usize, usize)> {
+    let s = rig.server.state.lock().unwrap();
+    s.batches.iter().map(|b| (b.0, b.1)).collect()
+}
+
+fn fail(rig: &Rig, answers: Vec<(u16, &str, Option<u64>)>) {
+    rig.server.configure(|s| {
+        s.ingest.fail_next = answers
+            .into_iter()
+            .map(|(status, code, retry)| (status, code.to_owned(), retry))
+            .collect();
+    });
+}
+
+#[test]
+fn what_is_turned_off_while_a_failed_batch_waits_is_not_sent_again() {
+    let rig = Rig::ready();
+    let mut items = events(2);
+    items.push(observation("claude_code", "s2", "a1", &at_now()));
+    rig.buffer(now_ms(), items);
+    fail(&rig, vec![(503, "UNAVAILABLE", None)]);
+    *rig.meanwhile.borrow_mut() = Some(Box::new(|dir| {
+        spendbranch::infra::store::Store::open(dir)
+            .unwrap()
+            .pause_source(spendbranch::contract::Source::Codex)
+            .unwrap();
+    }));
+    let out = rig.run(&["sync"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    let s = rig.server.state.lock().unwrap();
+    let sent: Vec<_> = s.stored.iter().map(|o| o["source"].clone()).collect();
+    assert_eq!(sent, ["claude_code"]);
+}
+
+#[test]
+fn a_batch_that_waits_does_not_go_with_the_repository_of_a_folder_left_out_meanwhile() {
+    use spendbranch::contract::{Iso, Source};
+    use spendbranch::readers::named_folder;
+    use spendbranch::sources::folders::{Mode, Rule};
+    let rig = Rig::ready();
+    let mut item = observation("codex", "s1", "e1", &at_now());
+    item.branch = Some(serde_json::from_value(json!("secret-branch")).unwrap());
+    let mut outcome = spendbranch::sources::outcome::ReadOutcome::empty(
+        Source::Codex,
+        Iso::from_millis(now_ms()).unwrap(),
+    );
+    outcome.observations = vec![item];
+    outcome.named_by = [(0, std::sync::Arc::new(named_folder("/x/secret", None).0))].into();
+    rig.store()
+        .commit_read(&outcome, spendbranch::infra::store::SpoolLimits::default())
+        .unwrap();
+    fail(&rig, vec![(503, "UNAVAILABLE", None)]);
+    *rig.meanwhile.borrow_mut() = Some(Box::new(|dir| {
+        let rule = Rule {
+            mode: Mode::Except,
+            folders: vec![named_folder("/x/secret", None).0],
+        };
+        spendbranch::infra::store::Store::open(dir)
+            .unwrap()
+            .set_folder_rule(&rule, now_ms())
+            .unwrap();
+    }));
+    rig.run(&["sync"]);
+    assert_eq!(rig.run(&["sync"]).code, 0);
+    let s = rig.server.state.lock().unwrap();
+    assert_eq!(s.stored.len(), 1);
+    assert_eq!(s.stored[0].get("branch"), None);
+}
+
+#[test]
+fn a_logout_while_a_failed_batch_waits_ends_the_run() {
+    let rig = Rig::ready();
+    rig.buffer(now_ms(), events(2));
+    fail(&rig, vec![(503, "UNAVAILABLE", None)]);
+    *rig.meanwhile.borrow_mut() = Some(Box::new(|dir| {
+        spendbranch::infra::store::Store::open(dir)
+            .unwrap()
+            .meta_delete("device_id")
+            .unwrap();
+    }));
+    let out = rig.run(&["sync"]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(out.text.contains(messages::NOT_CONNECTED), "{}", out.text);
+    assert!(rig.server.state.lock().unwrap().stored.is_empty());
+}
+
+#[test]
+fn coverage_the_server_keeps_failing_on_does_not_hold_the_events() {
+    let rig = Rig::ready();
+    let db = rusqlite::Connection::open(rig.dir.path().join("state.db")).unwrap();
+    let (from, to) = ("2026-11-10T10:00:00.000Z", "2026-11-10T11:00:00.000Z");
+    coverage(&db, "codex", from, to, "observed", None);
+    rig.buffer(now_ms(), events(3));
+    rig.server.configure(|s| s.ingest.fail_coverage = true);
+    sync_until(&rig, |r| r.buffered() == 0);
+    assert_eq!(sizes(&rig), [(3, 0)], "the events, whole and alone");
+    assert_eq!(rig.store().pending_counts().unwrap().1, 1, "kept for later");
+    rig.server.configure(|s| s.ingest.fail_coverage = false);
+    sync_until(&rig, |r| r.store().pending_counts().unwrap() == (0, 0));
+    assert_eq!(rig.server.state.lock().unwrap().stored_coverage.len(), 1);
+}
+
+#[test]
+fn coverage_that_fails_with_a_long_pause_does_not_hold_the_events_either() {
+    let rig = Rig::ready();
+    let db = rusqlite::Connection::open(rig.dir.path().join("state.db")).unwrap();
+    let (from, to) = ("2026-11-10T10:00:00.000Z", "2026-11-10T11:00:00.000Z");
+    coverage(&db, "codex", from, to, "observed", None);
+    rig.buffer(now_ms(), events(3));
+    rig.server.configure(|s| {
+        s.ingest.fail_coverage = true;
+        s.ingest.fail_coverage_retry = Some(30);
+    });
+    sync_until(&rig, |r| r.buffered() == 0);
+    assert_eq!(sizes(&rig), [(3, 0)]);
+    rig.server.configure(|s| s.ingest.fail_coverage = false);
+    sync_until(&rig, |r| r.store().pending_counts().unwrap() == (0, 0));
+    assert_eq!(rig.server.state.lock().unwrap().stored_coverage.len(), 1);
+}
+
+fn log_out(dir: &std::path::Path) {
+    spendbranch::infra::store::Store::open(dir)
+        .unwrap()
+        .meta_delete("device_id")
+        .unwrap();
+}
+
+#[test]
+fn a_logout_while_the_authorization_is_asked_again_sends_nothing() {
+    let rig = Rig::ready();
+    rig.buffer(now_ms(), events(4));
+    let grants = ["grantsView", "lastAuthorization"];
+    rig.store().sync_delete(&grants).unwrap();
+    rig.server.configure(|s| s.status_down = true);
+    let state = rig.server.state.clone();
+    *rig.meanwhile.borrow_mut() = Some(Box::new(move |dir| {
+        state.lock().unwrap().status_down = false;
+        log_out(dir);
+    }));
+    let out = rig.run(&["sync"]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(out.text.contains(messages::NOT_CONNECTED), "{}", out.text);
+    assert!(rig.server.state.lock().unwrap().stored.is_empty());
+    for key in grants {
+        assert_eq!(rig.sync_state(key), None, "{key}");
+    }
+}
+
+#[test]
+fn a_logout_during_the_pause_before_a_smaller_batch_sends_nothing() {
+    let rig = Rig::ready();
+    rig.buffer(now_ms(), events(4));
+    // Two strikes from runs before: the next server error halves the batch after its pause.
+    let head = rig.store().queued(&["codex"], i64::MAX, 1).unwrap()[0].id;
+    let strikes = spendbranch::sync::Strikes {
+        head,
+        size: 4,
+        count: 2,
+    };
+    rig.store()
+        .sync_set("serverStrikes", &strikes.text())
+        .unwrap();
+    fail(&rig, vec![(503, "UNAVAILABLE", Some(5))]);
+    *rig.meanwhile.borrow_mut() = Some(Box::new(log_out));
+    let out = rig.run(&["sync"]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(out.text.contains(messages::NOT_CONNECTED), "{}", out.text);
+    assert!(rig.server.state.lock().unwrap().stored.is_empty());
+}
+
+#[test]
+fn every_session_of_another_member_in_a_batch_leaves_the_buffer() {
+    let rig = Rig::ready();
+    let mut items = vec![
+        observation("codex", "theirs", "t1", &at_now()),
+        observation("codex", "another", "h1", &at_now()),
+    ];
+    items.extend((0..498).map(|i| observation("codex", "mine", &format!("m{i}"), &at_now())));
+    items.push(observation("codex", "theirs", "t2", &at_now()));
+    items.push(observation("codex", "another", "h2", &at_now()));
+    rig.buffer(now_ms(), items);
+    rig.server.configure(|s| {
+        for event in ["t1", "h1"] {
+            s.ingest.reject.insert(event.into(), "SESSION_OWNED".into());
+        }
+    });
+    assert_eq!(rig.run(&["sync"]).code, 1);
+    assert_eq!(rig.buffered(), 0);
+}
+
+#[test]
+fn a_server_that_refuses_everything_does_not_empty_the_buffer() {
+    let rig = Rig::ready();
+    rig.buffer(now_ms(), events(40));
+    rig.server.configure(|s| {
+        for e in events(40) {
+            let event = e.external_event_id.as_str().to_owned();
+            let refusal = (400, "VALIDATION_FAILED".to_owned());
+            s.ingest.refuse_batch.insert(event, refusal);
+        }
+    });
+    let dropped = |rig: &Rig| 40 - rig.buffered();
+    let out = rig.run(&["sync"]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert_eq!(dropped(&rig), 10);
+    // Nor the next runs, while nothing gets through.
+    assert_eq!(rig.run(&["sync"]).code, 1);
+    assert_eq!(rig.run(&["sync"]).code, 1);
+    assert_eq!(dropped(&rig), 10);
+    // The server is well again: everything left goes.
+    rig.server.configure(|s| s.ingest.refuse_batch.clear());
+    let out = rig.run(&["sync"]);
+    assert_eq!((out.code, rig.buffered()), (0, 0), "{}", out.text);
+    assert_eq!(rig.server.state.lock().unwrap().stored.len(), 30);
+}
+
+#[test]
+fn the_pause_the_server_asks_for_is_obeyed_on_the_last_try_too() {
+    let rig = Rig::ready();
+    rig.buffer(now_ms(), events(4));
+    fail(
+        &rig,
+        vec![
+            (503, "UNAVAILABLE", None),
+            (503, "UNAVAILABLE", None),
+            (503, "UNAVAILABLE", Some(600)),
+        ],
+    );
+    let out = rig.run(&["sync"]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(sizes(&rig).is_empty(), "nothing goes before the pause ends");
+    assert!(rig.sync_state("nextAttemptAt").is_some());
+    rig.store().sync_delete(&["nextAttemptAt"]).unwrap();
+    assert_eq!(rig.run(&["sync"]).code, 0);
+    assert_eq!(sizes(&rig), [(2, 0), (2, 0)], "and the batch is halved");
+}
+
+#[test]
+fn a_buffer_that_stays_full_leaves_one_gap_and_not_one_for_each_run() {
+    use spendbranch::contract::Source;
+    use spendbranch::sync::full_gap;
+    let rig = Rig::ready();
+    let started = now_ms();
+    let at = |h: i64| Iso::from_millis(started + h * HOUR).unwrap();
+    let mut store = rig.store();
+    // Never read before, and then since the same last read: the hours are told once.
+    for last in [None, Some(at(-9))] {
+        for run in [-6, -4, -2] {
+            let gap = full_gap(Source::Codex, last, at(run));
+            store.add_full_gap(&gap, last).unwrap();
+        }
+    }
+    let other = full_gap(Source::ClaudeCode, None, at(-3));
+    store.add_full_gap(&other, None).unwrap();
+    let gaps = store.queued_coverage(&["codex"], 10).unwrap();
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    let gap: serde_json::Value = serde_json::from_str(&gaps[0].1).unwrap();
+    assert_eq!(gap["from"], json!(at(-9).to_string()));
+    assert_eq!(gap["to"], json!(at(-2).to_string()));
+    assert_eq!(store.pending_counts().unwrap().1, 2);
+    // One from before a read that went through is another gap.
+    let later = full_gap(Source::Codex, Some(at(-1)), at(0));
+    store.add_full_gap(&later, Some(at(-1))).unwrap();
+    assert_eq!(store.queued_coverage(&["codex"], 10).unwrap().len(), 2);
 }

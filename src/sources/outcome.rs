@@ -3,8 +3,11 @@
 use crate::contract::{CoverageReport, Iso, Source, UsageObservation};
 use crate::sources::folders::{Filter, Folder};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
+
+/// How long an event key is remembered (`SEEN_KEEP_MS` = 45 days).
+pub const SEEN_KEEP_MS: i64 = 45 * 24 * 60 * 60 * 1000;
 
 /// The account last seen logged in on this machine, for an agent whose session files do not
 /// always say who pays.
@@ -50,6 +53,8 @@ pub struct ReaderState<'a> {
     pub filter: Filter,
     /// The local account as last seen (Claude Code only).
     pub account: Option<SeenAccount>,
+    /// The repository of folders seen before, by the hash of the folder.
+    pub repositories: HashMap<u64, String>,
     seen: Box<dyn Fn(u64) -> bool + 'a>,
 }
 
@@ -67,6 +72,7 @@ impl<'a> ReaderState<'a> {
             skip_before: None,
             filter: Filter::default(),
             account: None,
+            repositories: HashMap::new(),
             seen: Box::new(seen),
         }
     }
@@ -97,6 +103,9 @@ pub struct ReadOutcome {
     /// The folder each observation was made in, in the same order (missing: not known). It
     /// stays on this machine: it is never part of an observation.
     pub folders: Vec<Option<Arc<Folder>>>,
+    /// The folder the repository and the branch of an observation are of, by its position, when
+    /// that is not the one it was made in.
+    pub named_by: BTreeMap<usize, Arc<Folder>>,
     /// The version of the folder filter the read was made under.
     pub filter_version: i64,
     pub coverage: Vec<CoverageReport>,
@@ -109,6 +118,9 @@ pub struct ReadOutcome {
     pub untested_version: Option<String>,
     /// The local account to remember, when this read found it changed.
     pub account: Option<SeenAccount>,
+    /// What git said in this read, by the hash of the folder: its repository, or `None` to forget
+    /// the one it had.
+    pub repositories: Vec<(u64, Option<String>)>,
 }
 
 impl ReadOutcome {
@@ -118,6 +130,7 @@ impl ReadOutcome {
             read_at,
             observations: vec![],
             folders: vec![],
+            named_by: BTreeMap::new(),
             filter_version: 0,
             coverage: vec![],
             seen: vec![],
@@ -126,6 +139,7 @@ impl ReadOutcome {
             unsupported_files: vec![],
             untested_version: None,
             account: None,
+            repositories: vec![],
         }
     }
 }

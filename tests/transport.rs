@@ -241,10 +241,7 @@ fn a_changed_body_is_refused() {
     raw.send_body = br#"{"observations":[{"tokens":999999}]}"#.to_vec();
     let (status, code, _) = raw.send(&server, &[("dev-1", &key)]);
     assert_eq!((status, code.as_str()), (401, "UNAUTHENTICATED"));
-    assert!(
-        server.device_active("dev-1"),
-        "a bad signature must not revoke: anyone could send one"
-    );
+    assert!(server.device_active("dev-1"), "the device stays as it was");
 
     raw.send_body = raw.sign_body.clone();
     // past the signature checks: the route then refuses a body that is not gzip, which is another matter
@@ -304,10 +301,7 @@ fn a_timestamp_outside_the_window_is_refused_with_the_server_time() {
             "the header tells the server's time"
         );
     }
-    assert!(
-        server.device_active("dev-1"),
-        "a wrong clock must not revoke"
-    );
+    assert!(server.device_active("dev-1"), "the device stays as it was");
     // just inside the window is accepted
     assert_eq!(
         Raw::status(real_now() + WINDOW_MS - 30_000, 13)
@@ -318,7 +312,7 @@ fn a_timestamp_outside_the_window_is_refused_with_the_server_time() {
 }
 
 #[test]
-fn the_checks_run_in_the_order_of_the_spec() {
+fn a_bad_signature_says_nothing_about_the_clock() {
     let (server, key, _) = paired();
     let keys = [("dev-1", &key)];
     // bad signature AND bad time: the signature comes first, so no hint about the clock

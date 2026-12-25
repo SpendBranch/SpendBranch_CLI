@@ -8,7 +8,7 @@ use spendbranch::cli::messages as m;
 use spendbranch::infra::scheduler::Platform;
 use spendbranch::uninstall::{
     PATH_MARK, folder_is_ours, installed_by_homebrew, powershell_encoded, tilde,
-    windows_path_script, without_path_lines,
+    windows_path_script, without_path_lines as without_path_bytes,
 };
 use std::{fs, path::PathBuf};
 
@@ -17,6 +17,10 @@ const BASH_LINE: &str = "export PATH=\"$HOME/.local/bin:$PATH\"";
 /// What install.sh appends to a startup file.
 fn added(line: &str) -> String {
     format!("\n{PATH_MARK}\n{line}\n")
+}
+
+fn without_path_lines(text: &str) -> Option<String> {
+    without_path_bytes(text.as_bytes()).map(|kept| String::from_utf8(kept).unwrap())
 }
 
 // --- the rules ------------------------------------------------------------------------
@@ -177,6 +181,11 @@ fn uninstall_removes_everything_and_leaves_the_rest() {
     let left = fs::read_to_string(&settings).unwrap();
     assert!(!left.contains("spendbranch"), "{left}");
     assert!(left.contains("echo bye"), "{left}");
+    let kept: Vec<_> = fs::read_dir(settings.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(kept, ["settings.json"], "no backup of ours is left");
     assert_eq!(fs::read_to_string(&profile).unwrap(), "umask 022\n");
     assert!(!fish.exists(), "the fish file held only our line");
     assert!(!data.exists(), "the data folder is gone");
@@ -225,6 +234,34 @@ fn uninstall_removes_everything_and_leaves_the_rest() {
         "{}",
         out.text
     );
+}
+
+#[test]
+fn the_backup_goes_even_when_the_hook_was_already_out_and_stays_beside_a_file_we_could_not_edit() {
+    let rig = Rig::new();
+    let backup = |dir: &str, file: &str| {
+        let path = rig.dir.path().join(dir).join(file);
+        path.with_file_name(format!("{file}.spendbranch.bak"))
+    };
+    let (claude, codex) = (
+        backup(".claude", "settings.json"),
+        backup(".codex", "hooks.json"),
+    );
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    fs::write(claude.with_file_name("settings.json"), "{}").unwrap();
+    for args in [["hooks", "install"], ["hooks", "uninstall"]] {
+        let out = run(&rig, &[args[0], args[1], "claude-code"], "", false);
+        assert_eq!(out.code, 0, "{}", out.text);
+    }
+    assert!(claude.exists());
+    fs::create_dir_all(codex.parent().unwrap()).unwrap();
+    fs::write(codex.with_file_name("hooks.json"), "{ nope").unwrap();
+    fs::write(&codex, "{}").unwrap();
+
+    let out = run(&rig, &["uninstall", "--yes"], "", false);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(!claude.exists());
+    assert_eq!(fs::read_to_string(&codex).unwrap(), "{}");
 }
 
 #[test]
@@ -463,4 +500,198 @@ fn the_delete_script_leaves_nothing_of_ours_and_keeps_what_is_not() {
         assert_eq!(left, other.into_iter().collect::<Vec<_>>());
         assert_eq!(dir.exists(), other.is_some());
     }
+}
+
+#[test]
+fn one_agent_whose_file_cannot_be_edited_does_not_keep_the_other_hook_and_keeps_the_program() {
+    let rig = Rig::new();
+    for dir in [".claude", ".codex"] {
+        fs::create_dir_all(rig.dir.path().join(dir)).unwrap();
+    }
+    assert_eq!(run(&rig, &["hooks", "install", "codex"], "", false).code, 0);
+    let broken = rig.dir.path().join(".claude/settings.json");
+    fs::write(&broken, "{ nope \"spendbranch hook claude-code Stop\"").unwrap();
+    let out = run(&rig, &["uninstall", "--yes"], "", false);
+    assert_eq!(out.code, 1, "{}", out.text);
+    let codex = fs::read_to_string(rig.dir.path().join(".codex/hooks.json")).unwrap();
+    assert!(!codex.contains("spendbranch"), "{codex}");
+    assert!(out.text.contains("settings.json"), "{}", out.text);
+    // A hook may still start it: a program that is gone would fail in every session.
+    assert!(rig.system.removed.borrow().is_empty());
+    assert!(out.text.contains(m::UNINSTALL_FIX_HOOK), "{}", out.text);
+    fs::write(&broken, "{}").unwrap();
+    assert_eq!(run(&rig, &["uninstall", "--yes"], "", false).code, 0);
+    assert_eq!(rig.system.removed.borrow().len(), 1);
+}
+
+#[test]
+fn a_hook_put_in_a_folder_only_that_terminal_knew_is_found_again() {
+    let rig = Rig::new();
+    let (_, data) = home(&rig);
+    let elsewhere = rig.dir.path().join("work-claude");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let there = elsewhere.to_str().unwrap();
+    let settings = elsewhere.join("settings.json");
+    let install = || {
+        let env = [("SPENDBRANCH_HOME", &*data), ("CLAUDE_CONFIG_DIR", there)];
+        let out = rig.run_with(&["hooks", "install", "claude-code"], "", false, &env);
+        assert_eq!(out.code, 0, "{}", out.text);
+        assert!(
+            fs::read_to_string(&settings)
+                .unwrap()
+                .contains("spendbranch")
+        );
+    };
+    install();
+    let out = run(&rig, &["hooks", "uninstall", "claude-code"], "", false);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(
+        !fs::read_to_string(&settings)
+            .unwrap()
+            .contains("spendbranch")
+    );
+    install();
+    let out = run(&rig, &["uninstall", "--yes"], "", false);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(
+        !fs::read_to_string(&settings)
+            .unwrap()
+            .contains("spendbranch")
+    );
+}
+
+/// `hooks install claude-code` in a terminal where Claude Code's folder is `folder`.
+fn install_in(rig: &Rig, folder: &str) -> PathBuf {
+    let (_, data) = home(rig);
+    let there = rig.dir.path().join(folder);
+    fs::create_dir_all(&there).unwrap();
+    let env = [
+        ("SPENDBRANCH_HOME", &*data),
+        ("CLAUDE_CONFIG_DIR", there.to_str().unwrap()),
+    ];
+    let out = rig.run_with(&["hooks", "install", "claude-code"], "", false, &env);
+    assert_eq!(out.code, 0, "{}", out.text);
+    there.join("settings.json")
+}
+
+#[test]
+fn a_hook_that_stayed_is_still_found_by_the_next_uninstall() {
+    for first in [
+        &["uninstall", "--yes"][..],
+        &["hooks", "uninstall", "claude-code"],
+    ] {
+        let rig = Rig::new();
+        let settings = install_in(&rig, "work-claude");
+        let profile = rig.dir.path().join(".profile");
+        fs::write(&profile, added(BASH_LINE)).unwrap();
+        let whole = fs::read_to_string(&settings).unwrap();
+        fs::write(&settings, format!("// mine\n{whole}")).unwrap();
+        let out = run(&rig, first, "", false);
+        assert_eq!(out.code, 1, "{}", out.text);
+        assert!(rig.system.removed.borrow().is_empty());
+        // The command it asks for can still be typed in a new terminal.
+        assert_eq!(fs::read_to_string(&profile).unwrap(), added(BASH_LINE));
+
+        fs::write(&settings, whole).unwrap();
+        let out = run(&rig, &["uninstall", "--yes"], "", false);
+        assert_eq!(out.code, 0, "{}", out.text);
+        let left = fs::read_to_string(&settings).unwrap();
+        assert!(!left.contains("spendbranch"), "{left}");
+        assert_eq!(rig.system.removed.borrow().len(), 1);
+        assert_eq!(fs::read_to_string(&profile).unwrap(), "");
+    }
+}
+
+#[test]
+fn a_hook_the_person_asked_to_remove_is_not_put_back_after_a_failure() {
+    let rig = Rig::ready();
+    let settings = rig.dir.path().join(".claude/settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let install = ["hooks", "install", "claude-code"];
+    assert_eq!(rig.run(&install).code, 0);
+    let whole = fs::read_to_string(&settings).unwrap();
+    fs::write(&settings, format!("// mine\n{whole}")).unwrap();
+    assert_eq!(rig.run(&["hooks", "uninstall", "claude-code"]).code, 1);
+    // Taken out by hand: the next sync leaves it out.
+    fs::write(&settings, "{}").unwrap();
+    assert_eq!(rig.run(&["sync"]).code, 0);
+    assert_eq!(fs::read_to_string(&settings).unwrap(), "{}");
+}
+
+#[test]
+fn every_folder_a_hook_was_put_in_is_remembered() {
+    let rig = Rig::new();
+    let files = ["work", "home", "work"].map(|folder| install_in(&rig, folder));
+    let out = run(&rig, &["uninstall", "--yes"], "", false);
+    assert_eq!(out.code, 0, "{}", out.text);
+    for file in files {
+        let left = fs::read_to_string(&file).unwrap();
+        assert!(!left.contains("spendbranch"), "{}", file.display());
+    }
+}
+
+#[test]
+fn an_agent_file_we_cannot_read_and_never_touched_keeps_nothing() {
+    for text in ["", "// mine\n{}", "{\"hooks\": []}", "caf\u{e9}"] {
+        let rig = Rig::new();
+        let settings = rig.dir.path().join(".claude/settings.json");
+        fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        fs::write(&settings, text).unwrap();
+        let out = run(&rig, &["uninstall", "--yes"], "", false);
+        assert_eq!(out.code, 0, "{text:?}: {}", out.text);
+        assert_eq!(rig.system.removed.borrow().len(), 1, "{text:?}");
+        assert_eq!(fs::read_to_string(&settings).unwrap(), text);
+    }
+}
+
+#[test]
+fn a_copy_that_cannot_be_deleted_does_not_keep_the_program() {
+    let rig = Rig::new();
+    let settings = install_in(&rig, ".claude");
+    fs::write(&settings, "{}").unwrap(); // the hook was taken out by hand
+    let copy = settings.with_file_name("settings.json.spendbranch.bak");
+    fs::create_dir_all(copy.join("x")).unwrap(); // a folder: cannot be deleted as a file
+    let out = run(&rig, &["uninstall", "--yes"], "", false);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(out.text.contains("spendbranch.bak"), "{}", out.text);
+    assert_eq!(rig.system.removed.borrow().len(), 1);
+}
+
+#[test]
+fn a_shell_file_that_is_not_utf_8_loses_only_our_lines() {
+    let rig = Rig::new();
+    let profile = rig.dir.path().join(".profile");
+    let mut text = b"# caf\xe9\n".to_vec();
+    text.extend(added(BASH_LINE).as_bytes());
+    fs::write(&profile, &text).unwrap();
+    let out = run(&rig, &["uninstall", "--yes"], "", false);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert_eq!(fs::read(&profile).unwrap(), b"# caf\xe9\n");
+}
+
+#[test]
+fn one_shell_file_that_cannot_be_changed_does_not_stop_the_others() {
+    let rig = Rig::new();
+    fs::create_dir_all(rig.dir.path().join(".profile")).unwrap(); // a folder: unreadable as a file
+    let bashrc = rig.dir.path().join(".bashrc");
+    fs::write(&bashrc, added(BASH_LINE)).unwrap();
+    let out = run(&rig, &["uninstall", "--yes"], "", false);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(out.text.contains(".profile"), "{}", out.text);
+    assert_eq!(fs::read_to_string(&bashrc).unwrap(), "");
+}
+
+#[test]
+fn a_windows_task_that_could_not_be_deleted_is_not_said_to_be_absent() {
+    let mut rig = Rig::new();
+    rig.system.platform = Platform::Windows;
+    rig.system
+        .answer("schtasks /Delete", 1, "Access is denied.");
+    let out = run(&rig, &["uninstall", "--yes"], "", false);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(out.text.contains("Access is denied."), "{}", out.text);
+    // There is no task: nothing to say.
+    rig.system.answer("schtasks /Query", 1, "");
+    let out = run(&rig, &["uninstall", "--yes"], "", false);
+    assert_eq!(out.code, 0, "{}", out.text);
 }

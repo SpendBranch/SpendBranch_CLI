@@ -24,18 +24,23 @@ These are the properties worth trying to break:
 - **What you leave out stays out.** A folder left out (`spendbranch projects`) and a paused agent
   (`spendbranch disable`) are applied on the device, before anything is buffered or reported as
   coverage. The choice and the folder names stay in the local database, and the server is not told.
+- **The repository of a folder is remembered without its name.** A git worktree may be removed
+  before its sessions are read, so the local database keeps a hash of each folder with its
+  repository for 45 days. Nothing is kept of a folder left out or of an agent that is off.
+  Turning an agent off, changing the list of folders and logging out forget all of them.
 - **Nothing is trusted from the transcripts.** They are read as untrusted text: every field
   is validated against the contract before it is kept, and everything else is skipped without
   being stored.
-- **Private by default.** The data folder is created `0700` and its files `0600` (on Windows
-  the folder's ACL protects them). A folder anybody can write to is refused. The device key
-  goes to the system keychain when there is one; when it must go to a file on Windows, the file
-  is only written or read inside the user's profile (a data folder elsewhere, or on a network
-  share, is refused), because only the profile's ACL keeps other users out. A key file already
-  sitting outside the profile is never used: every command that needs the key stops and says to
-  move the data folder inside the profile and log in again. The file is not deleted for you;
-  `logout` and `uninstall` remove it without using it, so they cannot revoke the device on the
-  server and say to revoke it on the web.
+- **Private by default.** The data folder is created `0700` and its files `0600` (on Windows the
+  folder's ACL protects them). A folder anybody can write to is refused, and so is, on Windows,
+  one you choose (`SPENDBRANCH_HOME`) outside your user profile: only `logout` and `uninstall`
+  open it, to clean up. The device key goes to the system keychain when there is one; when it
+  must go to a file on Windows, the file is only written or read inside the user's profile (a
+  data folder elsewhere, or on a network share, is refused), because only the profile's ACL
+  keeps other users out. A key file already sitting outside the profile is never used: every
+  command that needs the key stops and says to move the data folder inside the profile and log
+  in again. The file is not deleted for you; `logout` and `uninstall` remove it without using
+  it, so they cannot revoke the device on the server and say to revoke it on the web.
 - **No shell, ever.** Reading your sessions starts no program except `git`, with fixed
   arguments, a 2-second timeout and no shell, to learn a project's remote. Folder names that
   come from a transcript are never interpreted, and network paths are never contacted.

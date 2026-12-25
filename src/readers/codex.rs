@@ -445,12 +445,24 @@ impl<'a> Scan<'a> {
         }
         self.cursors.insert(key, cursor_json(&cursor));
         self.untested = result.untested_version.clone().or(self.untested.take());
-        for (observation, cwd) in result.observations.into_iter().zip(result.folders) {
+        // The repository and the branch are of the folder the session began in: when that one
+        // is left out, now or while they wait to be sent, they stay here even if a later turn
+        // was made elsewhere.
+        let begun_in = self.folders.of(result.begun_in.as_deref());
+        for (mut observation, cwd) in result.observations.into_iter().zip(result.folders) {
             let folder = self.folders.of(cwd.as_deref());
             if self
                 .state
                 .collects(folder.as_deref(), observation.occurred_at)
             {
+                if let Some(begun_in) = &begun_in {
+                    if !self.state.collects(Some(begun_in), observation.occurred_at) {
+                        (observation.repository, observation.branch) = (None, None);
+                    } else if folder.as_ref() != Some(begun_in) {
+                        let at = self.out.observations.len();
+                        self.out.named_by.insert(at, begun_in.clone());
+                    }
+                }
                 self.out.observations.push(observation);
                 self.out.folders.push(folder);
             }
@@ -493,6 +505,28 @@ impl<'a> Scan<'a> {
         self.out.untested_version = self.untested;
         self.out
     }
+}
+
+/// One rollout kept outside the Codex folder (a copy, a backup), for `sync --path`: plain or
+/// compressed (`.zst`), under the same folder filter and pause as the folder. `None` when it
+/// could not be read.
+pub fn read_one(
+    config: &Config,
+    state: &ReaderState,
+    path: &Path,
+    now: Iso,
+) -> Option<ReadOutcome> {
+    let mut scan = Scan::new(config, state, now);
+    scan.rollout(&Rollout {
+        path: path.to_path_buf(),
+        archived: path.extension().is_some_and(|e| e == "zst"),
+    });
+    let key = format!("file:{}", path.to_string_lossy());
+    let unreadable = scan
+        .unsupported
+        .iter()
+        .any(|k| *k == key || Path::new(k) == path);
+    super::imported(scan.finish(), state, unreadable)
 }
 
 /// Everything new in the rollouts since `state`, ready for `Store::commit_read`.

@@ -45,7 +45,7 @@ pub trait System {
     fn platform(&self) -> Platform;
     /// The absolute path of the running executable.
     fn exe(&self) -> io::Result<PathBuf>;
-    /// Up to 64 KiB of stdin, if it arrives within 100 ms. Nothing for a terminal.
+    /// Up to `hooks::MAX_INPUT` of stdin, if it arrives within 100 ms. Nothing for a terminal.
     fn stdin_brief(&self) -> Option<Vec<u8>>;
     /// Starts `exe args` and does not wait: it outlives us, its output goes to `log`.
     fn spawn_detached(&self, exe: &Path, args: &[&str], log: &Path) -> io::Result<()>;

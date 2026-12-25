@@ -3,7 +3,7 @@ use crate::rig;
 
 use rig::{Rig, authorize, free_port, payload, record};
 use serde_json::{Value, json};
-use spendbranch::infra::relay_server::{self, Event, PeerChecks};
+use spendbranch::infra::relay_server::{self, Event, PeerChecks, Timeouts};
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
@@ -47,6 +47,21 @@ impl Relay {
         answer: impl Fn(&Value) -> Result<u64, String> + Sync + Send + 'static,
         slow: Option<SlowCheck>,
     ) -> Self {
+        Self::start_configured(answer, slow, Timeouts::default())
+    }
+
+    fn start_with_timeouts(
+        timeouts: Timeouts,
+        answer: impl Fn(&Value) -> Result<u64, String> + Sync + Send + 'static,
+    ) -> Self {
+        Self::start_configured(answer, None, timeouts)
+    }
+
+    fn start_configured(
+        answer: impl Fn(&Value) -> Result<u64, String> + Sync + Send + 'static,
+        slow: Option<SlowCheck>,
+        timeouts: Timeouts,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let (stop, sent) = (
@@ -61,15 +76,26 @@ impl Relay {
                 answer(p)
             };
             match slow {
-                None => relay_server::serve(&listener, &stop2, TOKEN, &forward, &tx).unwrap(),
+                None => relay_server::serve_with(
+                    &listener,
+                    &stop2,
+                    TOKEN,
+                    &forward,
+                    &tx,
+                    PeerChecks::this_user(),
+                    timeouts,
+                )
+                .unwrap(),
                 Some(slow) => {
                     let slow = move |_: &TcpStream, _: std::net::SocketAddr| slow();
                     let checks = PeerChecks {
                         at_accept: &|_, _| true,
                         on_connection: &slow,
                     };
-                    relay_server::serve_checked(&listener, &stop2, TOKEN, &forward, &tx, checks)
-                        .unwrap()
+                    relay_server::serve_with(
+                        &listener, &stop2, TOKEN, &forward, &tx, checks, timeouts,
+                    )
+                    .unwrap()
                 }
             }
         });
@@ -335,42 +361,54 @@ fn a_request_refused_early_still_gets_its_status_when_the_body_comes_late() {
 
 #[test]
 fn a_client_that_trickles_is_cut_off_when_its_time_is_up() {
-    let relay = Relay::start(|_| Ok(0));
+    let relay = Relay::start_with_timeouts(
+        Timeouts {
+            read: Duration::from_millis(80),
+            request: Duration::from_millis(160),
+            head: Duration::from_millis(80),
+        },
+        |_| Ok(0),
+    );
     let mut slow = TcpStream::connect(("127.0.0.1", relay.port)).unwrap();
     let mut writer = slow.try_clone().unwrap();
-    // A byte every 4 s: each read is within its own wait, but the request never ends.
+    // A byte every 40 ms: each read is within its own wait, but the request never ends.
     thread::spawn(move || {
         while writer.write_all(b"P").is_ok() {
-            thread::sleep(Duration::from_secs(4));
+            thread::sleep(Duration::from_millis(40));
         }
     });
-    slow.set_read_timeout(Some(Duration::from_secs(20)))
-        .unwrap();
+    slow.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     let started = Instant::now();
     let _ = slow.read(&mut [0u8; 64]); // returns when the relay answers or closes
     let closed = started.elapsed();
     assert!(
-        closed < Duration::from_millis(11_500),
+        closed < Duration::from_millis(600),
         "cut off after {closed:?}"
     );
 }
 
 #[test]
 fn a_client_that_trickles_its_headers_gives_its_slot_back_within_seconds() {
-    let relay = Relay::start(|_| Ok(0));
+    let relay = Relay::start_with_timeouts(
+        Timeouts {
+            read: Duration::from_millis(80),
+            request: Duration::from_millis(250),
+            head: Duration::from_millis(90),
+        },
+        |_| Ok(0),
+    );
     let mut slow = TcpStream::connect(("127.0.0.1", relay.port)).unwrap();
     let mut writer = slow.try_clone().unwrap();
     thread::spawn(move || {
         while writer.write_all(b"X").is_ok() {
-            thread::sleep(Duration::from_millis(500));
+            thread::sleep(Duration::from_millis(25));
         }
     });
-    slow.set_read_timeout(Some(Duration::from_secs(20)))
-        .unwrap();
+    slow.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     let started = Instant::now();
     let _ = slow.read(&mut [0u8; 64]);
     assert!(
-        started.elapsed() < Duration::from_secs(3),
+        started.elapsed() < Duration::from_millis(600),
         "{:?}",
         started.elapsed()
     );
@@ -591,6 +629,7 @@ fn stop_after(child: &mut Child, expected: &str) -> String {
 
 /// What `otel` handed the agent: (port, token).
 fn agent_endpoint(rig: &Rig) -> (u16, String) {
+    assert_eq!(rig.run(&["enable", "claude-code"]).code, 0);
     assert_eq!(rig.run(&["otel", "claude-code"]).code, 0);
     let store = rig.store();
     let port = store
@@ -676,8 +715,21 @@ fn after_a_login_to_another_organization_the_relay_sends_nothing_until_it_is_sta
         .configure(|s| s.script.organization_id = Some("org_2".into()));
     assert_eq!(rig.run(&["login"]).code, 0);
 
-    assert_ne!(post_to(port, &token, &sample()).0, 200);
+    post_to(port, &token, &sample());
     assert_eq!(sent(), before, "nothing went to the other organization");
+    // Turned on for the new one, this relay is still the one started for the old one...
+    assert_eq!(rig.run(&["enable", "claude-code"]).code, 0);
+    assert_ne!(post_to(port, &token, &sample()).0, 200);
+    assert_eq!(sent(), before);
+    // ...and another only starts once the person points the agent at it again.
+    let out = rig.run(&["relay"]);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.text
+            .contains(spendbranch::cli::messages::RELAY_NEEDS_OTEL),
+        "{}",
+        out.text
+    );
 }
 
 #[test]
@@ -721,7 +773,7 @@ fn the_program_forwards_signed_what_passed_the_filter_and_keeps_nothing() {
     );
 
     let mut child = child;
-    let out = stop_after(&mut child, "Dropped 1 batch(es) so far:");
+    let out = stop_after(&mut child, "Dropped 1 batch so far:");
     let mut err = String::new();
     child
         .0
@@ -769,7 +821,7 @@ fn the_program_discards_what_comes_from_a_paused_agent_and_says_so() {
     assert!(body.contains("rejectedLogRecords"), "{body}");
     assert!(rig.server.state.lock().unwrap().otlp.received.is_empty());
 
-    stop_after(&mut child, "Discarded 1 batch(es) so far:");
+    stop_after(&mut child, "Discarded 1 batch so far:");
 }
 
 #[test]
@@ -797,7 +849,7 @@ fn the_program_discards_while_the_last_authorization_it_saw_is_outdated() {
     assert_eq!(post_to(port, &token, &sample()), (200, "{}".to_owned()));
 
     let why = spendbranch::cli::messages::different_fields("Claude Code");
-    stop_after(&mut child, &format!("Discarded 1 batch(es) so far: {why}"));
+    stop_after(&mut child, &format!("Discarded 1 batch so far: {why}"));
 }
 
 #[test]
@@ -886,6 +938,7 @@ fn the_program_refuses_a_busy_port_an_unpaired_device_and_a_missing_otel() {
 
     authorize(&rig);
     assert_eq!(rig.run(&["login"]).code, 0);
+    assert_eq!(rig.run(&["enable", "claude-code"]).code, 0);
     let (code, said) = run(None);
     assert_eq!(code, Some(1));
     assert!(

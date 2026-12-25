@@ -8,25 +8,26 @@ pub const PATH_MARK: &str = "# added by the SpendBranch CLI installer";
 
 /// `text` without the lines the install script added: each `PATH_MARK` line, the line after it
 /// when it is a PATH line, and the empty line the script put before them. `None` when there is
-/// nothing of ours.
-pub fn without_path_lines(text: &str) -> Option<String> {
-    let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let mut kept: Vec<&str> = Vec::with_capacity(lines.len());
+/// nothing of ours. Bytes: a shell file need not be UTF-8, and the rest of it stays as it is.
+pub fn without_path_lines(text: &[u8]) -> Option<Vec<u8>> {
+    let lines: Vec<&[u8]> = text.split_inclusive(|b| *b == b'\n').collect();
+    let mut kept: Vec<&[u8]> = Vec::with_capacity(lines.len());
     let mut changed = false;
     let mut i = 0;
     while let Some(line) = lines.get(i) {
-        if line.trim_end_matches(['\n', '\r']) != PATH_MARK {
+        if line.trim_ascii_end() != PATH_MARK.as_bytes() {
             kept.push(line);
             i += 1;
             continue;
         }
         changed = true;
-        if kept.last().is_some_and(|l| l.trim().is_empty()) {
+        if kept.last().is_some_and(|l| l.trim_ascii().is_empty()) {
             kept.pop();
         }
         i += 1;
-        let next = lines.get(i).map(|l| l.trim_start());
-        if next.is_some_and(|l| l.starts_with("export PATH=") || l.starts_with("fish_add_path ")) {
+        let next = lines.get(i).map(|l| l.trim_ascii_start());
+        if next.is_some_and(|l| l.starts_with(b"export PATH=") || l.starts_with(b"fish_add_path "))
+        {
             i += 1;
         }
     }

@@ -19,12 +19,8 @@ pub fn data_dir(env: Env) -> io::Result<PathBuf> {
         }
         return Ok(home);
     }
-    // The XDG rule: a relative XDG_CONFIG_HOME is invalid and must be ignored.
-    if let Some(xdg) = get("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-    {
-        return Ok(xdg.join("spendbranch"));
+    if let Some(dir) = in_xdg(env) {
+        return Ok(dir);
     }
     let (base, var) = if cfg!(windows) {
         (PathBuf::new(), "APPDATA")
@@ -38,4 +34,21 @@ pub fn data_dir(env: Env) -> io::Result<PathBuf> {
         )
     })?;
     Ok(PathBuf::from(root).join(base).join("spendbranch"))
+}
+
+/// The XDG rule: a relative `XDG_CONFIG_HOME` is invalid and must be ignored.
+fn in_xdg(env: Env) -> Option<PathBuf> {
+    env("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join("spendbranch"))
+}
+
+/// The data folder when a variable of the person's picked it; `None` when it is the system's own
+/// place for it.
+pub fn chosen_dir(env: Env) -> Option<PathBuf> {
+    env("SPENDBRANCH_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| in_xdg(env))
 }

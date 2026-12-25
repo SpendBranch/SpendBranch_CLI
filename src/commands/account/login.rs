@@ -1,15 +1,17 @@
 //! `login`: pair this device with the person's organization.
-use super::super::{Ctx, Result, captured, confirm_typed, redraw, say, wipe};
+use super::super::{Ctx, Result, captured, confirm_typed, otel, redraw, say, wipe};
 use super::renew::forget_next;
 use super::status::local_status;
 use super::{
-    Account, Connection, Loaded, failure, fetch_status, load, now, open, raw_status, revoke,
+    Account, Connection, IN_KEYCHAIN, KEY_IN, Loaded, failure, fetch_status, load, now, open,
+    raw_status, revoke,
 };
 use crate::api::{
     ApiFailure, PairingStarted, PollOutcome, PollToken, Polled, ServerUrl, StartPairing,
 };
 use crate::auth::DeviceKey;
 use crate::cli::{VERSION, messages as m, render, screen};
+use crate::contract::Source;
 use crate::infra::{
     http::Client,
     keys::{self, Backend, Slot},
@@ -108,13 +110,15 @@ fn connect(
     // name to show (and saying so); the organization is still asked about.
     let raw = raw_status(
         &new,
-        Client::with_timeout(server.clone(), VERSION, NAME_WAIT),
+        Client::with_timeout(server.clone(), VERSION, ctx.name_wait.unwrap_or(NAME_WAIT)),
     )
     .ok();
     let member = raw.as_ref().and_then(|r| r.member().map(str::to_owned));
     let view = raw.and_then(crate::api::CliStatus::checked);
+    note_time_away(ctx, &account.store, &approval, server)?;
     if !confirmed(ctx, &approval.organization_name, member.as_deref())? {
         let _ = revoke(&new); // the server already made the device: take it back
+        account.store.meta_delete(LAST_SERVER)?; // nor is this address the next default
         return say(ctx, m::LOGIN_CANCELLED, 1);
     }
     // Saving changes the database the `sync` works on: wait for it to finish.
@@ -125,6 +129,7 @@ fn connect(
     if leave_previous(ctx, account, &approval, server)? {
         account.store.discard_buffer()?;
         account.store.disable_all_sources()?;
+        otel::forget(account)?;
         say(ctx, m::BUFFER_DISCARDED, 0)?;
         if show {
             say(ctx, m::ENABLE_AGAIN, 0)?;
@@ -135,6 +140,31 @@ fn connect(
         show_status(ctx, account, server, &new, view)?;
     }
     Ok(0)
+}
+
+/// Back in the organization this device logged out of, the agents still on are read from where
+/// they stopped: the person hears it while they can still say no.
+fn note_time_away(
+    ctx: &mut Ctx,
+    store: &Store,
+    approval: &crate::api::Approval,
+    server: &ServerUrl,
+) -> Result<()> {
+    let same = store.meta_get("org_id")?.as_deref() == Some(&approval.organization_id)
+        && store.meta_get("server")?.as_deref() == Some(&server.base());
+    if store.is_connected()? || !same {
+        return Ok(());
+    }
+    let mut on = Vec::new();
+    for source in Source::ALL {
+        if store.source_enabled(source)? {
+            on.push(render::agent_name(source));
+        }
+    }
+    if !on.is_empty() {
+        writeln!(ctx.out, "{}", m::time_away(&on.join(", ")))?;
+    }
+    Ok(())
 }
 
 /// Phishing of the code (RFC 8628 5.4): the person says whether this is their organization, and
@@ -201,8 +231,12 @@ fn save(
 ) -> Result<()> {
     // Of the device before.
     forget_next(account)?;
-    account.keys.save(Slot::Active, key)?;
     let store = &account.store;
+    // Never taken back here: without the keychain, the key an earlier login left in it stays.
+    if account.keys.backend() == Backend::Keychain {
+        store.meta_set(KEY_IN, IN_KEYCHAIN)?;
+    }
+    account.keys.save(Slot::Active, key)?;
     // Before the device: a relay that is running must never see the new one under the old name.
     store.meta_set("org_id", &approval.organization_id)?;
     store.meta_set("server", &server.base())?;

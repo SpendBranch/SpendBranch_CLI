@@ -5,7 +5,10 @@ use crate::contract::{
     CoverageReport, CoverageState, Encoded, GapReason, IngestBatch, Iso, MAX_BATCH_COVERAGE,
     MAX_BATCH_OBSERVATIONS, Source, UsageObservation,
 };
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 /// An item the server calls `CLOCK_SKEW` (its time is ahead of the server's) is tried again
 /// until it has been in the buffer this long, and then dropped.
@@ -17,10 +20,12 @@ pub const TRIES_PER_RUN: u32 = 3;
 /// How many server errors (5xx) in a row the same batch gets before it is narrowed instead of
 /// only waiting: as many as one run tries it.
 pub const SERVER_ERRORS_TO_NARROW: u32 = TRIES_PER_RUN;
+/// How many batches of one the server may refuse in a row, with nothing taken in between, before
+/// the refusals are taken to be about the server and not about what is sent.
+pub const REFUSALS_TO_STOP: u32 = 10;
 /// A wait longer than this is not slept through: it is saved as `nextAttemptAt`.
 pub const MAX_SLEEP: Duration = Duration::from_secs(8);
-/// The furthest a saved `nextAttemptAt` may be: the server's longest `Retry-After` (24 h) and
-/// a margin. Anything past it is a clock that was wrong when it was saved.
+/// The furthest a saved `nextAttemptAt` may be: the longest `Retry-After` taken and a margin. Anything past it is a clock that was wrong when it was saved.
 pub const MAX_DEFER_MS: i64 = (crate::api::MAX_RETRY_AFTER_SECS as i64 + 15 * 60) * 1000;
 
 /// A buffered observation that passed the contract again on the way out.
@@ -77,7 +82,7 @@ pub fn parse_coverage(
 /// The reports as they go in a batch: an `observed` range of a source that starts where the
 /// last report of that source (an `observed` range too) ends is joined to it. Nothing else is
 /// joined, and the order of each source's reports is kept, so a gap and the ranges told after
-/// it keep their order. The server checks the joined ranges like any other.
+/// it keep their order.
 pub fn merge_coverage(reports: &[(i64, CoverageReport)]) -> Vec<CoverageReport> {
     let mut out: Vec<CoverageReport> = Vec::with_capacity(reports.len());
     let mut last: BTreeMap<&'static str, usize> = BTreeMap::new();
@@ -351,8 +356,8 @@ pub struct Applied {
     pub requeue: Vec<i64>,
     /// By code; local codes (`CLOCK_SKEW_EXPIRED`) are in here too.
     pub rejected: BTreeMap<String, u64>,
-    /// The device was revoked over this (source, external session id): its buffer goes too.
-    pub session_owned: Option<(String, String)>,
+    /// The (source, external session id) that belong to someone else: their buffer goes too.
+    pub sessions_owned: BTreeSet<(String, String)>,
 }
 
 pub fn apply_results(items: &[Item], results: &[ItemOutcome], now_ms: i64) -> Applied {
@@ -382,7 +387,7 @@ pub fn apply_results(items: &[Item], results: &[ItemOutcome], now_ms: i64) -> Ap
                 applied.delete.push(item.id);
                 *applied.rejected.entry(code.clone()).or_default() += 1;
                 if code == "SESSION_OWNED" {
-                    applied.session_owned = Some((
+                    applied.sessions_owned.insert((
                         item.observation.source.name().to_owned(),
                         item.observation.external_session_id.as_str().to_owned(),
                     ));

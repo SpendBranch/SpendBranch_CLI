@@ -28,6 +28,8 @@ pub struct Io<'a> {
     /// The terminal's width, when it says.
     pub columns: Option<u16>,
     pub system: &'a dyn System,
+    /// Overrides the brief timeout used for fetching the member name during `login`; `None` uses the default (`5 s`).
+    pub name_wait: Option<Duration>,
 }
 
 /// Exit codes: 0 success, 1 failure, 2 wrong usage.
@@ -57,6 +59,10 @@ pub fn run_with(args: &[String], env: Env, io: &mut Io) -> i32 {
     match dispatch(args, env, io) {
         Ok(code) => code,
         Err(e) => {
+            if let Some(refused) = e.downcast_ref::<commands::Refused>() {
+                let _ = writeln!(io.out, "{refused}");
+                return 1;
+            }
             // `eprintln!` panics when stderr cannot be written; a failed message is no reason to crash.
             let _ = writeln!(std::io::stderr(), "unexpected error: {e}");
             1
@@ -74,6 +80,7 @@ fn ctx<'b>(env: Env<'b>, io: &'b mut Io, style: Style) -> Ctx<'b> {
         open_url: io.open_url,
         interactive: io.interactive,
         system: io.system,
+        name_wait: io.name_wait,
     }
 }
 

@@ -132,6 +132,35 @@ impl Style {
     }
 }
 
+/// Columns a character takes: two for the East Asian and emoji blocks, none for what joins the
+/// one before it. By block, so a rare character may be off by one; a border is all that moves.
+fn columns(c: char) -> usize {
+    match u32::from(c) {
+        0x0300..=0x036F | 0x200B..=0x200F | 0xFE00..=0xFE0F | 0x20D0..=0x20FF => 0,
+        0x1100..=0x115F
+        | 0x2E80..=0xA4CF
+        | 0xAC00..=0xD7A3
+        | 0xF900..=0xFAFF
+        | 0xFE30..=0xFE6F
+        | 0xFF00..=0xFF60
+        | 0xFFE0..=0xFFE6
+        | 0x1F300..=0x1FAFF
+        | 0x20000..=0x3FFFD => 2,
+        _ => 1,
+    }
+}
+
+/// How many characters from the start of `text` take at most `w` columns.
+fn fitting(text: &[char], w: usize) -> usize {
+    let mut used = 0;
+    text.iter()
+        .take_while(|c| {
+            used += columns(**c);
+            used <= w
+        })
+        .count()
+}
+
 /// Columns a string takes: escape codes take none.
 pub fn width(s: &str) -> usize {
     let mut n = 0;
@@ -142,7 +171,7 @@ pub fn width(s: &str) -> usize {
         } else if c == '\x1b' {
             escape = true;
         } else {
-            n += 1;
+            n += columns(c);
         }
     }
     n
@@ -154,11 +183,23 @@ fn pad(s: &str, w: usize) -> String {
 
 /// Plain text cut to `w` columns.
 pub fn fit(s: &str, w: usize) -> String {
-    if s.chars().count() <= w {
-        s.to_owned()
-    } else {
-        s.chars().take(w - 1).chain(['…']).collect()
+    let text: Vec<char> = s.chars().collect();
+    if fitting(&text, w) == text.len() {
+        return s.to_owned();
     }
+    let kept = fitting(&text, w.saturating_sub(1));
+    text[..kept].iter().chain(&['…']).collect()
+}
+
+/// Plain text cut to its last `w` columns: of a path, the end names it.
+pub fn fit_end(s: &str, w: usize) -> String {
+    let mut text: Vec<char> = s.chars().rev().collect();
+    if fitting(&text, w) == text.len() {
+        return s.to_owned();
+    }
+    text.truncate(fitting(&text, w.saturating_sub(1)));
+    text.push('…');
+    text.iter().rev().collect()
 }
 
 /// Plain text broken into lines of at most `w` columns, at spaces; a longer word is cut.
@@ -167,16 +208,20 @@ pub fn wrap(text: &str, w: usize) -> Vec<String> {
     let mut line = String::new();
     for word in text.split(' ') {
         let mut word: Vec<char> = word.chars().collect();
-        while word.len() > w {
+        loop {
+            let fits = fitting(&word, w);
+            if fits == word.len() {
+                break;
+            }
             if !line.is_empty() {
                 lines.push(std::mem::take(&mut line));
             }
-            lines.push(word.drain(..w).collect());
+            lines.push(word.drain(..fits.max(1)).collect());
         }
         let word: String = word.into_iter().collect();
         if line.is_empty() {
             line = word;
-        } else if line.chars().count() + 1 + word.chars().count() <= w {
+        } else if width(&line) + 1 + width(&word) <= w {
             line.push(' ');
             line.push_str(&word);
         } else {
@@ -366,9 +411,9 @@ fn panel(st: Style, title: &str, right: &[String]) -> String {
 /// One agent on the start screen.
 pub struct HomeAgent {
     pub name: &'static str,
-    pub arg: &'static str,
     pub reading: bool,
-    pub hooked: bool,
+    /// `None` for an agent without hooks: the schedule collects it.
+    pub hooked: Option<bool>,
 }
 
 /// What the start screen knows, from the local state only.
@@ -422,24 +467,31 @@ fn home_right(st: Style, home: &Home) -> Vec<String> {
             r.push(section("Agents"));
             for a in agents {
                 let (dot, state) = match (a.reading, a.hooked) {
-                    (true, true) => (st.mark(Tone::Ok, "●", "[ok]"), "reading · hook"),
-                    (true, false) => (st.mark(Tone::Warn, "●", "[!]"), "reading · no hook"),
+                    (true, None) => (st.mark(Tone::Ok, "●", "[ok]"), "scheduled"),
+                    (true, Some(true)) => (st.mark(Tone::Ok, "●", "[ok]"), "reading · hook"),
+                    (true, Some(false)) => (st.mark(Tone::Warn, "●", "[!]"), "reading · no hook"),
                     (false, _) => (st.mark(Tone::Dim, "○", "[-]"), "off"),
                 };
                 r.push(format!("{dot} {}{}", pad(a.name, 13), st.dim(state)));
             }
             r.push(section("Upload"));
-            let sent = last_sent
-                .as_deref()
-                .map_or(String::new(), |s| st.dim(&format!(" · sent {s}")));
-            r.push(format!("{waiting} waiting{sent}"));
+            let waiting = format!("{waiting} waiting");
+            match last_sent.as_deref().map(|s| format!("sent {s}")) {
+                Some(sent) if width(&waiting) + width(&sent) + 3 <= RIGHT_TEXT => {
+                    r.push(format!("{waiting}{}", st.dim(&format!(" · {sent}"))));
+                }
+                Some(sent) => r.extend([waiting, st.dim(&sent)]),
+                None => r.push(waiting),
+            }
             r.push(section("Next"));
-            let next = match agents.iter().find(|a| a.reading && !a.hooked) {
-                Some(a) => format!("spendbranch hooks install {}", a.arg),
-                None if agents.iter().all(|a| !a.reading) => "spendbranch setup".into(),
-                None => "spendbranch status".into(),
+            // With something wrong `status` says the command that fixes it. `setup` would also
+            // turn a paused agent back on.
+            let next = if agents.iter().all(|a| !a.reading) {
+                "spendbranch setup"
+            } else {
+                "spendbranch status"
             };
-            r.push(st.accent(&next));
+            r.push(st.accent(next));
         }
     }
     r
@@ -738,9 +790,8 @@ mod tests {
     fn agent(name: &'static str, reading: bool, hooked: bool) -> HomeAgent {
         HomeAgent {
             name,
-            arg: "codex",
             reading,
-            hooked,
+            hooked: Some(hooked),
         }
     }
 
@@ -750,9 +801,16 @@ mod tests {
             agents: vec![
                 agent("Claude Code", true, true),
                 agent("Codex", true, false),
+                agent("GitHub Copilot", false, false),
             ],
             waiting: 12,
             last_sent: Some("3 h ago".into()),
+        };
+        let just_sent = Home::Connected {
+            organization: "Acme".into(),
+            agents: vec![agent("Claude Code", true, true)],
+            waiting: 100_000,
+            last_sent: Some("less than an hour ago".into()),
         };
         let mut out = vec![
             help(st),
@@ -760,7 +818,7 @@ mod tests {
         ];
         out.extend(m::COMMAND_HELP.iter().map(|h| command_help(st, h)));
         if st.tty {
-            for h in [Home::NotConnected, Home::Unreadable, connected] {
+            for h in [Home::NotConnected, Home::Unreadable, connected, just_sent] {
                 out.push(home(st, &h));
             }
         }
@@ -834,6 +892,20 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn wide_characters_take_two_columns_and_marks_that_join_take_none() {
+        for (text, columns) in [("Acme", 4), ("株式会社", 8), ("👩‍💻", 4), ("e\u{301}", 1)]
+        {
+            assert_eq!(width(text), columns, "{text}");
+        }
+        assert_eq!(fit("株式会社", 8), "株式会社");
+        assert_eq!(fit("株式会社", 7), "株式会…");
+        assert_eq!(fit("株式会社", 6), "株式…");
+        assert_eq!(fit_end("/株式/会社", 7), "…/会社");
+        assert_eq!(fit_end("/a/b", 4), "/a/b");
+        assert_eq!(wrap("株式会社", 5), ["株式", "会社"]);
     }
 
     #[test]
@@ -975,7 +1047,12 @@ mod tests {
             home(st, &h)
         };
         assert!(
-            next(vec![agent("Codex", true, false)]).contains("spendbranch hooks install codex")
+            next(vec![
+                agent("Claude Code", true, false),
+                agent("Codex", false, true)
+            ])
+            .contains("spendbranch status"),
+            "it says which hook is missing; setup would turn Codex on"
         );
         assert!(next(vec![agent("Codex", false, false)]).contains("spendbranch setup"));
         assert!(next(vec![agent("Codex", true, true)]).contains("spendbranch status"));

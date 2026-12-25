@@ -260,9 +260,8 @@ fn home(st: Style) {
         println!("{}", screen::help(st));
         return;
     }
-    let agent = |name, arg, reading, hooked| HomeAgent {
+    let agent = |name, reading, hooked| HomeAgent {
         name,
-        arg,
         reading,
         hooked,
     };
@@ -273,8 +272,9 @@ fn home(st: Style) {
             Home::Connected {
                 organization: "Acme Inc.".into(),
                 agents: vec![
-                    agent("Claude Code", "claude-code", true, true),
-                    agent("Codex", "codex", true, false),
+                    agent("Claude Code", true, Some(true)),
+                    agent("Codex", true, Some(false)),
+                    agent("Cursor", true, None),
                 ],
                 waiting: 12,
                 last_sent: Some("3 h ago".into()),
@@ -379,7 +379,6 @@ fn local(codex_hook: State, scheduled: bool, problems: bool) -> Local {
                     state: State::Installed,
                     last_firing: None,
                 },
-                folder: "~/.claude/projects".into(),
             },
             LocalSource {
                 source: Source::Codex,
@@ -389,7 +388,6 @@ fn local(codex_hook: State, scheduled: bool, problems: bool) -> Local {
                     state: codex_hook,
                     last_firing: Iso::parse("2026-11-30T09:00:00Z"),
                 },
-                folder: "~/.codex/sessions".into(),
             },
         ],
         scheduled,
@@ -548,7 +546,7 @@ fn setup(st: Style, o: &Options) {
     joint(st);
     println!(
         "{}",
-        screen::step(st, &st.ok(), "Agents", "Claude Code found · Codex found")
+        screen::step(st, &st.ok(), "Agents", "Claude Code, Codex found")
     );
     joint(st);
     println!("{}", screen::step_start(st, "Folders"));
