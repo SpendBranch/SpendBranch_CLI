@@ -2,9 +2,10 @@
 //! `infra` is the only place for files, SQLite, locks, processes and the environment.
 use std::{fs, path::Path};
 
-/// Pure code: parsing, rules and texts. Add `src/contract` and `src/sync` as they appear.
+/// Pure code: parsing, rules and texts.
 const PURE: &[&str] = &[
     "src/sources",
+    "src/env.rs",
     "src/cli/args.rs",
     "src/cli/mascot.rs",
     "src/cli/messages.rs",
@@ -30,6 +31,53 @@ const FORBIDDEN: &[&str] = &[
     "std::net",
     "std::io::stdin",
 ];
+
+/// The file, and every path its grouped imports name written out whole: `use std::{env, fs}`
+/// also reads as `std::env` and `std::fs`, so a group cannot hide what is forbidden.
+fn code(file: &Path) -> String {
+    let mut text = fs::read_to_string(file).unwrap();
+    let paths: Vec<String> = text
+        .split("use ")
+        .skip(1)
+        .filter_map(|rest| rest.split_once(';'))
+        .flat_map(|(tree, _)| expand(&tree.split_whitespace().collect::<String>()))
+        .collect();
+    text.push_str(&paths.join("\n"));
+    text
+}
+
+/// `a::{b,c::{d,e}}` as `a::b`, `a::c::d` and `a::c::e`.
+fn expand(tree: &str) -> Vec<String> {
+    let Some((prefix, group)) = tree.split_once('{') else {
+        return vec![tree.to_owned()];
+    };
+    let group = group.strip_suffix('}').unwrap_or(group);
+    let (mut depth, mut start, mut out) = (0, 0, Vec::new());
+    for (i, c) in group.char_indices().chain([(group.len(), ',')]) {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            ',' if depth == 0 => {
+                out.extend(
+                    expand(&group[start..i])
+                        .iter()
+                        .map(|p| format!("{prefix}{p}")),
+                );
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+#[test]
+fn a_grouped_import_is_read_as_the_paths_it_names() {
+    assert_eq!(
+        expand("std::{io,fs::{self,File},env}"),
+        ["std::io", "std::fs::self", "std::fs::File", "std::env"]
+    );
+}
 
 fn rust_files(path: &Path, out: &mut Vec<std::path::PathBuf>) {
     if path.is_dir() {
@@ -57,7 +105,7 @@ fn pure_modules_do_not_depend_on_infra_or_the_outside_world() {
     }
     assert!(files.len() >= 3, "the pure modules went missing: {files:?}");
     for file in files {
-        let text = fs::read_to_string(&file).unwrap();
+        let text = code(&file);
         for bad in FORBIDDEN {
             assert!(
                 !text.contains(bad),
@@ -77,7 +125,7 @@ fn infra_does_not_depend_on_the_command_layers() {
     );
     assert!(!files.is_empty());
     for file in files {
-        let text = fs::read_to_string(&file).unwrap();
+        let text = code(&file);
         for bad in ["crate::cli", "crate::commands", "crate::readers"] {
             assert!(
                 !text.contains(bad),
@@ -99,7 +147,7 @@ fn readers_know_nothing_about_the_database_or_the_command_line() {
     );
     assert!(files.len() >= 6, "the readers went missing: {files:?}");
     for file in files {
-        let text = fs::read_to_string(&file).unwrap();
+        let text = code(&file);
         for bad in ["crate::infra", "rusqlite", "crate::cli", "crate::commands"] {
             assert!(
                 !text.contains(bad),
@@ -116,7 +164,7 @@ fn production_code_has_no_unsafe_and_no_panicking_shortcuts() {
     let mut files = Vec::new();
     rust_files(&root, &mut files);
     for file in files {
-        let text = fs::read_to_string(&file).unwrap();
+        let text = code(&file);
         for bad in [
             ".unwrap()",
             ".expect(",
@@ -142,15 +190,8 @@ fn commands_reach_files_sockets_processes_and_sqlite_only_through_infra() {
     assert!(files.len() >= 8, "the commands went missing: {files:?}");
     for file in files {
         // `private_fs::` is ours (infra); only the standard library's `fs` is forbidden.
-        let text = fs::read_to_string(&file).unwrap().replace("private_fs", "");
-        for bad in [
-            "std::fs",
-            "std::{fs",
-            "fs::",
-            "std::net",
-            "std::process",
-            "rusqlite",
-        ] {
+        let text = code(&file).replace("private_fs", "");
+        for bad in ["std::fs", "fs::", "std::net", "std::process", "rusqlite"] {
             assert!(
                 !text.contains(bad),
                 "{} must go through `infra` but mentions `{bad}`",

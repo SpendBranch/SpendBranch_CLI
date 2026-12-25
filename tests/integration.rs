@@ -22,6 +22,8 @@ mod contract;
 mod filter;
 #[path = "fixtures.rs"]
 mod fixtures;
+#[path = "four_agents.rs"]
+mod four_agents;
 #[path = "hooks.rs"]
 mod hooks;
 #[path = "hooks_cli.rs"]
