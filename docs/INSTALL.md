@@ -215,9 +215,12 @@ taken for Codex, any other `.jsonl` for Claude Code. What was already sent is no
 - During a sync, what the company authorized is asked at most every 10 minutes, or on every sync
   while it keeps an agent from being read; `spendbranch status` always asks the server.
 - A batch the server refuses as out of contract, or as too large, is split until the item at
-  fault is alone; only that item is dropped, and `status` counts it.
+  fault is alone; only that item is dropped, and `status` counts it. When one after another is
+  refused and nothing goes through, the sync stops and the rest stays in the buffer.
 - A batch that keeps getting server errors is split the same way. An item that keeps failing on its
   own is never dropped: it stays in the buffer, is tried again on later uploads, and `status` says so.
+- An agent turned off, a folder left out or a logout while a sync waits to try again takes effect
+  at once: what it left out is not sent.
 
 ## Uninstall
 
@@ -237,6 +240,10 @@ It asks first, then:
 4. deletes the data folder and the program itself.
 
 `spendbranch uninstall --yes` does the same without the question, for scripts.
+
+A step that fails does not stop the others, and each one says what is left. If a hook could not be
+removed, the program stays, because the agent would still start it: fix the file it names and run
+`spendbranch uninstall` again.
 
 If you set `SPENDBRANCH_HOME` to a folder that is not named `spendbranch`, that folder is left as
 it is: delete what you want from it yourself.
