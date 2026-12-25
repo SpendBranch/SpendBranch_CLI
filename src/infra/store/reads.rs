@@ -12,7 +12,9 @@ const CLAUDE_ACCOUNT: &str = "claude_account";
 /// How long an event key is remembered.
 pub use crate::sources::outcome::SEEN_KEEP_MS;
 
-/// Buffer ceiling. Past it nothing is discarded: the reader records a `buffer_full` gap.
+/// Buffer ceiling. Past it nothing is discarded: the reader records a `buffer_full` gap. One read
+/// bigger than all of it (a long history, the first time) goes in whole while nothing of its
+/// agent waits: it would never fit otherwise.
 #[derive(Clone, Copy, Debug)]
 pub struct SpoolLimits {
     pub items: u64,
@@ -140,7 +142,7 @@ impl Store {
         if paused(&tx, outcome.source.name())? || filter::version(&tx)? != outcome.filter_version {
             return Ok(Commit::Dropped);
         }
-        if !fits(&tx, &payloads, limits)? {
+        if !fits(&tx, outcome.source.name(), &payloads, limits)? {
             return Ok(Commit::Full); // the transaction is dropped: nothing is written
         }
         let name = outcome.source.name();
@@ -221,8 +223,8 @@ impl Store {
     }
 }
 
-/// Whether the new payloads fit in the buffer, by count and by size.
-fn fits(tx: &Transaction, payloads: &[String], limits: SpoolLimits) -> Result<bool> {
+/// Whether the new payloads fit in the buffer, by count and by size (see [`SpoolLimits`]).
+fn fits(tx: &Transaction, source: &str, payloads: &[String], limits: SpoolLimits) -> Result<bool> {
     if payloads.is_empty() {
         return Ok(true);
     }
@@ -231,10 +233,19 @@ fn fits(tx: &Transaction, payloads: &[String], limits: SpoolLimits) -> Result<bo
             Ok((r.get(0)?, r.get(1)?))
         })?;
     let added: u64 = payloads.iter().map(|p| p.len() as u64 + 1).sum();
-    Ok(
-        items as u64 + payloads.len() as u64 <= limits.items
-            && bytes as u64 + added <= limits.bytes,
-    )
+    let count = payloads.len() as u64;
+    if items as u64 + count <= limits.items && bytes as u64 + added <= limits.bytes {
+        return Ok(true);
+    }
+    let never_fits = count > limits.items || added > limits.bytes;
+    Ok(never_fits && !waits(tx, source)?)
+}
+
+/// Whether anything of this agent is in the buffer.
+fn waits(tx: &Transaction, source: &str) -> Result<bool> {
+    let mut query =
+        tx.prepare_cached("SELECT 1 FROM spool WHERE json_extract(payload, '$.source') = ?1")?;
+    Ok(query.exists([source])?)
 }
 
 /// The observations and the coverage reports, and the count of events turned away for being in

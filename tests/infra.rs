@@ -693,6 +693,9 @@ fn the_size_of_the_buffer_is_kept_by_the_database_on_every_change() {
         .unwrap();
     check();
     // The ceiling goes by the kept size: a buffer one byte short of room refuses the read.
+    store
+        .commit_read(&outcome_of(&["d"]), SpoolLimits::default())
+        .unwrap();
     let (_, bytes) = check();
     let room = SpoolLimits {
         items: 100,
@@ -702,6 +705,67 @@ fn the_size_of_the_buffer_is_kept_by_the_database_on_every_change() {
         store.commit_read(&outcome_of(&["e"]), room).unwrap(),
         spendbranch::infra::store::Commit::Full
     );
+}
+
+/// The most the buffer takes in these tests: two items.
+const TWO: spendbranch::infra::store::SpoolLimits = spendbranch::infra::store::SpoolLimits {
+    items: 2,
+    bytes: u64::MAX,
+};
+
+#[test]
+fn a_read_bigger_than_the_whole_buffer_goes_in_when_nothing_of_its_agent_waits() {
+    use spendbranch::infra::store::{Commit, SpoolLimits};
+    let by_size = SpoolLimits {
+        items: u64::MAX,
+        bytes: 10,
+    };
+    for limits in [TWO, by_size] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        let first = outcome_of(&["a", "b", "c"]);
+        assert_eq!(store.commit_read(&first, limits).unwrap(), Commit::Stored);
+        assert_eq!(store.pending_counts().unwrap().0, 3);
+        // What comes next waits for room, big or small.
+        for next in [&["d"][..], &["d", "e", "f"]] {
+            let next = outcome_of(next);
+            assert_eq!(store.commit_read(&next, limits).unwrap(), Commit::Full);
+        }
+        assert_eq!(store.pending_counts().unwrap().0, 3);
+    }
+}
+
+#[test]
+fn what_waits_of_another_agent_does_not_keep_a_big_read_out_forever() {
+    use spendbranch::contract::Source;
+    use spendbranch::infra::store::Commit;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    // Waiting for an authorization that may never come.
+    assert_eq!(
+        store.commit_read(&outcome_of(&["a", "b"]), TWO).unwrap(),
+        Commit::Stored
+    );
+    let of_claude = |ids: &[&str]| {
+        let mut read = outcome_of(ids);
+        read.source = Source::ClaudeCode;
+        for o in &mut read.observations {
+            o.source = Source::ClaudeCode;
+        }
+        read
+    };
+    // A read that would fit in an empty buffer waits for its turn, as always.
+    assert_eq!(
+        store.commit_read(&of_claude(&["c"]), TWO).unwrap(),
+        Commit::Full
+    );
+    assert_eq!(
+        store
+            .commit_read(&of_claude(&["c", "d", "e"]), TWO)
+            .unwrap(),
+        Commit::Stored
+    );
+    assert_eq!(store.pending_counts().unwrap().0, 5);
 }
 
 #[test]

@@ -772,12 +772,18 @@ fn a_full_buffer_commits_nothing_and_loses_nothing() {
         &rig.store.reader_state(Source::ClaudeCode).unwrap(),
         now(),
     );
+    // Something of the agent already waits: one item.
+    let mut waiting = ReadOutcome::empty(Source::ClaudeCode, now());
+    waiting.observations = vec![outcome.observations[0].clone()];
+    rig.store
+        .commit_read(&waiting, SpoolLimits::default())
+        .unwrap();
     let tiny = SpoolLimits {
         items: 1,
         bytes: u64::MAX,
     };
     assert_eq!(rig.store.commit_read(&outcome, tiny).unwrap(), Commit::Full);
-    assert_eq!(rig.store.pending_counts().unwrap(), (0, 0));
+    assert_eq!(rig.store.pending_counts().unwrap(), (1, 0));
     assert!(
         rig.store
             .reader_state(Source::ClaudeCode)
@@ -801,7 +807,7 @@ fn a_full_buffer_commits_nothing_and_loses_nothing() {
             .unwrap(),
         Commit::Stored
     );
-    assert_eq!(rig.store.pending_counts().unwrap().0, 2);
+    assert_eq!(rig.store.pending_counts().unwrap().0, 3);
 }
 
 #[test]
@@ -1208,6 +1214,12 @@ fn a_switch_is_remembered_even_when_nothing_else_of_the_read_is_kept() {
     let state = rig.store.reader_state(Source::ClaudeCode).unwrap();
     let outcome = read(&rig.config(), &state, on_day("11:00:00"));
     drop(state);
+    // The first account's answer still waits, so nothing more fits.
+    let mut waiting = ReadOutcome::empty(Source::ClaudeCode, on_day("10:00:00"));
+    waiting.observations = vec![outcome.observations[0].clone()];
+    rig.store
+        .commit_read(&waiting, SpoolLimits::default())
+        .unwrap();
     let no_room = SpoolLimits { items: 0, bytes: 0 };
     assert_eq!(
         rig.store.commit_read(&outcome, no_room).unwrap(),
