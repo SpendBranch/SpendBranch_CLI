@@ -16,6 +16,9 @@ const LOGOUT: &str = "/api/cli/v1/logout";
 const STATUS: &str = "/api/cli/v1/status";
 /// Noted while `Slot::Next` may hold a key: with it absent, nobody has to look there.
 pub(super) const CHANGING_KEY: &str = "changing_key";
+/// Where the key was saved: a keychain that is not available later still holds it.
+const KEY_IN: &str = "key_in";
+const IN_KEYCHAIN: &str = "keychain";
 /// How long to wait for the server to say whether it has the new key.
 const PROBE_WAIT: Duration = Duration::from_secs(5);
 

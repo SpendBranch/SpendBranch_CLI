@@ -1,6 +1,7 @@
 //! The send side of `state.db`: what is waiting, and what one answer from the server changes.
 use super::{Result, Store};
 use rusqlite::{TransactionBehavior, params};
+use std::collections::BTreeSet;
 
 /// One buffered observation, as stored.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,8 +29,8 @@ pub struct Change {
     pub remove_coverage: Vec<i64>,
     /// Counts to add by code.
     pub rejected: Vec<(String, u64)>,
-    /// Drop every buffered observation of this (source, external session id).
-    pub discard_session: Option<(String, String)>,
+    /// Drop every buffered observation of these (source, external session id).
+    pub discard_sessions: BTreeSet<(String, String)>,
 }
 
 /// The `sync_state` key of the last answer to "what did the company authorize", reused for a
@@ -53,7 +54,7 @@ impl Store {
             "SELECT id, payload, queued_at FROM spool
              WHERE id <= ?1 AND json_extract(payload, '$.source') = ?2 ORDER BY id LIMIT ?3",
         )?;
-        // One query per source, merged by id: the list of sources is two names at most.
+        // One query per source, merged by id: the list of sources is short.
         for source in sources {
             let rows = q.query_map(params![up_to, source, limit as i64], |r| {
                 Ok(Queued {
@@ -101,6 +102,21 @@ impl Store {
         Ok(u64::try_from(n).unwrap_or(0))
     }
 
+    /// Whether all of these observations and coverage reports are still buffered.
+    pub fn holds(&self, items: &[i64], coverage: &[i64]) -> Result<bool> {
+        for (table, ids) in [("spool", items), ("pending_coverage", coverage)] {
+            let mut query = self
+                .conn
+                .prepare_cached(&format!("SELECT 1 FROM {table} WHERE id = ?1"))?;
+            for id in ids {
+                if !query.exists([id])? {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
     /// The highest id ever given in the buffer: the end of the queue as this run found it.
     /// Anything put back later gets a higher one.
     pub fn queue_end(&self) -> Result<i64> {
@@ -143,7 +159,7 @@ impl Store {
                 count.execute(params![code, *n as i64])?;
             }
         }
-        if let Some((source, session)) = &change.discard_session {
+        for (source, session) in &change.discard_sessions {
             tx.execute(
                 "DELETE FROM spool WHERE json_extract(payload, '$.source') = ?1
                    AND json_extract(payload, '$.externalSessionId') = ?2",

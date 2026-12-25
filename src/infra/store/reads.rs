@@ -174,6 +174,40 @@ impl Store {
         Ok(())
     }
 
+    /// Records the gap of a read the full buffer refused. While nothing of the source was read
+    /// in between, the gap already waiting grows instead of getting a neighbour.
+    pub fn add_full_gap(&mut self, gap: &CoverageReport, last_read: Option<Iso>) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let waiting: Vec<(i64, String)> = {
+            let mut query = tx.prepare_cached(
+                "SELECT id, payload FROM pending_coverage
+                 WHERE json_extract(payload, '$.source') = ?1
+                   AND json_extract(payload, '$.reason') = 'buffer_full'",
+            )?;
+            let rows = query.query_map([gap.source().name()], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut from = gap.from();
+        for (id, payload) in waiting {
+            let Ok(before) = serde_json::from_str::<CoverageReport>(&payload) else {
+                continue;
+            };
+            if last_read.is_none_or(|read| before.to() >= read) {
+                from = from.min(before.from());
+                tx.execute("DELETE FROM pending_coverage WHERE id = ?1", [id])?;
+            }
+        }
+        let whole = CoverageReport::new(gap.source(), from, gap.to(), gap.state());
+        tx.execute(
+            "INSERT INTO pending_coverage(payload) VALUES(?1)",
+            [serde_json::to_string(whole.as_ref().unwrap_or(gap))?],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Items waiting in the buffer and the coverage reports waiting to be sent.
     pub fn pending_counts(&self) -> Result<(u64, u64)> {
         let one = |sql: &str| -> Result<u64> {

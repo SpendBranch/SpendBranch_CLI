@@ -714,8 +714,21 @@ fn after_a_login_to_another_organization_the_relay_sends_nothing_until_it_is_sta
         .configure(|s| s.script.organization_id = Some("org_2".into()));
     assert_eq!(rig.run(&["login"]).code, 0);
 
-    assert_ne!(post_to(port, &token, &sample()).0, 200);
+    post_to(port, &token, &sample());
     assert_eq!(sent(), before, "nothing went to the other organization");
+    // Turned on for the new one, this relay is still the one started for the old one...
+    assert_eq!(rig.run(&["enable", "claude-code"]).code, 0);
+    assert_ne!(post_to(port, &token, &sample()).0, 200);
+    assert_eq!(sent(), before);
+    // ...and another only starts once the person points the agent at it again.
+    let out = rig.run(&["relay"]);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.text
+            .contains(spendbranch::cli::messages::RELAY_NEEDS_OTEL),
+        "{}",
+        out.text
+    );
 }
 
 #[test]

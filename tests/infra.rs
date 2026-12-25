@@ -687,7 +687,7 @@ fn the_size_of_the_buffer_is_kept_by_the_database_on_every_change() {
     assert_eq!(check().0, 3);
     store
         .apply(&Change {
-            discard_session: Some(("codex".into(), "s".into())),
+            discard_sessions: [("codex".into(), "s".into())].into(),
             ..Change::default()
         })
         .unwrap();
@@ -758,4 +758,32 @@ fn windows_gets_the_address_to_open_in_quotes_and_nothing_that_could_leave_them(
     ] {
         assert_eq!(browser::quoted(url), None, "{url:?}");
     }
+}
+
+#[test]
+fn a_repository_found_too_late_is_not_remembered() {
+    use spendbranch::contract::{Iso, Source};
+    use spendbranch::sources::folders::Rule;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let at = Iso::parse("2026-12-01T10:00:00Z").unwrap();
+    let found = [(7, Some("acme/portal".to_owned()))];
+    let kept = |store: &mut Store, version: i64| {
+        store
+            .remember_repositories(Source::Codex, version, &found, at)
+            .unwrap();
+        let kept = !store.repositories().unwrap().is_empty();
+        store.forget_repositories().unwrap();
+        kept
+    };
+    assert!(!kept(&mut store, 0), "not connected");
+    store.meta_set("device_id", "dev-1").unwrap();
+    assert!(kept(&mut store, 0));
+    store
+        .set_folder_rule(&Rule::default(), at.millis())
+        .unwrap();
+    assert!(!kept(&mut store, 0), "the filter changed meanwhile");
+    let version = store.folder_filter().unwrap().version();
+    store.pause_source(Source::Codex).unwrap();
+    assert!(!kept(&mut store, version), "turned off meanwhile");
 }

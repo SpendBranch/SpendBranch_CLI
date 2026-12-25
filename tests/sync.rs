@@ -1419,3 +1419,166 @@ fn on_a_terminal_the_wait_before_another_try_counts_down() {
     // The wait is slept in ticks, and adds up to one wait off a terminal (at most 8 s).
     assert!(out.sleeps.iter().all(|s| *s == 0) && !out.sleeps.is_empty());
 }
+
+fn sizes(rig: &Rig) -> Vec<(usize, usize)> {
+    let s = rig.server.state.lock().unwrap();
+    s.batches.iter().map(|b| (b.0, b.1)).collect()
+}
+
+fn fail(rig: &Rig, answers: Vec<(u16, &str, Option<u64>)>) {
+    rig.server.configure(|s| {
+        s.ingest.fail_next = answers
+            .into_iter()
+            .map(|(status, code, retry)| (status, code.to_owned(), retry))
+            .collect();
+    });
+}
+
+#[test]
+fn what_is_turned_off_while_a_failed_batch_waits_is_not_sent_again() {
+    let rig = Rig::ready();
+    let mut items = events(2);
+    items.push(observation("claude_code", "s2", "a1", &at_now()));
+    rig.buffer(now_ms(), items);
+    fail(&rig, vec![(503, "UNAVAILABLE", None)]);
+    *rig.meanwhile.borrow_mut() = Some(Box::new(|dir| {
+        spendbranch::infra::store::Store::open(dir)
+            .unwrap()
+            .pause_source(spendbranch::contract::Source::Codex)
+            .unwrap();
+    }));
+    let out = rig.run(&["sync"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    let s = rig.server.state.lock().unwrap();
+    let sent: Vec<_> = s.stored.iter().map(|o| o["source"].clone()).collect();
+    assert_eq!(sent, ["claude_code"]);
+}
+
+#[test]
+fn a_logout_while_a_failed_batch_waits_ends_the_run() {
+    let rig = Rig::ready();
+    rig.buffer(now_ms(), events(2));
+    fail(&rig, vec![(503, "UNAVAILABLE", None)]);
+    *rig.meanwhile.borrow_mut() = Some(Box::new(|dir| {
+        spendbranch::infra::store::Store::open(dir)
+            .unwrap()
+            .meta_delete("device_id")
+            .unwrap();
+    }));
+    let out = rig.run(&["sync"]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(out.text.contains(messages::NOT_CONNECTED), "{}", out.text);
+    assert!(rig.server.state.lock().unwrap().stored.is_empty());
+}
+
+#[test]
+fn coverage_the_server_keeps_failing_on_does_not_hold_the_events() {
+    let rig = Rig::ready();
+    let db = rusqlite::Connection::open(rig.dir.path().join("state.db")).unwrap();
+    let (from, to) = ("2026-11-10T10:00:00.000Z", "2026-11-10T11:00:00.000Z");
+    coverage(&db, "codex", from, to, "observed", None);
+    rig.buffer(now_ms(), events(3));
+    rig.server.configure(|s| s.ingest.fail_coverage = true);
+    sync_until(&rig, |r| r.buffered() == 0);
+    assert_eq!(sizes(&rig), [(3, 0)], "the events, whole and alone");
+    assert_eq!(rig.store().pending_counts().unwrap().1, 1, "kept for later");
+    rig.server.configure(|s| s.ingest.fail_coverage = false);
+    sync_until(&rig, |r| r.store().pending_counts().unwrap() == (0, 0));
+    assert_eq!(rig.server.state.lock().unwrap().stored_coverage.len(), 1);
+}
+
+#[test]
+fn every_session_of_another_member_in_a_batch_leaves_the_buffer() {
+    let rig = Rig::ready();
+    let mut items = vec![
+        observation("codex", "theirs", "t1", &at_now()),
+        observation("codex", "another", "h1", &at_now()),
+    ];
+    items.extend((0..498).map(|i| observation("codex", "mine", &format!("m{i}"), &at_now())));
+    items.push(observation("codex", "theirs", "t2", &at_now()));
+    items.push(observation("codex", "another", "h2", &at_now()));
+    rig.buffer(now_ms(), items);
+    rig.server.configure(|s| {
+        for event in ["t1", "h1"] {
+            s.ingest.reject.insert(event.into(), "SESSION_OWNED".into());
+        }
+    });
+    assert_eq!(rig.run(&["sync"]).code, 1);
+    assert_eq!(rig.buffered(), 0);
+}
+
+#[test]
+fn a_server_that_refuses_everything_does_not_empty_the_buffer() {
+    let rig = Rig::ready();
+    rig.buffer(now_ms(), events(40));
+    rig.server.configure(|s| {
+        for e in events(40) {
+            let event = e.external_event_id.as_str().to_owned();
+            let refusal = (400, "VALIDATION_FAILED".to_owned());
+            s.ingest.refuse_batch.insert(event, refusal);
+        }
+    });
+    let dropped = |rig: &Rig| 40 - rig.buffered();
+    let out = rig.run(&["sync"]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert_eq!(dropped(&rig), 10);
+    // Nor the next runs, while nothing gets through.
+    assert_eq!(rig.run(&["sync"]).code, 1);
+    assert_eq!(rig.run(&["sync"]).code, 1);
+    assert_eq!(dropped(&rig), 10);
+    // The server is well again: everything left goes.
+    rig.server.configure(|s| s.ingest.refuse_batch.clear());
+    let out = rig.run(&["sync"]);
+    assert_eq!((out.code, rig.buffered()), (0, 0), "{}", out.text);
+    assert_eq!(rig.server.state.lock().unwrap().stored.len(), 30);
+}
+
+#[test]
+fn the_pause_the_server_asks_for_is_obeyed_on_the_last_try_too() {
+    let rig = Rig::ready();
+    rig.buffer(now_ms(), events(4));
+    fail(
+        &rig,
+        vec![
+            (503, "UNAVAILABLE", None),
+            (503, "UNAVAILABLE", None),
+            (503, "UNAVAILABLE", Some(600)),
+        ],
+    );
+    let out = rig.run(&["sync"]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(sizes(&rig).is_empty(), "nothing goes before the pause ends");
+    assert!(rig.sync_state("nextAttemptAt").is_some());
+    rig.store().sync_delete(&["nextAttemptAt"]).unwrap();
+    assert_eq!(rig.run(&["sync"]).code, 0);
+    assert_eq!(sizes(&rig), [(2, 0), (2, 0)], "and the batch is halved");
+}
+
+#[test]
+fn a_buffer_that_stays_full_leaves_one_gap_and_not_one_for_each_run() {
+    use spendbranch::contract::Source;
+    use spendbranch::sync::full_gap;
+    let rig = Rig::ready();
+    let started = now_ms();
+    let at = |h: i64| Iso::from_millis(started + h * HOUR).unwrap();
+    let mut store = rig.store();
+    // Never read before, and then since the same last read: the hours are told once.
+    for last in [None, Some(at(-9))] {
+        for run in [-6, -4, -2] {
+            let gap = full_gap(Source::Codex, last, at(run));
+            store.add_full_gap(&gap, last).unwrap();
+        }
+    }
+    let other = full_gap(Source::ClaudeCode, None, at(-3));
+    store.add_full_gap(&other, None).unwrap();
+    let gaps = store.queued_coverage(&["codex"], 10).unwrap();
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    let gap: serde_json::Value = serde_json::from_str(&gaps[0].1).unwrap();
+    assert_eq!(gap["from"], json!(at(-9).to_string()));
+    assert_eq!(gap["to"], json!(at(-2).to_string()));
+    assert_eq!(store.pending_counts().unwrap().1, 2);
+    // One from before a read that went through is another gap.
+    let later = full_gap(Source::Codex, Some(at(-1)), at(0));
+    store.add_full_gap(&later, Some(at(-1))).unwrap();
+    assert_eq!(store.queued_coverage(&["codex"], 10).unwrap().len(), 2);
+}

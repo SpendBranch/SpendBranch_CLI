@@ -191,11 +191,24 @@ fn a_leftover_temporary_file_does_not_leak_into_a_newer_key() {
 fn a_key_file_that_is_already_there_wins_over_the_keychain() {
     let dir = tempfile::tempdir().unwrap();
     KeyFiles::new(dir.path())
-        .save(Slot::Pending, &key(5))
+        .save(Slot::Active, &key(5))
         .unwrap();
     let store = keys::open(dir.path(), "inst-1", Some(dir.path()));
     assert_eq!(store.backend(), Backend::File);
-    assert!(same(&store.load(Slot::Pending).unwrap(), &key(5)));
+    assert!(same(&store.load(Slot::Active).unwrap(), &key(5)));
+}
+
+#[test]
+fn the_key_of_a_login_that_never_ended_is_no_reason_to_leave_the_keychain() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = KeyFiles::new(dir.path());
+    files.save(Slot::Pending, &key(5)).unwrap();
+    assert!(!files.in_use());
+    for slot in [Slot::Active, Slot::Next] {
+        files.save(slot, &key(5)).unwrap();
+        assert!(files.in_use(), "{slot:?}");
+        files.delete(slot).unwrap();
+    }
 }
 
 #[test]

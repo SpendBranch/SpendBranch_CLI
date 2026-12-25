@@ -291,7 +291,10 @@ fn each_answer_is_applied_by_its_own_rule() {
         !a.rejected.contains_key("CLOCK_SKEW"),
         "an item put back is not a refusal"
     );
-    assert_eq!(a.session_owned, Some(("codex".into(), "s".into())));
+    assert_eq!(
+        Vec::from_iter(a.sessions_owned),
+        [("codex".into(), "s".into())]
+    );
 }
 
 #[test]

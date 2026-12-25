@@ -101,12 +101,13 @@ fn disconnect(ctx: &mut Ctx) -> Result<(Mark, String)> {
     let done = account::disconnect(ctx, &mut |ctx, request| {
         spinning(ctx, "Disconnect", m::UNINSTALL_REVOKING, request)
     })?;
-    let Disconnected::Done { revoked, kept } = done else {
-        return Ok((Mark::Ok, m::UNINSTALL_NOT_CONNECTED.into()));
-    };
+    let (Disconnected::Done { kept, .. } | Disconnected::NotConnected { kept }) = &done;
     if let Some(why) = kept.first() {
         return Ok((Mark::Warn, m::uninstall_key_kept(why)));
     }
+    let Disconnected::Done { revoked, .. } = done else {
+        return Ok((Mark::Ok, m::UNINSTALL_NOT_CONNECTED.into()));
+    };
     Ok(match revoked {
         Revoked::Yes => (Mark::Ok, m::UNINSTALL_REVOKED.into()),
         Revoked::Already => (Mark::Ok, m::UNINSTALL_ALREADY_REVOKED.into()),

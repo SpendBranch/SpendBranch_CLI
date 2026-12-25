@@ -131,6 +131,8 @@ pub struct Ingest {
     /// Refuse the whole batch with (status, code) whenever it holds an observation with this
     /// `externalEventId`: one bad item fails every batch it is in.
     pub refuse_batch: HashMap<String, (u16, String)>,
+    /// Answers 503 to every batch that carries coverage.
+    pub fail_coverage: bool,
 }
 
 /// What the person does in the browser, and when the server says so.
@@ -813,6 +815,9 @@ fn ingest(s: &mut State, req: &Seen, device: &str) -> Reply {
     });
     if let Some((status, code)) = marked {
         return error(status, &code);
+    }
+    if s.ingest.fail_coverage && !coverage.is_empty() {
+        return error(503, "UNAVAILABLE");
     }
     s.batches
         .push((observations.len(), coverage.len(), req.body.len()));

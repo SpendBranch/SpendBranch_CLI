@@ -301,6 +301,7 @@ pub const LOGOUT_ALREADY_REVOKED: &str =
 pub const LOGOUT_NOT_REVOKED: &str =
     "The device could not be revoked on the server. Revoke it in \"My devices\" on the web.";
 pub const LOGOUT_LOCAL_DELETED: &str = "Local credentials deleted.";
+pub const KEY_LEFT_IN_KEYCHAIN: &str = "the key is in the system keychain, which is not available now. Run `spendbranch logout` again when it is";
 pub const DISABLED: &str = "Collection turned off. What was waiting to upload was discarded; turning it on again starts from that moment.";
 pub const RELAY_FILTERED: &str =
     "a folder filter is set and OpenTelemetry does not say the folder (`spendbranch projects`)";

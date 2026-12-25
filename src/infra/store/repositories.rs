@@ -1,8 +1,8 @@
 //! The repository of the folders sessions were made in, kept by a hash of the folder for when it
 //! is gone.
-use super::{Result, SEEN_KEEP_MS, Store};
-use crate::contract::Iso;
-use rusqlite::{Connection, params};
+use super::{Result, SEEN_KEEP_MS, Store, account::paused, filter};
+use crate::contract::{Iso, Source};
+use rusqlite::{Connection, TransactionBehavior, params};
 use std::collections::HashMap;
 
 /// Remembers what git said at `at`, and forgets the folders that have no repository any more and
@@ -43,8 +43,26 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn remember_repositories(&self, found: &[(u64, Option<String>)], at: Iso) -> Result<()> {
-        write(&self.conn, found, at)
+    /// Outside a read of `source`, under this version of the folder filter. Nothing is kept when
+    /// git took so long that the device was disconnected, the source paused or the filter changed.
+    pub fn remember_repositories(
+        &mut self,
+        source: Source,
+        filter_version: i64,
+        found: &[(u64, Option<String>)],
+        at: Iso,
+    ) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let connected = tx
+            .prepare("SELECT 1 FROM meta WHERE key = 'device_id'")?
+            .exists([])?;
+        if connected && !paused(&tx, source.name())? && filter::version(&tx)? == filter_version {
+            write(&tx, found, at)?;
+            tx.commit()?;
+        }
+        Ok(())
     }
 
     /// For a computer that stops collecting: nothing would let the old ones expire.

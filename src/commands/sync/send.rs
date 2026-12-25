@@ -12,7 +12,7 @@ use crate::infra::{
     store::{Change, LAST_GRANTS, Queued, Store},
 };
 use crate::sync::{self as rules, Failed, Narrow, TRIES_PER_RUN, Unpacked};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 /// A call to the server, tried again while the trouble looks passing. `Err(Final)` is what is
 /// left when it is not.
@@ -23,11 +23,14 @@ enum Final {
     Deferred,
     /// The server keeps failing (5xx) on this batch: it is narrowed instead of waited for.
     Narrow(ApiFailure),
+    /// What was to be sent changed during a wait: it is not sent again.
+    Changed,
 }
 
 /// `strike` is told of each server error (5xx) and says whether the batch should be narrowed
 /// now instead of waited for. On a terminal a spinner turns while the call goes (`what`), and
-/// counts down a wait before the next try. `bar` (empty for none) goes before `what`.
+/// counts down a wait before the next try. `bar` (empty for none) goes before `what`. After a
+/// wait, `still` says whether the same call may be made again.
 fn with_retries<T: Send>(
     ctx: &mut Ctx,
     store: &Store,
@@ -35,6 +38,7 @@ fn with_retries<T: Send>(
     what: &str,
     call: &(dyn Fn() -> std::result::Result<T, ApiFailure> + Sync),
     strike: &mut dyn FnMut(&ApiFailure) -> Result<bool>,
+    still: &dyn Fn(&Store) -> Result<bool>,
 ) -> Result<std::result::Result<T, Final>> {
     let mut tries = 0;
     loop {
@@ -55,29 +59,43 @@ fn with_retries<T: Send>(
                     .saturating_add(1);
                 store.sync_set("failures", &failures.to_string())?;
                 if f.status >= 500 && strike(&f)? {
+                    // A smaller batch needs no backoff, but the pause the server asked for holds.
+                    let asked = Duration::from_secs(f.retry_after_secs.unwrap_or(0));
+                    if asked > rules::MAX_SLEEP {
+                        put_off(ctx, store, &f, asked)?;
+                    } else if !asked.is_zero() {
+                        pause(ctx, "Upload", "trying again", asked)?;
+                    }
                     return Ok(Err(Final::Narrow(f)));
                 }
                 let wait = rules::wait_after(failures, &f, random());
                 if wait <= rules::MAX_SLEEP && tries < TRIES_PER_RUN {
                     pause(ctx, "Upload", "trying again", wait)?;
+                    if !still(store)? {
+                        return Ok(Err(Final::Changed));
+                    }
                     continue;
                 }
-                let next = Iso::from_millis(ms() + wait.as_millis() as i64).unwrap_or(Iso::EPOCH);
-                store.sync_set("nextAttemptAt", &next.to_string())?;
-                let (waiting, _) = store.pending_counts()?;
-                say(
-                    ctx,
-                    &format!(
-                        "{} {waiting} items remain buffered for the next upload.",
-                        m::failure_text(&f, ms())
-                    ),
-                    1,
-                )?;
+                put_off(ctx, store, &f, wait)?;
                 return Ok(Err(Final::Deferred));
             }
             Err(f) => return Ok(Err(Final::Failure(f))),
         }
     }
+}
+
+/// Saves when the next try may be, and says so.
+fn put_off(ctx: &mut Ctx, store: &Store, f: &ApiFailure, wait: Duration) -> Result<()> {
+    let next = Iso::from_millis(ms() + wait.as_millis() as i64).unwrap_or(Iso::EPOCH);
+    store.sync_set("nextAttemptAt", &next.to_string())?;
+    let (waiting, _) = store.pending_counts()?;
+    let why = m::failure_text(f, ms());
+    say(
+        ctx,
+        &format!("{why} {waiting} items remain buffered for the next upload."),
+        1,
+    )?;
+    Ok(())
 }
 
 /// The run stops here, the buffer stays, and the reason is kept for `status`.
@@ -97,6 +115,8 @@ struct Granted {
     /// Asked in this run. A reused answer never removes anything: what it would remove is
     /// asked again first.
     fresh: bool,
+    /// The coverage stays for the next run: the server takes none of it now.
+    hold_coverage: bool,
 }
 
 /// Nothing outside it leaves the machine; what a source not granted holds stays in the buffer.
@@ -106,6 +126,7 @@ fn granted(store: &Store, answer: &Answer, fresh: bool, tally: &mut Tally) -> Re
         window: BTreeMap::new(),
         active: Vec::new(),
         fresh,
+        hold_coverage: false,
     };
     tally.held.clear();
     tally.outdated.clear();
@@ -146,9 +167,10 @@ fn ask(
         "asking what the company authorizes",
         &|| status_of(c),
         &mut |_| Ok(false),
+        &|_| Ok(true),
     )? {
         Ok(v) => v,
-        Err(Final::Deferred) => return Ok(Err(Some(1))),
+        Err(Final::Deferred | Final::Changed) => return Ok(Err(Some(1))),
         Err(Final::Failure(f) | Final::Narrow(f)) => return Ok(Err(stop(ctx, store, &f)?)),
     };
     let answer = heard(store, &view)?;
@@ -234,9 +256,12 @@ fn next_batch(
     let rows = store.queued(&granted.active, end, max_items)?;
     let (mut items, invalid) =
         rules::parse_items(rows.into_iter().map(|q| (q.id, q.payload, q.queued_at)));
-    let (reports, bad_coverage) = rules::parse_coverage(
-        store.queued_coverage(&granted.active, crate::contract::MAX_BATCH_COVERAGE)?,
-    );
+    let most = match granted.hold_coverage {
+        true => 0,
+        false => crate::contract::MAX_BATCH_COVERAGE,
+    };
+    let (reports, bad_coverage) =
+        rules::parse_coverage(store.queued_coverage(&granted.active, most)?);
     let mut local = Change {
         remove_items: invalid.clone(),
         remove_coverage: bad_coverage,
@@ -322,10 +347,14 @@ enum Flow {
     Stop(Option<i32>),
 }
 
+/// How many batches of one, in a row, the server refused and were dropped (`sync_state`).
+const REFUSED: &str = "refusedInARow";
+
 fn refused(
     ctx: &mut Ctx,
     store: &mut Store,
     tally: &mut Tally,
+    run: &mut Run,
     f: &ApiFailure,
     sent: Sent,
     max_items: &mut usize,
@@ -338,10 +367,31 @@ fn refused(
         _ => return Ok(Flow::Stop(stop(ctx, store, f)?)),
     };
     let full = crate::contract::MAX_BATCH_OBSERVATIONS;
+    let in_a_row = store
+        .sync_get(REFUSED)?
+        .and_then(|n| n.parse::<u32>().ok())
+        .unwrap_or(0);
+    // So many in a row, with nothing taken: it is not about what is sent, and nothing more is
+    // dropped until something goes through.
+    let everything = in_a_row >= rules::REFUSALS_TO_STOP;
+    let count = |store: &Store| store.sync_set(REFUSED, &(in_a_row + 1).to_string());
     match rules::narrow(sent.items.len(), sent.coverage.len()) {
         Narrow::CoverageAlone => *max_items = 0,
         Narrow::Halve(n) => *max_items = n,
+        Narrow::DropItem if everything => {
+            // To the end of the queue: the next run finds out with another one.
+            store.apply(&Change {
+                requeue: vec![queued(&sent.items[0])],
+                ..Change::default()
+            })?;
+            return Ok(Flow::Stop(stop(ctx, store, f)?));
+        }
+        Narrow::DropCoverage if everything => {
+            run.granted.hold_coverage = true;
+            *max_items = full;
+        }
         Narrow::DropItem => {
+            count(store)?;
             tally.add(code, 1);
             store.apply(&Change {
                 remove_items: vec![sent.items[0].id],
@@ -355,6 +405,7 @@ fn refused(
         }
         // Coverage alone the server refuses: it goes, or every run would fail on it again.
         Narrow::DropCoverage => {
+            count(store)?;
             store.apply(&Change {
                 remove_coverage: sent.coverage,
                 ..Change::default()
@@ -376,11 +427,15 @@ const STUCK: &str = "stuckItems";
 fn server_failing(
     store: &mut Store,
     tally: &mut Tally,
+    run: &mut Run,
     f: &ApiFailure,
     sent: Sent,
 ) -> Result<Pass> {
     let Some(head) = sent.items.first() else {
-        return Ok(Pass::Done(Some(1)));
+        // The coverage alone: it waits for another run, and the observations go without it.
+        run.granted.hold_coverage = true;
+        store.sync_delete(&[STRIKES])?;
+        return Ok(Pass::Next);
     };
     let narrowed = |size| rules::Strikes {
         head: head.id,
@@ -392,11 +447,7 @@ fn server_failing(
         Narrow::Halve(n) => store.sync_set(STRIKES, &narrowed(n).text())?,
         Narrow::DropItem | Narrow::DropCoverage => {
             store.apply(&Change {
-                requeue: vec![Queued {
-                    id: head.id,
-                    payload: head.payload.clone(),
-                    queued_at: head.queued_at,
-                }],
+                requeue: vec![queued(head)],
                 ..Change::default()
             })?;
             let code = if crate::api::is_plain_code(&f.code) {
@@ -415,6 +466,14 @@ fn server_failing(
     Ok(Pass::Next)
 }
 
+fn queued(item: &rules::Item) -> Queued {
+    Queued {
+        id: item.id,
+        payload: item.payload.clone(),
+        queued_at: item.queued_at,
+    }
+}
+
 /// Applies the server's answer to the buffer and to the numbers of the run, in one transaction.
 fn record(
     store: &mut Store,
@@ -426,11 +485,7 @@ fn record(
         .items
         .iter()
         .filter(|i| applied.requeue.contains(&i.id))
-        .map(|i| Queued {
-            id: i.id,
-            payload: i.payload.clone(),
-            queued_at: i.queued_at,
-        })
+        .map(queued)
         .collect();
     store.apply(&Change {
         remove_items: applied.delete.clone(),
@@ -441,14 +496,14 @@ fn record(
             .iter()
             .map(|(c, n)| (c.clone(), *n))
             .collect(),
-        discard_session: applied.session_owned.clone(),
+        discard_sessions: applied.sessions_owned.clone(),
     })?;
     for (code, n) in &applied.rejected {
         tally.add(code, *n);
     }
     tally.accepted += applied.accepted;
     tally.sent_any = true;
-    store.sync_delete(&["failures", "nextAttemptAt", "lastError", STRIKES])?;
+    store.sync_delete(&["failures", "nextAttemptAt", "lastError", STRIKES, REFUSED])?;
     let stuck = store.sync_get(STUCK)?;
     if stuck.is_some() {
         match rules::stuck_remove(stuck.as_deref(), sent.items.iter().map(rules::item_key)) {
@@ -610,11 +665,7 @@ fn pass(
             .map(|(id, _)| *id)
             .collect(),
     };
-    let head = next
-        .items
-        .first()
-        .map(|i| i.id)
-        .filter(|_| packed.items > 0);
+    let head = next.items.first().map(|i| i.id);
     tally.batches += 1;
     let what = match tally.batches {
         1 => "sending".to_owned(),
@@ -637,7 +688,7 @@ fn pass(
                 .post_json_gzip::<IngestResults>(INGEST, &packed.json, Some(&run.signer))
         },
         &mut |_| {
-            // Only a batch with observations can be narrowed.
+            // Coverage with no observation behind it holds nothing back: it only waits.
             let Some(head) = head else { return Ok(false) };
             let previous = store
                 .sync_get(STRIKES)?
@@ -646,16 +697,29 @@ fn pass(
             store.sync_set(STRIKES, &now.text())?;
             Ok(now.count >= rules::SERVER_ERRORS_TO_NARROW)
         },
+        &|store| same_batch(store, run.connection, &sent()),
     )?;
     let raw = match answer {
         Ok(raw) => raw,
         Err(Final::Deferred) => return Ok(Pass::Done(Some(1))),
-        Err(Final::Narrow(f)) => return server_failing(store, tally, &f, sent()),
-        Err(Final::Failure(f)) => {
-            return Ok(match refused(ctx, store, tally, &f, sent(), max_items)? {
-                Flow::Again => Pass::Next,
-                Flow::Stop(code) => Pass::Done(code),
+        Err(Final::Narrow(f)) => {
+            let pass = server_failing(store, tally, run, &f, sent())?;
+            return Ok(match waiting_until(store)? {
+                Some(_) => Pass::Done(Some(1)),
+                None => pass,
             });
+        }
+        Err(Final::Changed) if store.is_connected()? => return Ok(Pass::Next),
+        Err(Final::Changed) => {
+            return Ok(Pass::Done(say(ctx, m::NOT_CONNECTED, 1).map(Some)?));
+        }
+        Err(Final::Failure(f)) => {
+            return Ok(
+                match refused(ctx, store, tally, run, &f, sent(), max_items)? {
+                    Flow::Again => Pass::Next,
+                    Flow::Stop(code) => Pass::Done(code),
+                },
+            );
         }
     };
     let Some(outcomes) = raw.checked(packed.items) else {
@@ -678,7 +742,7 @@ fn pass(
     // Whatever was cut down to get this batch through (the coverage alone, a half after a
     // refusal) was about this batch: the next one starts full again.
     *max_items = crate::contract::MAX_BATCH_OBSERVATIONS;
-    if applied.session_owned.is_some() {
+    if !applied.sessions_owned.is_empty() {
         // A session that is not this member's: its buffer is gone, and the run stops here.
         summary(ctx, tally)?;
         return Ok(Pass::Done(say(ctx, m::SESSION_OWNED_STOP, 1).map(Some)?));
@@ -689,11 +753,24 @@ fn pass(
     Ok(Pass::Next)
 }
 
+/// Whether the batch may still go: this device is the one connected, and nothing of it was taken
+/// out of the buffer (an agent turned off, a folder left out).
+fn same_batch(store: &Store, c: &Connection, sent: &Sent) -> Result<bool> {
+    let ids: Vec<i64> = sent.items.iter().map(|i| i.id).collect();
+    Ok(
+        store.meta_get("device_id")?.as_deref() == Some(c.device.as_str())
+            && store.holds(&ids, &sent.coverage)?,
+    )
+}
+
 /// The reused answer is out of date: ask the server, and go on with what it says.
 fn refresh(ctx: &mut Ctx, store: &Store, tally: &mut Tally, run: &mut Run) -> Result<Pass> {
     Ok(match ask(ctx, store, run.connection, tally)? {
         Ok(granted) => {
-            run.granted = granted;
+            run.granted = Granted {
+                hold_coverage: run.granted.hold_coverage,
+                ..granted
+            };
             Pass::Next
         }
         Err(code) => Pass::Done(code),

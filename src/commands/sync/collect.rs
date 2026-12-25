@@ -91,7 +91,7 @@ pub(super) fn collect(
                 // time it covers is a gap, not zero spending.
                 let last = facts.last_read_at.as_deref().and_then(Iso::parse);
                 let gap = rules::full_gap(source, last, at);
-                store.add_pending_coverage(&[gap])?;
+                store.add_full_gap(&gap, last)?;
                 writeln!(
                     ctx.out,
                     "{}: the local buffer is full; reading resumes when it has room.",

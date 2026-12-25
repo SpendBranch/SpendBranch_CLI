@@ -1052,3 +1052,78 @@ fn on_windows_logout_with_a_key_outside_the_profile_skips_the_revoke_and_clears_
     assert!(!rig.store().is_connected().unwrap());
     assert!(!rig.key_file(Slot::Active), "logout deletes the local key");
 }
+
+#[test]
+fn turned_on_for_another_organization_an_agent_starts_from_that_moment() {
+    let rig = Rig::new();
+    authorize(&rig);
+    rig.run(&["login"]);
+    rig.run(&["enable", "codex"]);
+    rig.server
+        .configure(|s| s.script.organization_id = Some("org_2".into()));
+    rig.run(&["login"]);
+    let before = rig::now_ms();
+    assert_eq!(rig.run(&["enable", "codex"]).code, 0);
+    let store = rig.store();
+    let from = store.reader_state(Source::Codex).unwrap().skip_before;
+    assert!(
+        from.is_some_and(|at| at.millis() >= before),
+        "what was done for the one before is not for this one: {from:?}"
+    );
+}
+
+#[test]
+fn a_logout_takes_the_relay_endpoint_and_every_copy_of_the_key_with_it() {
+    let rig = Rig::new();
+    authorize(&rig);
+    rig.run(&["login"]);
+    assert_eq!(rig.run(&["otel", "claude-code"]).code, 0);
+    let file = |name: &str| rig.dir.path().join(name);
+    assert!(file("otel-claude_code.env").exists());
+    // What a login that was killed leaves behind.
+    let left = ["device.key.pending", "device.key.active.77.tmp"];
+    for name in left {
+        std::fs::write(file(name), "x").unwrap();
+    }
+    let out = rig.run(&["logout"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(out.text.contains(messages::LOGOUT_LOCAL_DELETED));
+    for key in ["relay_token", "relay_port"] {
+        assert_eq!(rig.store().meta_get(key).unwrap(), None, "{key}");
+    }
+    assert!(!file("otel-claude_code.env").exists());
+    assert!(left.iter().all(|name| !file(name).exists()));
+    // Also when there is no connection any more.
+    std::fs::write(file(left[0]), "x").unwrap();
+    assert!(
+        rig.run(&["logout"])
+            .text
+            .contains(messages::ALREADY_DISCONNECTED)
+    );
+    assert!(!file(left[0]).exists());
+}
+
+#[test]
+fn a_key_in_a_keychain_that_cannot_be_opened_is_not_said_to_be_deleted() {
+    let rig = Rig::new();
+    rig.run(&["login"]);
+    // The login was made with a keychain; now there is none, and the file is used instead.
+    rig.store().meta_set("key_in", "keychain").unwrap();
+    for _ in 0..2 {
+        let out = rig.run(&["logout"]);
+        assert!(
+            out.text.contains(messages::KEY_LEFT_IN_KEYCHAIN),
+            "{}",
+            out.text
+        );
+        assert!(!out.text.contains(messages::LOGOUT_LOCAL_DELETED));
+    }
+}
+
+#[test]
+fn a_server_the_person_said_no_to_is_not_the_next_default() {
+    let rig = Rig::new();
+    let out = rig.run_with(&["login"], "n\n", false, &[]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert_eq!(rig.store().meta_get("last_server").unwrap(), None);
+}

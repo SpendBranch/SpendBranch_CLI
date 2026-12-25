@@ -42,12 +42,11 @@ fn remember(ctx: &Ctx, source: Source, cwd: &str, at: Iso) -> Result<()> {
     if !Store::exists(&dir) {
         return Ok(());
     }
-    let store = Store::open_waiting(&dir, DATABASE_WAIT)?;
+    let mut store = Store::open_waiting(&dir, DATABASE_WAIT)?;
+    let filter = store.folder_filter()?;
     if !store.is_connected()?
         || !store.source_enabled(source)?
-        || !store
-            .folder_filter()?
-            .takes(Some(&folder_on_disk(cwd)), at.millis())
+        || !filter.takes(Some(&folder_on_disk(cwd)), at.millis())
     {
         return Ok(());
     }
@@ -60,7 +59,7 @@ fn remember(ctx: &Ctx, source: Source, cwd: &str, at: Iso) -> Result<()> {
         .iter()
         .any(|(hash, now)| known.get(hash) != now.as_ref())
     {
-        store.remember_repositories(&git.found, at)?;
+        store.remember_repositories(source, filter.version(), &git.found, at)?;
     }
     Ok(())
 }

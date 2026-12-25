@@ -169,10 +169,15 @@ fn utf16(bytes: &[u8]) -> String {
     String::from_utf16(&units[1..]).unwrap()
 }
 
+/// Something done to the data folder.
+pub type Change = Box<dyn FnOnce(&Path)>;
+
 pub struct Rig {
     pub dir: tempfile::TempDir,
     pub server: FakeServer,
     pub system: FakeSystem,
+    /// What happens on the machine while the command waits, once.
+    pub meanwhile: RefCell<Option<Change>>,
 }
 
 impl Rig {
@@ -183,6 +188,7 @@ impl Rig {
             dir: tempfile::tempdir().unwrap(),
             server,
             system: FakeSystem::new(),
+            meanwhile: RefCell::default(),
         }
     }
 
@@ -225,7 +231,12 @@ impl Rig {
             &mut Io {
                 out: &mut out,
                 input: &mut keyboard,
-                sleep: &|d| sleeps.borrow_mut().push(d.as_secs()),
+                sleep: &|d| {
+                    sleeps.borrow_mut().push(d.as_secs());
+                    if let Some(change) = self.meanwhile.borrow_mut().take() {
+                        change(self.dir.path());
+                    }
+                },
                 open_url: &|u| opened.borrow_mut().push(u.to_owned()),
                 interactive: tty,
                 columns: None,

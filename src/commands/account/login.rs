@@ -1,9 +1,10 @@
 //! `login`: pair this device with the person's organization.
-use super::super::{Ctx, Result, captured, confirm_typed, redraw, say, wipe};
+use super::super::{Ctx, Result, captured, confirm_typed, otel, redraw, say, wipe};
 use super::renew::forget_next;
 use super::status::local_status;
 use super::{
-    Account, Connection, Loaded, failure, fetch_status, load, now, open, raw_status, revoke,
+    Account, Connection, IN_KEYCHAIN, KEY_IN, Loaded, failure, fetch_status, load, now, open,
+    raw_status, revoke,
 };
 use crate::api::{
     ApiFailure, PairingStarted, PollOutcome, PollToken, Polled, ServerUrl, StartPairing,
@@ -115,6 +116,7 @@ fn connect(
     let view = raw.and_then(crate::api::CliStatus::checked);
     if !confirmed(ctx, &approval.organization_name, member.as_deref())? {
         let _ = revoke(&new); // the server already made the device: take it back
+        account.store.meta_delete(LAST_SERVER)?; // nor is this address the next default
         return say(ctx, m::LOGIN_CANCELLED, 1);
     }
     // Saving changes the database the `sync` works on: wait for it to finish.
@@ -125,6 +127,7 @@ fn connect(
     if leave_previous(ctx, account, &approval, server)? {
         account.store.discard_buffer()?;
         account.store.disable_all_sources()?;
+        otel::forget(account)?;
         say(ctx, m::BUFFER_DISCARDED, 0)?;
         if show {
             say(ctx, m::ENABLE_AGAIN, 0)?;
@@ -201,8 +204,13 @@ fn save(
 ) -> Result<()> {
     // Of the device before.
     forget_next(account)?;
-    account.keys.save(Slot::Active, key)?;
     let store = &account.store;
+    let place = match account.keys.backend() {
+        Backend::Keychain => IN_KEYCHAIN,
+        Backend::File => "file",
+    };
+    store.meta_set(KEY_IN, place)?;
+    account.keys.save(Slot::Active, key)?;
     // Before the device: a relay that is running must never see the new one under the old name.
     store.meta_set("org_id", &approval.organization_id)?;
     store.meta_set("server", &server.base())?;

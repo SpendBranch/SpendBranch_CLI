@@ -48,9 +48,10 @@ impl Store {
         paused(&self.conn, source.name())
     }
 
+    /// Every source goes off as if paused: turned on again, each starts from that moment.
     pub fn disable_all_sources(&self) -> Result<()> {
         self.conn
-            .execute("UPDATE source SET enabled_since = NULL", [])?;
+            .execute("UPDATE source SET enabled_since = NULL, paused = 1", [])?;
         Ok(())
     }
 

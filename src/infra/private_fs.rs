@@ -127,6 +127,14 @@ pub fn open(path: &Path, append: bool) -> io::Result<File> {
     Ok(file)
 }
 
+/// Deletes the file; one that is not there is fine.
+pub fn remove(path: &Path) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 /// Replaces the content of an owner-only file.
 pub fn write(path: &Path, text: &str) -> io::Result<()> {
     use std::io::Write;

@@ -120,7 +120,7 @@ pub fn generate() -> Result<DeviceKey> {
 /// `profile` is the user's home folder: on Windows a key file is only written or read inside it.
 pub fn open(dir: &Path, installation_id: &str, profile: Option<&Path>) -> Box<dyn KeyStore> {
     let files = KeyFiles::in_profile(dir, profile);
-    if !files.exists()
+    if !files.in_use()
         && let Some(keychain) = Keychain::platform(installation_id)
     {
         return Box::new(keychain);
@@ -254,8 +254,32 @@ impl KeyFiles {
         })
     }
 
-    fn exists(&self) -> bool {
-        Slot::ALL.iter().any(|s| self.path(*s).exists())
+    /// Whether a key that signs is in a file. One of a login that never ended does not count.
+    pub fn in_use(&self) -> bool {
+        [Slot::Active, Slot::Next]
+            .iter()
+            .any(|s| self.path(*s).exists())
+    }
+
+    /// Deletes every key file of the folder, with what a write cut short left.
+    pub fn delete_all(&self) -> Result<()> {
+        for slot in Slot::ALL {
+            self.delete(slot)?;
+        }
+        let entries = match fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("device.key.") && name.ends_with(".tmp") {
+                fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
     }
 }
 

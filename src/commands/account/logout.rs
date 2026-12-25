@@ -1,9 +1,9 @@
 //! `logout`: revoke the device on the server and delete what is local.
-use super::super::{Ctx, Result, repair, say};
-use super::{CHANGING_KEY, Loaded, load, open, revoke};
+use super::super::{Ctx, Result, otel, repair, say};
+use super::{Account, CHANGING_KEY, IN_KEYCHAIN, KEY_IN, Loaded, load, open, revoke};
 use crate::cli::messages as m;
 use crate::infra::{
-    keys::{self, Slot},
+    keys::{self, Backend, KeyFiles, Slot},
     scheduler,
 };
 
@@ -20,13 +20,11 @@ pub enum Revoked {
 
 /// What `disconnect` did.
 pub enum Disconnected {
-    NotConnected,
+    /// No device was connected; `kept` as below.
+    NotConnected { kept: Vec<String> },
     /// The local key and the device's ids are gone; `kept` says why a stored key could not be
     /// deleted, when that happened.
-    Done {
-        revoked: Revoked,
-        kept: Vec<String>,
-    },
+    Done { revoked: Revoked, kept: Vec<String> },
 }
 
 /// The request to the server, ready to run.
@@ -39,7 +37,9 @@ pub type Wait<'a> = &'a mut dyn FnMut(&mut Ctx, Request) -> Result<Revoked>;
 pub fn disconnect(ctx: &mut Ctx, wait: Wait) -> Result<Disconnected> {
     let account = open(ctx)?;
     if !account.store.is_connected()? {
-        return Ok(Disconnected::NotConnected);
+        return Ok(Disconnected::NotConnected {
+            kept: delete_keys(&account)?,
+        });
     }
     // While a key is changing, "not this key" may be about the key and not the device.
     let changing = account.store.meta_get(CHANGING_KEY)?.is_some();
@@ -56,24 +56,52 @@ pub fn disconnect(ctx: &mut Ctx, wait: Wait) -> Result<Disconnected> {
     };
     // Whatever the server said, this device stops being able to sign. The organization's id
     // and the server stay, so a later login to another organization is noticed.
+    let kept = delete_keys(&account)?;
+    for key in ["device_id", "org_name", "expires_at", CHANGING_KEY] {
+        account.store.meta_delete(key)?;
+    }
+    otel::forget(&account)?;
+    account.store.forget_grants()?;
+    account.store.forget_repositories()?;
+    Ok(Disconnected::Done { revoked, kept })
+}
+
+/// Every key of this device, wherever it is. Returns why one could not be deleted.
+fn delete_keys(account: &Account) -> Result<Vec<String>> {
     let mut kept = Vec::new();
     for slot in Slot::ALL {
         if let Err(e) = account.keys.delete(slot) {
             kept.push(e.to_string());
         }
     }
-    for key in ["device_id", "org_name", "expires_at", CHANGING_KEY] {
-        account.store.meta_delete(key)?;
+    if let Err(e) = KeyFiles::new(&account.dir).delete_all() {
+        kept.push(e.to_string());
     }
-    account.store.forget_grants()?;
-    account.store.forget_repositories()?;
-    Ok(Disconnected::Done { revoked, kept })
+    kept.dedup();
+    let in_keychain = account.store.meta_get(KEY_IN)?.as_deref() == Some(IN_KEYCHAIN);
+    if in_keychain && account.keys.backend() == Backend::File {
+        kept.push(m::KEY_LEFT_IN_KEYCHAIN.into());
+    }
+    if kept.is_empty() {
+        account.store.meta_delete(KEY_IN)?;
+    }
+    Ok(kept)
+}
+
+fn say_kept(ctx: &mut Ctx, kept: &[String]) -> Result<i32> {
+    for why in kept {
+        writeln!(ctx.out, "Could not delete the stored key: {why}")?;
+    }
+    Ok(0)
 }
 
 pub fn logout(ctx: &mut Ctx) -> Result<i32> {
-    let Disconnected::Done { revoked, kept } = disconnect(ctx, &mut |_, request| Ok(request()))?
-    else {
-        return say(ctx, m::ALREADY_DISCONNECTED, 0);
+    let (revoked, kept) = match disconnect(ctx, &mut |_, request| Ok(request()))? {
+        Disconnected::Done { revoked, kept } => (revoked, kept),
+        Disconnected::NotConnected { kept } => {
+            say(ctx, m::ALREADY_DISCONNECTED, 0)?;
+            return say_kept(ctx, &kept);
+        }
     };
     let said = match revoked {
         Revoked::Yes => m::LOGOUT_REVOKED,
@@ -85,10 +113,10 @@ pub fn logout(ctx: &mut Ctx) -> Result<i32> {
         }
     };
     say(ctx, said, 0)?;
-    for why in kept {
-        writeln!(ctx.out, "Could not delete the stored key: {why}")?;
+    say_kept(ctx, &kept)?;
+    if kept.is_empty() {
+        say(ctx, m::LOGOUT_LOCAL_DELETED, 0)?;
     }
-    say(ctx, m::LOGOUT_LOCAL_DELETED, 0)?;
     repair::schedule_removed(ctx)?;
     match scheduler::remove(ctx.system, ctx.env, ctx.system.platform()) {
         Ok(true) => say(ctx, m::SCHEDULER_REMOVED, 0),
