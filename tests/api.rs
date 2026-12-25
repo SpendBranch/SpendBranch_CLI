@@ -430,6 +430,13 @@ fn the_estimate_says_today_then_the_month() {
         assert_eq!(usage_lines(&usage(Some(today), 9)), [first, month]);
     }
     assert_eq!(usage_lines(&usage(None, 9)), [month], "an older server");
+    // A long line gives up words, never the count that says the sum is a floor.
+    let mut many = usage(None, 1234);
+    many.sum = sum((1234, 123, 12_345_123_400_000));
+    assert_eq!(
+        usage_lines(&many),
+        ["at least US$ 12345.1234 in 2026-11, 123 of 1234 unpriced"]
+    );
     assert_eq!(
         usage_lines(&usage(Some((0, 0, 0)), 0)),
         ["no sessions sent in 2026-11 yet"],

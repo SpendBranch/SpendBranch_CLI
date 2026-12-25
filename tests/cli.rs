@@ -201,7 +201,7 @@ fn no_command_or_help_flag_prints_the_help_and_exits_0() {
             "GET STARTED",
             "  setup                    connect this device",
             "  hooks uninstall <agent>",
-            "  otel <agent>",
+            "  otel claude-code",
             "  relay [--port N]",
             "Prompts, responses, code, and paths",
             "Run `spendbranch <command> --help` for details.",

@@ -3,10 +3,10 @@ use super::super::account::{Connection, now, status_of};
 use super::super::{Ctx, Result, pause, say, spinning_with};
 use super::authorization::{Answer, Known, heard, saved};
 use super::report::{dropped_item, summary};
-use super::{BOTH, INGEST, MAX_PASSES, Tally, ms, random};
+use super::{INGEST, MAX_PASSES, Tally, ms, random};
 use crate::api::{ApiFailure, IngestResults};
 use crate::cli::{VERSION, messages as m};
-use crate::contract::{CoverageReport, Iso};
+use crate::contract::{CoverageReport, Iso, Source};
 use crate::infra::{
     http::{Client, Signer},
     store::{Change, LAST_GRANTS, Queued, Store},
@@ -92,7 +92,7 @@ fn put_off(ctx: &mut Ctx, store: &Store, f: &ApiFailure, wait: Duration) -> Resu
     let why = m::failure_text(f, ms());
     say(
         ctx,
-        &format!("{why} {waiting} items remain buffered for the next upload."),
+        &format!("{why} {} for the next upload.", m::remain_buffered(waiting)),
         1,
     )?;
     Ok(())
@@ -130,7 +130,7 @@ fn granted(store: &Store, answer: &Answer, fresh: bool, tally: &mut Tally) -> Re
     };
     tally.held.clear();
     tally.outdated.clear();
-    for source in BOTH {
+    for source in Source::ALL {
         let outdated = answer.outdated(source);
         if let Some(window) = answer.active.get(source.name()).filter(|_| !outdated) {
             granted.active.push(source.name());
@@ -562,7 +562,8 @@ fn deferred(ctx: &mut Ctx, store: &Store) -> Result<bool> {
     let (waiting, _) = store.pending_counts()?;
     writeln!(
         ctx.out,
-        "Upload deferred until {next}. {waiting} items remain buffered."
+        "Upload deferred until {next}. {}.",
+        m::remain_buffered(waiting)
     )?;
     Ok(true)
 }

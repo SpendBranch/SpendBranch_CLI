@@ -586,3 +586,24 @@ fn on_a_terminal_setup_and_status_fit_80_columns_and_the_box_closes() {
     );
     assert!(redrawn.iter().all(|s| s.contains('│')), "{redrawn:?}");
 }
+
+#[test]
+fn the_start_screen_shows_the_agents_without_a_hook_when_they_are_read() {
+    let rig = Rig::new();
+    authorize(&rig);
+    assert_eq!(rig.run(&["login"]).code, 0);
+    let screen = |rig: &Rig| rig.run_with(&[], "", true, &[]).text;
+    assert!(!screen(&rig).contains("Cursor"));
+    let now = spendbranch::contract::Iso::from_millis(rig::now_ms()).unwrap();
+    let store = rig.store();
+    store
+        .enable_source(spendbranch::contract::Source::Cursor, now)
+        .unwrap();
+    let text = screen(&rig);
+    let line = text.lines().find(|l| l.contains("Cursor")).unwrap();
+    assert!(line.contains("scheduled"), "{line}");
+    assert!(
+        text.contains("spendbranch status"),
+        "nothing to fix: {text}"
+    );
+}

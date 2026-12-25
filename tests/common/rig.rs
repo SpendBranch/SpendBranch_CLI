@@ -178,6 +178,8 @@ pub struct Rig {
     pub system: FakeSystem,
     /// What happens on the machine while the command waits, once.
     pub meanwhile: RefCell<Option<Change>>,
+    /// How wide its terminal is; wide enough when not said.
+    pub columns: Cell<Option<u16>>,
 }
 
 impl Rig {
@@ -189,6 +191,7 @@ impl Rig {
             server,
             system: FakeSystem::new(),
             meanwhile: RefCell::default(),
+            columns: Cell::new(None),
         }
     }
 
@@ -239,7 +242,7 @@ impl Rig {
                 },
                 open_url: &|u| opened.borrow_mut().push(u.to_owned()),
                 interactive: tty,
-                columns: None,
+                columns: self.columns.get(),
                 system: &self.system,
                 name_wait: Some(std::time::Duration::from_millis(120)),
             },

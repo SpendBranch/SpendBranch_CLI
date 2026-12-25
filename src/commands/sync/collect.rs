@@ -3,7 +3,7 @@ use super::super::account::now;
 use super::super::{Ctx, Result};
 use super::super::{redraw, wipe};
 use super::authorization::Answer;
-use super::{BOTH, Import, Read, Tally};
+use super::{Import, Read, Tally};
 use crate::cli::{messages as m, render};
 use crate::contract::{Iso, Source};
 use crate::infra::store::{Commit, SpoolLimits, Store};
@@ -22,7 +22,7 @@ pub(super) fn collect(
     let mut any_on = false;
     // On a terminal, which agent is being read (reading cannot leave this thread to spin).
     let mut shown = 0;
-    for source in BOTH {
+    for source in Source::ALL {
         let facts = store.source_facts(source)?;
         if facts.enabled_since.is_none() {
             continue;
@@ -78,7 +78,6 @@ pub(super) fn collect(
             Commit::Dropped => {}
             Commit::Stored => {
                 let n = outcome.observations.len() as u64;
-                tally.collected += n;
                 tally.read.push((source, Read::New(n)));
                 if !outcome.unsupported_files.is_empty() {
                     let files = outcome.unsupported_files.len() as u64;
@@ -102,7 +101,7 @@ pub(super) fn collect(
     }
     wipe(ctx.out, &mut shown)?;
     if let Some(import) = tally.import.clone() {
-        return imported(ctx, store, tally, authorized, &import, at);
+        return imported(ctx, store, authorized, &import, at);
     }
     if !any_on {
         writeln!(ctx.out, "{}", m::NO_SOURCE_ON)?;
@@ -115,7 +114,6 @@ pub(super) fn collect(
 fn imported(
     ctx: &mut Ctx,
     store: &mut Store,
-    tally: &mut Tally,
     authorized: Option<&Answer>,
     import: &Import,
     at: Iso,
@@ -150,7 +148,6 @@ fn imported(
         Commit::Dropped => {}
         Commit::Stored => {
             let n = outcome.observations.len() as u64;
-            tally.collected += n;
             writeln!(ctx.out, "{}", m::imported(&shown, n))?;
         }
         Commit::Full => writeln!(

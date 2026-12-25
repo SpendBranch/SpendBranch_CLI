@@ -192,7 +192,7 @@ fn the_dropped_items_are_announced_on_the_first_and_every_fiftieth() {
         });
         let out = rig.run(&["sync"]);
         assert_eq!(
-            out.text.contains("item(s) so far"),
+            out.text.contains(" so far: refused by the server"),
             said,
             "after {before}: {}",
             out.text
@@ -336,14 +336,14 @@ fn an_item_the_server_keeps_failing_on_stays_in_the_buffer_and_status_says_so() 
     );
     let text = rig.run(&["status"]).text;
     assert!(
-        text.contains("1 items keep failing on the server")
+        text.contains("1 item keeps failing on the server")
             && text.contains(&messages::failure_message("UNAVAILABLE")),
         "{text}"
     );
     // once the server takes it, the warning goes
     rig.server.configure(|s| s.ingest.refuse_batch.clear());
     sync_until(&rig, |r| r.buffered() == 0);
-    assert!(!rig.run(&["status"]).text.contains("keep failing"));
+    assert!(!rig.run(&["status"]).text.contains("failing on"));
 }
 
 #[test]
@@ -478,14 +478,10 @@ fn one_item_the_server_calls_out_of_contract_is_found_by_halving_and_only_it_is_
     });
     let out = rig.run(&["sync"]);
     assert_eq!(out.code, 0, "{}", out.text);
-    assert!(
-        out.text.contains("Dropped 1 item(s) so far"),
-        "{}",
-        out.text
-    );
+    assert!(out.text.contains("Dropped 1 item so far"), "{}", out.text);
     assert!(
         out.text
-            .contains("1 events dropped: the server said they were out of contract"),
+            .contains("1 event dropped: refused by the server as out of contract"),
         "{}",
         out.text
     );
@@ -583,11 +579,11 @@ fn clock_skew_puts_an_item_back_and_after_a_day_it_is_dropped_and_counted() {
     assert_eq!(out.code, 0, "{}", out.text);
     assert!(
         out.text
-            .contains("1 items dropped: their time was ahead of the server"),
+            .contains("1 item dropped: dated ahead of the server"),
         "{}",
         out.text
     );
-    assert!(out.text.contains("Uploaded 1 usage events."));
+    assert!(out.text.contains("Uploaded 1 usage event."));
     // the young one is back at the end of the queue, as old as it was
     let left = rig.store().queued(&["codex"], i64::MAX, 10).unwrap();
     assert_eq!(left.len(), 1);
@@ -681,7 +677,7 @@ fn what_is_before_the_authorized_window_is_not_sent_and_is_counted() {
     assert_eq!(out.code, 0, "{}", out.text);
     assert!(
         out.text
-            .contains("1 events dropped: they are from before the collection window"),
+            .contains("1 event dropped: from before the collection window"),
         "{}",
         out.text
     );
@@ -706,7 +702,7 @@ fn a_source_the_company_has_not_authorized_stays_in_the_buffer_unsent() {
     let out = rig.run(&["sync"]);
     assert_eq!(out.code, 0, "{}", out.text);
     assert!(
-        out.text.contains("1 Claude Code items stay in the buffer"),
+        out.text.contains("1 Claude Code item stays in the buffer"),
         "{}",
         out.text
     );
@@ -728,7 +724,7 @@ fn a_row_that_no_longer_passes_the_contract_is_removed_and_counted() {
     assert_eq!(out.code, 0, "{}", out.text);
     assert!(
         out.text
-            .contains("1 events dropped: they did not pass the local check"),
+            .contains("1 event dropped: did not pass the local check"),
         "{}",
         out.text
     );
@@ -889,11 +885,7 @@ fn the_buffer_reaches_the_server_from_real_session_files() {
     drop(f);
     settle(&file);
     let out = rig.run_with(&["sync"], "", false, &env);
-    assert!(
-        out.text.contains("Uploaded 1 usage events."),
-        "{}",
-        out.text
-    );
+    assert!(out.text.contains("Uploaded 1 usage event."), "{}", out.text);
     assert_eq!(rig.server.state.lock().unwrap().stored.len(), 3);
 }
 
@@ -1172,11 +1164,7 @@ fn what_the_company_authorized_is_asked_once_per_ten_minutes_and_status_always_a
         vec![observation("codex", "s1", "later", &at_now())],
     );
     let out = rig.run(&["sync"]);
-    assert!(
-        out.text.contains("Uploaded 1 usage events."),
-        "{}",
-        out.text
-    );
+    assert!(out.text.contains("Uploaded 1 usage event."), "{}", out.text);
     assert_eq!(
         status_calls(&rig),
         before + 1,
@@ -1255,7 +1243,7 @@ fn a_refusal_over_the_authorization_asks_again_and_keeps_what_a_reused_answer_se
         "asked again after the refusal"
     );
     assert!(
-        out.text.contains("1 Codex items stay in the buffer"),
+        out.text.contains("1 Codex item stays in the buffer"),
         "{}",
         out.text
     );
@@ -1311,11 +1299,7 @@ fn a_reused_answer_never_drops_an_item_as_before_the_window() {
     );
     let out = rig.run(&["sync"]);
     assert_eq!(out.code, 0, "{}", out.text);
-    assert!(
-        out.text.contains("Uploaded 1 usage events."),
-        "{}",
-        out.text
-    );
+    assert!(out.text.contains("Uploaded 1 usage event."), "{}", out.text);
     assert!(rig.store().rejected_counts().unwrap().is_empty());
 }
 

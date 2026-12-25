@@ -1127,3 +1127,13 @@ fn a_server_the_person_said_no_to_is_not_the_next_default() {
     assert_eq!(out.code, 1, "{}", out.text);
     assert_eq!(rig.store().meta_get("last_server").unwrap(), None);
 }
+
+#[test]
+fn a_lone_enter_is_asked_again_on_a_narrow_terminal_too() {
+    // Taken as no, it would revoke the device that was just approved.
+    let rig = Rig::new();
+    rig.columns.set(Some(60));
+    let env = [("SPENDBRANCH_NO_BROWSER", "1")];
+    let out = rig.run_with(&["login"], "\ny\n", true, &env);
+    assert!(rig.store().is_connected().unwrap(), "{}", out.text);
+}

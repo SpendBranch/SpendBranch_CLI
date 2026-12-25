@@ -5,13 +5,12 @@ pub const NOT_CONNECTED: &str =
     "This device is not connected to an organization. Run `spendbranch setup`.";
 pub const ALREADY_DISCONNECTED: &str = "This device was already disconnected.";
 pub const SYNC_RUNNING: &str = "Another `spendbranch sync` is running on this device.";
-pub const NOT_AVAILABLE: &str = "This command is not available in this build yet.";
 
 pub const USAGE_SETUP: &str = "Usage: spendbranch setup [--server URL] [--source claude-code|codex|cursor|copilot] [--relogin]";
 pub const USAGE_ENABLE: &str = "Usage: spendbranch enable <claude-code|codex|cursor|copilot>";
 pub const USAGE_DISABLE: &str = "Usage: spendbranch disable <claude-code|codex|cursor|copilot>";
 pub const USAGE_HOOKS: &str = "Usage: spendbranch hooks install claude-code | spendbranch hooks uninstall claude-code | spendbranch hooks install codex | spendbranch hooks uninstall codex";
-pub const USAGE_OTEL: &str = "Usage: spendbranch otel <source>. Sources: claude_code, codex.";
+pub const USAGE_OTEL: &str = "Usage: spendbranch otel claude-code";
 pub const OTEL_CODEX_REFUSED: &str = "Codex is not collected through OpenTelemetry: its telemetry lacks response IDs, so duplicate counting cannot be prevented. Use `spendbranch hooks install codex`.";
 
 // --- help and the start screen ------------------------------------------------------
@@ -19,7 +18,7 @@ pub const OTEL_CODEX_REFUSED: &str = "Codex is not collected through OpenTelemet
 pub const TAGLINE: &str = "· usage metadata for your organization";
 pub const PRIVACY: [&str; 3] = [
     "Sends only company-authorized metadata: IDs, model, token counts, speed,",
-    "inference region, normalized repository, and branch.",
+    "inference region, normalized repository, branch, and the account that pays.",
     "Prompts, responses, code, and paths never leave the device.",
 ];
 
@@ -67,7 +66,7 @@ pub const HELP_GROUPS: [Group; 4] = [
         "",
         &[
             ("sync", "read and upload now (hooks do this)"),
-            ("otel <agent>", "write the agent's OpenTelemetry settings"),
+            ("otel claude-code", "write its OpenTelemetry settings"),
             (
                 "relay [--port N]",
                 "filter OpenTelemetry locally and forward it",
@@ -85,6 +84,8 @@ pub struct CommandHelp {
 }
 
 const AGENT_ARG: (&str, &str) = ("<agent>", "claude-code | codex | cursor | copilot");
+/// The others have no hooks: the schedule collects them.
+const HOOK_AGENT_ARG: (&str, &str) = ("<agent>", "claude-code | codex");
 
 pub const COMMAND_HELP: [CommandHelp; 13] = [
     CommandHelp {
@@ -176,18 +177,19 @@ pub const COMMAND_HELP: [CommandHelp; 13] = [
         usage: "install|uninstall <agent>",
         about: &[
             "Adds or removes the session-end hook in the agent's own settings,",
-            "leaving its other hooks untouched.",
+            "leaving its other hooks untouched. Cursor and Copilot have none: the",
+            "scheduled sync collects them.",
         ],
-        options: &[AGENT_ARG],
+        options: &[HOOK_AGENT_ARG],
     },
     CommandHelp {
         name: "otel",
-        usage: "<agent>",
+        usage: "claude-code",
         about: &[
             "Writes the OpenTelemetry settings that point Claude Code at the local",
-            "relay. Only claude-code: Codex is collected through its hook.",
+            "relay. The other agents are collected from their own files.",
         ],
-        options: &[AGENT_ARG],
+        options: &[],
     },
     CommandHelp {
         name: "relay",
@@ -310,7 +312,6 @@ pub const RELAY_RESTART: &str =
     "this device was connected to another server or organization; start the relay again";
 pub const RELAY_PAUSED: &str =
     "collection of Claude Code is off (`spendbranch enable claude-code`)";
-pub const NOT_AUTHORIZED_PREFIX: &str = "The company has not authorized";
 pub const INVALID_SERVER: &str = "Invalid server address";
 
 pub fn ready(organization: &str) -> String {
@@ -342,32 +343,73 @@ pub fn files_not_read(agent: &str, n: u64) -> String {
 }
 
 pub const NO_SOURCE_ON: &str =
-    "No source is turned on. Run `spendbranch enable claude-code` or `spendbranch enable codex`.";
+    "No agent is turned on. Run `spendbranch setup`, or `spendbranch enable <agent>`.";
 pub const BAD_INSTALLATION_ID: &str = "The installation id in the local state is not valid, so nothing can be sent. The buffer was kept. Run `spendbranch uninstall` and set up again, or report it.";
 pub const SESSION_OWNED_STOP: &str = "A session in the buffer belongs to another member, so it was discarded and the upload stopped. Run `spendbranch status` to check that this device is still connected.";
 
+/// `1 event`, `2 events`.
+pub fn count(n: u64, one: &str) -> String {
+    match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {one}s"),
+    }
+}
+
 /// One line of the summary for a code and how many events it covers.
 pub fn rejected_line(code: &str, n: u64) -> String {
+    let events = count(n, "event");
     match code {
-        "CLOCK_SKEW_EXPIRED" => format!("{n} items dropped: their time was ahead of the server"),
-        "INVALID_LOCAL" => format!("{n} events dropped: they did not pass the local check"),
+        "CLOCK_SKEW_EXPIRED" => {
+            let items = count(n, "item");
+            format!("{items} dropped: dated ahead of the server")
+        }
+        "INVALID_LOCAL" => format!("{events} dropped: did not pass the local check"),
         "VALIDATION_FAILED" => {
-            format!("{n} events dropped: the server said they were out of contract")
+            format!("{events} dropped: refused by the server as out of contract")
         }
         "BEFORE_COLLECTION_WINDOW" => {
-            format!("{n} events dropped: they are from before the collection window")
+            format!("{events} dropped: from before the collection window")
         }
         other => format!(
-            "{n} events rejected by the server: {}",
+            "{events} rejected by the server: {}",
             failure_message(other)
         ),
     }
 }
 
+/// What is dropped one at a time, while it goes on.
+pub fn dropped_so_far(n: u64) -> String {
+    let items = count(n, "item");
+    format!("Dropped {items} so far: refused by the server as out of contract.")
+}
+
+pub fn uploaded(n: u64) -> String {
+    format!("Uploaded {}.", count(n, "usage event"))
+}
+
+pub fn remain_buffered(n: u64) -> String {
+    let remain = if n == 1 { "remains" } else { "remain" };
+    format!("{} {remain} buffered", count(n, "item"))
+}
+
+pub fn held(agent: &str, n: u64) -> String {
+    let (items, stay) = (
+        count(n, &format!("{agent} item")),
+        if n == 1 { "stays" } else { "stay" },
+    );
+    format!("{items} {stay} in the buffer: the company has not authorized {agent} collection.")
+}
+
+pub fn stuck_items(n: u64) -> String {
+    let keep = if n == 1 { "keeps" } else { "keep" };
+    format!("{} {keep} failing on the server", count(n, "item"))
+}
+
 /// Items the server failed on (5xx) again and again, even alone: they are kept, never dropped.
 pub fn stuck_line(n: u64) -> String {
     format!(
-        "{n} items keep failing on the server: they stay in the buffer and are tried again on the next upload."
+        "{}: kept in the buffer and tried again on the next upload.",
+        stuck_items(n)
     )
 }
 
@@ -421,11 +463,7 @@ pub fn no_such_folder(path: &str) -> String {
 /// The rule in a few words, without naming any folder.
 pub fn folders_summary(rule: &Rule) -> String {
     let n = rule.folders.len();
-    let folders = if n == 1 {
-        "1 folder".to_owned()
-    } else {
-        format!("{n} folders")
-    };
+    let folders = count(n as u64, "folder");
     match rule.mode {
         Mode::All => "all folders".into(),
         Mode::Only if n == 0 => "no folder: nothing is collected".into(),
@@ -480,11 +518,11 @@ pub fn folder_under_listed(path: &str) -> String {
 }
 
 pub fn left_the_buffer(n: u64) -> String {
-    if n == 1 {
-        "1 item that was waiting to upload was discarded.".into()
-    } else {
-        format!("{n} items that were waiting to upload were discarded.")
-    }
+    let was = if n == 1 { "was" } else { "were" };
+    format!(
+        "{} that {was} waiting to upload {was} discarded.",
+        count(n, "item")
+    )
 }
 
 // --- sync --path ---------------------------------------------------------------------
@@ -506,9 +544,9 @@ pub fn import_unreadable(path: &str) -> String {
 }
 
 pub fn imported(path: &str, n: u64) -> String {
-    let events = if n == 1 { "event" } else { "events" };
+    let events = count(n, "usage event");
     format!(
-        "{path}: {n} usage {events} not sent before. Usage older than the window the company opened is not sent."
+        "{path}: {events} not sent before. Usage older than the window the company opened is not sent."
     )
 }
 
@@ -522,22 +560,24 @@ pub fn dry_run_authorization(age: &str) -> String {
 }
 
 pub fn dry_run_held(agent: &str, n: u64) -> String {
-    format!("{n} events of {agent} stay here: the company has not authorized it.")
+    let (events, stay) = (count(n, "event"), if n == 1 { "stays" } else { "stay" });
+    format!("{events} of {agent} {stay} here: the company has not authorized it.")
 }
 
 pub fn dry_run_dropped(code: &str, n: u64) -> String {
     let why = match code {
         "BEFORE_COLLECTION_WINDOW" => "from before the collection window",
-        _ => "they do not pass the local check",
+        _ => "not past the local check",
     };
-    format!("{n} events would be dropped: {why}.")
+    format!("{} would be dropped: {why}.", count(n, "event"))
 }
 
-pub fn dry_run_end(uploads: usize, events: usize) -> String {
+pub fn dry_run_end(uploads: u64, events: u64) -> String {
     if uploads == 0 {
         "Nothing was sent: there is nothing to send now.".into()
     } else {
-        format!("Nothing was sent. `sync` would send {events} events in {uploads} upload(s).")
+        let (events, uploads) = (count(events, "event"), count(uploads, "upload"));
+        format!("Nothing was sent. `sync` would send {events} in {uploads}.")
     }
 }
 
@@ -546,7 +586,7 @@ pub fn dry_run_end(uploads: usize, events: usize) -> String {
 pub const NO_HOME: &str = "Cannot locate your home folder.";
 pub const CODEX_TRUST: &str = "Open Codex and trust the hook under /hooks; Codex ignores new or changed hooks until they are reviewed.";
 pub const HOME_NOT_CARRIED: &str = "Note: SPENDBRANCH_HOME is set here, but the agent starts the hook with its own environment. Set it there too if you use a custom data folder.";
-pub const SETUP_NO_AGENT: &str = "No supported agent was found (Claude Code or Codex). Install one, then run `spendbranch setup` again.";
+pub const SETUP_NO_AGENT: &str = "No supported agent was found (Claude Code, Codex, Cursor or GitHub Copilot). Install one, then run `spendbranch setup` again.";
 pub const SETUP_RECONNECT: &str = "This device was revoked, expired, or lost access; reconnecting.";
 pub const SCHEDULER_REMOVED: &str = "Scheduled sync removed.";
 
@@ -735,17 +775,26 @@ pub fn relay_stopped(why: &str) -> String {
     format!("The relay stopped: {why}")
 }
 
+fn batches(n: u64) -> String {
+    if n == 1 {
+        "1 batch".into()
+    } else {
+        format!("{n} batches")
+    }
+}
+
 /// Batches kept from leaving (see `Event::Held`), said at the same pace as lost ones.
 pub fn relay_discarded(n: u64, why: &str) -> String {
-    format!("Discarded {n} batch(es) so far: {why}")
+    format!("Discarded {} so far: {why}", batches(n))
 }
 
 pub fn relay_dropped(n: u64, why: &str) -> String {
-    format!("Dropped {n} batch(es) so far: {why}")
+    format!("Dropped {} so far: {why}", batches(n))
 }
 
 /// Values of a known field that came in another shape (a negative counter, an id out of its
 /// pattern): said with the same pace as dropped batches, as a count only.
 pub fn relay_malformed(n: u64) -> String {
-    format!("Left out {n} malformed value(s) so far: the agent's export may be broken.")
+    let values = count(n, "malformed value");
+    format!("Left out {values} so far: the agent's export may be broken.")
 }

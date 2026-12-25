@@ -85,7 +85,7 @@ pub(super) fn run(ctx: &mut Ctx, store: &Store) {
             .source_facts(*source)
             .is_ok_and(|f| f.enabled_since.is_some())
     };
-    let on: Vec<Source> = super::sync::BOTH.into_iter().filter(on).collect();
+    let on: Vec<Source> = Source::ALL.into_iter().filter(on).collect();
     for &source in &on {
         let Some(file) = hooks::hook_file(ctx, source) else {
             continue;

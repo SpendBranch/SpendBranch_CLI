@@ -18,6 +18,9 @@ pub enum Source {
 }
 
 impl Source {
+    /// Every agent, in the order the screens list them.
+    pub const ALL: [Self; 4] = [Self::ClaudeCode, Self::Codex, Self::Cursor, Self::Copilot];
+
     /// The contract's name for the source, also the key used in `state.db`.
     pub fn name(self) -> &'static str {
         match self {

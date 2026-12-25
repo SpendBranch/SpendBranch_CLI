@@ -310,7 +310,7 @@ fn ask_yes_no(ctx: &mut Ctx, text: &str, enter_is_no: bool) -> Result<bool> {
             "y" | "yes" => return Ok(true),
             "n" | "no" => return Ok(false),
             "" if enter_is_no => return Ok(false),
-            _ if !st.tty => return Ok(false),
+            _ if !ctx.interactive => return Ok(false),
             _ => {}
         }
         writeln!(ctx.out, "{}", screen::answer_hint(st, enter_is_no))?;

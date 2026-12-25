@@ -772,7 +772,7 @@ fn the_program_forwards_signed_what_passed_the_filter_and_keeps_nothing() {
     );
 
     let mut child = child;
-    let out = stop_after(&mut child, "Dropped 1 batch(es) so far:");
+    let out = stop_after(&mut child, "Dropped 1 batch so far:");
     let mut err = String::new();
     child
         .0
@@ -820,7 +820,7 @@ fn the_program_discards_what_comes_from_a_paused_agent_and_says_so() {
     assert!(body.contains("rejectedLogRecords"), "{body}");
     assert!(rig.server.state.lock().unwrap().otlp.received.is_empty());
 
-    stop_after(&mut child, "Discarded 1 batch(es) so far:");
+    stop_after(&mut child, "Discarded 1 batch so far:");
 }
 
 #[test]
@@ -848,7 +848,7 @@ fn the_program_discards_while_the_last_authorization_it_saw_is_outdated() {
     assert_eq!(post_to(port, &token, &sample()), (200, "{}".to_owned()));
 
     let why = spendbranch::cli::messages::different_fields("Claude Code");
-    stop_after(&mut child, &format!("Discarded 1 batch(es) so far: {why}"));
+    stop_after(&mut child, &format!("Discarded 1 batch so far: {why}"));
 }
 
 #[test]

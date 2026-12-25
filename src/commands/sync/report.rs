@@ -1,11 +1,11 @@
 //! What `sync` says about the run.
 use super::super::{Ctx, Mark, Result};
-use super::{BOTH, Read, Tally};
+use super::{Read, Tally};
 use crate::cli::{messages as m, render};
 use crate::contract::Source;
 use crate::infra::store::Store;
 
-/// `Dropped N item(s) so far`, said on the first drop and then every 50th. Each drop is one
+/// `Dropped N items so far`, said on the first drop and then every 50th. Each drop is one
 /// item: a refused batch is narrowed down until the item at fault is alone.
 pub(super) fn dropped_item(ctx: &mut Ctx, store: &Store) -> Result<()> {
     let n = store
@@ -15,10 +15,7 @@ pub(super) fn dropped_item(ctx: &mut Ctx, store: &Store) -> Result<()> {
         + 1;
     store.sync_set("droppedItems", &n.to_string())?;
     if m::report_drop(n) {
-        writeln!(
-            ctx.out,
-            "Dropped {n} item(s) so far: the server said they were out of contract."
-        )?;
+        writeln!(ctx.out, "{}", m::dropped_so_far(n))?;
     }
     Ok(())
 }
@@ -28,7 +25,7 @@ pub(super) fn summary(ctx: &mut Ctx, tally: &Tally) -> Result<()> {
         writeln!(ctx.out, "{line}")?;
     }
     let line = if tally.accepted > 0 {
-        format!("Uploaded {} usage events.", tally.accepted)
+        m::uploaded(tally.accepted)
     } else if tally.sent_any {
         "No events accepted.".to_owned()
     } else {
@@ -55,19 +52,12 @@ fn warnings(tally: &Tally) -> Vec<String> {
             out.push(m::rejected_line(code, *n));
         }
     }
-    for (name, n) in &tally.held {
-        let source = match *name {
-            "codex" => Source::Codex,
-            "cursor" => Source::Cursor,
-            "copilot" => Source::Copilot,
-            _ => Source::ClaudeCode,
-        };
-        let agent = render::agent_name(source);
-        out.push(format!(
-            "{n} {agent} items stay in the buffer: the company has not authorized {agent} collection."
-        ));
+    for source in Source::ALL {
+        if let Some(n) = tally.held.get(source.name()) {
+            out.push(m::held(render::agent_name(source), *n));
+        }
     }
-    for source in BOTH {
+    for source in Source::ALL {
         // Said while reading, unless the answer that holds it came after that.
         if tally.outdated.contains(source.name()) && !tally.read.contains(&(source, Read::Outdated))
         {
@@ -86,7 +76,7 @@ pub(super) fn read_step(tally: &Tally) -> (Mark, String) {
         return (Mark::Warn, "no agent is on".into());
     }
     let mut mark = Mark::Ok;
-    let parts: Vec<String> = BOTH
+    let parts: Vec<String> = Source::ALL
         .iter()
         .filter_map(|&source| {
             let name = render::agent_name(source);
@@ -96,8 +86,8 @@ pub(super) fn read_step(tally: &Tally) -> (Mark, String) {
                         None => Some(format!("{name} {n} new")),
                         Some(files) => {
                             mark = Mark::Warn;
-                            let s = if files == 1 { "" } else { "s" };
-                            Some(format!("{name} {n} new, {files} file{s} not read"))
+                            let files = m::count(files, "file");
+                            Some(format!("{name} {n} new, {files} not read"))
                         }
                     }
                 }
@@ -131,8 +121,7 @@ pub(super) fn upload_step(tally: &Tally, code: Option<i32>) -> (Mark, String, Ve
     }
     let warnings = warnings(tally);
     let (mark, detail) = match tally.accepted {
-        1 => (Mark::Ok, "1 event accepted".to_owned()),
-        n if n > 0 => (Mark::Ok, format!("{n} events accepted")),
+        n if n > 0 => (Mark::Ok, format!("{} accepted", m::count(n, "event"))),
         _ if tally.sent_any => (Mark::Warn, "no events accepted".to_owned()),
         _ if !warnings.is_empty() => (Mark::Warn, "nothing sent".to_owned()),
         _ => (Mark::Ok, "nothing new".to_owned()),

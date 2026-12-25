@@ -12,14 +12,11 @@ pub(super) fn folder_of(source: Source, ctx: &Ctx) -> String {
         Source::Codex => codex::Config::from_env(ctx.env).map(|c| c.root),
         Source::Cursor => cursor::Config::from_env(ctx.env).map(|c| c.state_db.unwrap_or(c.root)),
         Source::Copilot => copilot::Config::from_env(ctx.env).map(|c| {
-            if c.root.is_dir() {
-                c.root
-            } else {
-                c.chat_roots
-                    .into_iter()
-                    .find(|p| p.is_dir())
-                    .unwrap_or(c.root)
-            }
+            let editor = c.chat_roots.into_iter().chain(c.empty_window_roots);
+            std::iter::once(c.root.clone())
+                .chain(editor)
+                .find(|p| p.is_dir())
+                .unwrap_or(c.root)
         }),
     };
     folder.map_or_else(|| "unknown".into(), |p| p.display().to_string())
@@ -28,17 +25,11 @@ pub(super) fn folder_of(source: Source, ctx: &Ctx) -> String {
 pub(super) fn local_status(ctx: &Ctx, store: &Store) -> Result<render::Local> {
     let (items, coverage) = store.pending_counts()?;
     let mut sources = Vec::new();
-    for source in [
-        Source::ClaudeCode,
-        Source::Codex,
-        Source::Cursor,
-        Source::Copilot,
-    ] {
+    for source in Source::ALL {
         sources.push(render::LocalSource {
             source,
             facts: store.source_facts(source)?,
             last_used: store.last_used(source)?,
-            folder: folder_of(source, ctx),
             hook: super::super::hooks::view(ctx, source),
         });
     }

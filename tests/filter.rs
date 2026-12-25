@@ -790,7 +790,7 @@ fn a_dry_run_uses_the_last_authorization_saved_here_and_says_so() {
     );
     assert!(
         out.text
-            .contains("1 events would be dropped: from before the collection window"),
+            .contains("1 event would be dropped: from before the collection window"),
         "{}",
         out.text
     );

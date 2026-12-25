@@ -15,13 +15,6 @@ use crate::infra::clock;
 use crate::sources::folders::Rule;
 use std::io::{self, Write};
 
-const AGENTS: [Source; 4] = [
-    Source::ClaudeCode,
-    Source::Codex,
-    Source::Cursor,
-    Source::Copilot,
-];
-
 pub(super) fn run(
     ctx: &mut Ctx,
     server: Option<String>,
@@ -51,7 +44,7 @@ pub(super) fn run(
         "",
     )?;
 
-    let asked: Vec<Source> = AGENTS
+    let asked: Vec<Source> = Source::ALL
         .into_iter()
         .filter(|s| only.is_none_or(|o| o == *s))
         .collect();
