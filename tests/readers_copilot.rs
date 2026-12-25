@@ -328,3 +328,241 @@ fn rejects_overflow_out_of_range_and_respects_except_unc_uris_and_incremental_ap
     assert_eq!(second.observations.len(), 1);
     assert_eq!(second.observations[0].external_session_id.as_str(), "s-inc");
 }
+
+/// A repository with an `origin`. `None` without git.
+fn repository(rig: &Rig, name: &str) -> Option<PathBuf> {
+    let dir = rig.root.path().join(name);
+    fs::create_dir_all(&dir).unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/portal.git",
+        ],
+    ] {
+        let done = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .ok()?;
+        assert!(done.status.success());
+    }
+    Some(dir)
+}
+
+/// One chat made in `folder`, whose address is escaped as VS Code does it.
+fn chat_in(rig: &Rig, id: &str, folder: &Path) {
+    let escaped: String = path_to_uri(folder)["file://".len()..]
+        .bytes()
+        .map(|b| match b {
+            b'/' | b'-' | b'_' | b'.' | b'~' => char::from(b).to_string(),
+            b if b.is_ascii_alphanumeric() => char::from(b).to_string(),
+            b => format!("%{b:02X}"),
+        })
+        .collect();
+    let workspace = rig.ws_root().join(id);
+    fs::create_dir_all(&workspace).unwrap();
+    fs::write(
+        workspace.join("workspace.json"),
+        json!({ "folder": format!("file://{escaped}") }).to_string(),
+    )
+    .unwrap();
+    rig.write_chat(
+        &workspace.join("chatSessions/chat.jsonl"),
+        &[
+            json!({ "kind": 0, "v": { "sessionId": id } }),
+            json!({ "kind": 2, "v": [{ "requestId": id, "responseId": id, "modelId": "gpt-4o",
+                "timestamp": 1780310000000_i64, "promptTokens": 10, "completionTokens": 5 }] }),
+        ],
+    );
+}
+
+fn repositories(outcome: &ReadOutcome) -> Vec<Option<&str>> {
+    outcome
+        .observations
+        .iter()
+        .map(|o| o.repository.as_ref().map(|r| r.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_chat_has_the_repository_of_its_folder_whatever_the_name() {
+    for name in ["portal", "my work/ação (2)"] {
+        let mut rig = Rig::new();
+        let Some(folder) = repository(&rig, name) else {
+            return; // no git on this machine
+        };
+        chat_in(&rig, "c1", &folder);
+        assert_eq!(
+            repositories(&rig.collect()),
+            [Some("github.com/acme/portal")],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_folder_removed_after_a_read_keeps_its_repository() {
+    let mut rig = Rig::new();
+    let Some(folder) = repository(&rig, "tree") else {
+        return;
+    };
+    chat_in(&rig, "c1", &folder);
+    rig.collect();
+    fs::remove_dir_all(&folder).unwrap();
+    chat_in(&rig, "c2", &folder);
+    assert_eq!(
+        repositories(&rig.collect()),
+        [Some("github.com/acme/portal")]
+    );
+}
+
+#[test]
+fn git_is_only_asked_about_a_folder_that_is_collected() {
+    let mut rig = Rig::new();
+    let (Some(work), Some(play)) = (repository(&rig, "work"), repository(&rig, "play")) else {
+        return;
+    };
+    let (left_out, _) = named_folder(&play.to_string_lossy(), None);
+    let rule = Rule {
+        mode: Mode::Except,
+        folders: vec![left_out],
+    };
+    rig.store.set_folder_rule(&rule, 0).unwrap();
+    chat_in(&rig, "w", &work);
+    chat_in(&rig, "p", &play);
+    let out = rig.collect();
+    assert_eq!(repositories(&out), [Some("github.com/acme/portal")]);
+    assert_eq!(out.repositories.len(), 1);
+}
+
+#[test]
+fn what_waits_to_be_sent_leaves_when_its_folder_is_left_out() {
+    let mut rig = Rig::new();
+    let play = rig.root.path().join("play");
+    fs::create_dir_all(&play).unwrap();
+    chat_in(&rig, "p", &play);
+    rig.collect();
+    assert_eq!(rig.store.pending_counts().unwrap().0, 1);
+    let (left_out, _) = named_folder(&play.to_string_lossy(), None);
+    let rule = Rule {
+        mode: Mode::Except,
+        folders: vec![left_out],
+    };
+    rig.store.set_folder_rule(&rule, 0).unwrap();
+    assert_eq!(rig.store.pending_counts().unwrap().0, 0);
+}
+
+/// The chat as VS Code writes it: a snapshot, then changes that name what they change (`k`).
+fn log(changes: &[serde_json::Value]) -> Vec<serde_json::Value> {
+    let mut lines = vec![json!({"kind": 0, "v": {"sessionId": "s-log", "requests": []}})];
+    lines.extend_from_slice(changes);
+    lines
+}
+
+fn asked(id: &str) -> serde_json::Value {
+    json!({"kind": 2, "k": ["requests"], "v": [{"requestId": id, "modelId": "copilot/gpt-4o",
+        "timestamp": 1780310000000_i64, "message": {"text": "SECRET"}}]})
+}
+
+fn answered(at: usize, id: &str, output: u64) -> serde_json::Value {
+    json!({"kind": 1, "k": ["requests", at, "result"], "v": {"metadata": {"responseId": id,
+        "resolvedModel": "gpt-4o", "promptTokens": 80, "outputTokens": output}}})
+}
+
+fn outputs(outcome: &ReadOutcome) -> Vec<(&str, Option<u64>)> {
+    outcome
+        .observations
+        .iter()
+        .map(|o| (o.external_event_id.as_str(), o.counters.output_tokens.get()))
+        .collect()
+}
+
+#[test]
+fn the_counters_written_after_the_request_are_read() {
+    let mut rig = Rig::new();
+    let chat = rig.empty_root().join("c.jsonl");
+    rig.write_chat(
+        &chat,
+        &log(&[
+            asked("r1"),
+            json!({"kind": 1, "k": ["requests", 0, "responseId"], "v": "p1"}),
+            answered(0, "p1", 30),
+            asked("r2"),
+            json!({"kind": 1, "k": ["requests", 1, "completionTokens"], "v": 7}),
+        ]),
+    );
+    assert_eq!(outputs(&rig.collect()), [("p1", Some(30)), ("r2", Some(7))]);
+    assert!(rig.collect().observations.is_empty());
+}
+
+#[test]
+fn a_request_taken_out_of_the_chat_makes_room_for_the_next() {
+    let mut rig = Rig::new();
+    let chat = rig.empty_root().join("c.jsonl");
+    rig.write_chat(
+        &chat,
+        &log(&[
+            asked("r1"),
+            answered(0, "p1", 30),
+            // The list is cut and nothing is added: the change has no `v`.
+            json!({"kind": 2, "k": ["requests"], "i": 0}),
+            asked("r2"),
+            answered(0, "p2", 7),
+        ]),
+    );
+    assert_eq!(outputs(&rig.collect()), [("r2", Some(7))]);
+}
+
+#[test]
+fn counters_that_come_in_a_later_read_find_their_request() {
+    let mut rig = Rig::new();
+    let chat = rig.empty_root().join("c.jsonl");
+    rig.write_chat(&chat, &log(&[asked("r1")]));
+    assert!(rig.collect().observations.is_empty());
+    let mut file = fs::OpenOptions::new().append(true).open(&chat).unwrap();
+    writeln!(file, "{}", answered(0, "p1", 30)).unwrap();
+    file.set_modified(SystemTime::now() - Duration::from_secs(3600))
+        .unwrap();
+    assert_eq!(outputs(&rig.collect()), [("r1", Some(30))]);
+}
+
+#[test]
+fn what_was_still_being_written_is_sent_once_the_file_settles() {
+    let mut rig = Rig::new();
+    let chat = rig.empty_root().join("c.jsonl");
+    rig.write_chat(&chat, &log(&[asked("r1"), answered(0, "p1", 30)]));
+    let age = |seconds: u64| {
+        let at = std::time::UNIX_EPOCH
+            + Duration::from_millis(u64::try_from(now().millis()).unwrap() - seconds * 1000);
+        File::options()
+            .write(true)
+            .open(&chat)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+    };
+    age(5);
+    assert!(rig.collect().observations.is_empty());
+    age(5);
+    let later = Iso::from_millis(now().millis() + 60_000).unwrap();
+    let state = rig.store.reader_state(Source::Copilot).unwrap();
+    assert_eq!(
+        outputs(&read(&rig.config(), &state, later)),
+        [("r1", Some(30))]
+    );
+}
+
+#[test]
+fn a_request_asked_again_takes_the_place_of_the_ones_after_it() {
+    let mut rig = Rig::new();
+    let mut again = asked("r3");
+    again["i"] = json!(1);
+    rig.write_chat(
+        &rig.empty_root().join("c.jsonl"),
+        &log(&[asked("r1"), asked("r2"), again, answered(1, "p3", 9)]),
+    );
+    assert_eq!(outputs(&rig.collect()), [("r3", Some(9))]);
+}

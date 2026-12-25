@@ -323,3 +323,59 @@ fn skips_old_db_rows_rejects_out_of_range_counters_and_reports_db_errors() {
         &rig.store.reader_state(Source::Cursor).unwrap()
     ));
 }
+
+#[test]
+fn a_folder_with_an_accent_in_its_name_is_read() {
+    // The seventh byte of the path falls inside a letter.
+    for cwd in ["/home/ágata/app", "ação/é", "日本語"] {
+        let mut rig = Rig::new();
+        rig.write_agent_jsonl(
+            "projects/a/session.jsonl",
+            &[
+                json!({"session_id": "s", "event_id": "e", "timestamp": "2026-06-01T11:00:00Z",
+                "model": "gpt-4o", "cwd": cwd,
+                "usage": {"input_tokens": 8, "output_tokens": 2}}),
+            ],
+        );
+        assert_eq!(rig.collect().observations.len(), 1, "{cwd}");
+    }
+}
+
+#[test]
+fn the_text_of_a_conversation_is_never_loaded() {
+    let rig = Rig::new();
+    rig.write_db(&[
+        (
+            "bubbleId:c1:b1",
+            json!({"bubbleId": "b1", "createdAt": "2026-06-01T11:00:00Z", "text": "SECRET",
+                "modelInfo": {"modelName": "gpt-4o", "note": "SECRET"},
+                "tokenCount": {"inputTokens": 8, "outputTokens": 2}})
+            .to_string(),
+        ),
+        (
+            "composerData:c1",
+            json!({"cwd": "/work", "text": "SECRET"}).to_string(),
+        ),
+        ("bubbleId:c1:b2", "not json SECRET".into()),
+    ]);
+    let data = read_state_db(&rig.db_path());
+    assert_eq!((data.bubbles.len(), data.composers.len()), (1, 1));
+    assert!(!format!("{:?}{:?}", data.bubbles, data.composers).contains("SECRET"));
+}
+
+#[test]
+fn values_kept_as_bytes_are_read() {
+    let rig = Rig::new();
+    let conn = Connection::open(rig.db_path()).unwrap();
+    conn.execute_batch("CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value BLOB)")
+        .unwrap();
+    let bubble = json!({"bubbleId": "b1", "createdAt": 1_780_310_000_000_i64,
+        "modelInfo": {"modelName": "gpt-4o"}, "tokenCount": {"inputTokens": 8}});
+    conn.execute(
+        "INSERT INTO cursorDiskKV VALUES('bubbleId:c1:b1', ?1)",
+        [bubble.to_string().as_bytes()],
+    )
+    .unwrap();
+    drop(conn);
+    assert_eq!(read_state_db(&rig.db_path()).bubbles.len(), 1);
+}

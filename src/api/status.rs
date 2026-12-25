@@ -115,7 +115,7 @@ pub struct SourceView {
     pub source: crate::contract::Source,
     pub state: SourceState,
     pub parser_version: crate::contract::ParserVersion,
-    /// What the owner authorized, in catalog order.
+    /// What the company authorized, in catalog order.
     pub fields: Vec<String>,
     pub window_start: Option<Iso>,
 }

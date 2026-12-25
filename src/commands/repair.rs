@@ -2,12 +2,12 @@
 //! are gone or were written by another version. `setup` and `hooks install` leave a note of what
 //! they installed, and what the person takes out (`hooks uninstall`, `logout`) loses its note:
 //! only what has a note is ever put back. A schedule turned off with the system's own tools stays off.
-use super::{Ctx, Result, hooks};
+use super::{Ctx, Result, account, hooks};
 use crate::cli::VERSION;
 use crate::contract::Source;
 use crate::hooks::State;
 use crate::infra::{paths, scheduler, store::Store};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const SCHEDULE: &str = "installed_schedule";
 
@@ -17,7 +17,7 @@ fn hook_key(source: Source) -> String {
 
 /// Without its note a thing is only not repaired: failing to write one is not worth a word.
 fn note(ctx: &Ctx, key: &str, value: &str) {
-    if let Ok(dir) = paths::data_dir(ctx.env)
+    if let Ok(dir) = account::data_dir(ctx)
         && let Ok(store) = Store::open(&dir)
     {
         let _ = store.meta_set(key, value);
@@ -50,18 +50,48 @@ pub(super) fn schedule_removed(ctx: &Ctx) -> Result<()> {
     forget(ctx, SCHEDULE)
 }
 
-/// The note of a hook: this program, in this file. The agent's folder may come from a variable
-/// that only the person's terminal has (`CLAUDE_CONFIG_DIR`).
-fn hook_note(exe: &str, file: &Path) -> String {
-    format!("{exe}\n{}", file.display())
+/// The note of a hook: this program, then every file it was put in, the last one first. The
+/// agent's folder may come from a variable that only one terminal has (`CLAUDE_CONFIG_DIR`).
+fn hook_note(exe: &str, files: &[PathBuf]) -> String {
+    let files = files.iter().map(|f| f.display().to_string());
+    [exe.to_owned()]
+        .into_iter()
+        .chain(files)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub(super) fn hook_installed(ctx: &Ctx, source: Source, exe: &str, file: &Path) {
-    note(ctx, &hook_key(source), &hook_note(exe, file));
+    let mut files = vec![file.to_path_buf()];
+    files.extend(
+        noted_hook_files(ctx, source)
+            .into_iter()
+            .filter(|f| f != file),
+    );
+    note(ctx, &hook_key(source), &hook_note(exe, &files));
+}
+
+/// The files the hook was put in, which may not be where this environment looks.
+pub(super) fn noted_hook_files(ctx: &Ctx, source: Source) -> Vec<PathBuf> {
+    let noted = || {
+        let dir = paths::data_dir(ctx.env).ok()?;
+        if !Store::exists(&dir) {
+            return None;
+        }
+        Store::open(&dir).ok()?.meta_get(&hook_key(source)).ok()?
+    };
+    let noted = noted().unwrap_or_default();
+    noted.lines().skip(1).map(PathBuf::from).collect()
 }
 
 pub(super) fn hook_removed(ctx: &Ctx, source: Source) -> Result<()> {
     forget(ctx, &hook_key(source))
+}
+
+/// The hook was to be removed and these files could not be edited: they are remembered under no
+/// program, so the next removal finds them and nothing is put back.
+pub(super) fn hook_left(ctx: &Ctx, source: Source, files: &[PathBuf]) {
+    note(ctx, &hook_key(source), &hook_note("", files));
 }
 
 /// Puts back what is missing or old. Says nothing and never fails: the sync goes on either way,
@@ -75,7 +105,7 @@ pub(super) fn run(ctx: &mut Ctx, store: &Store) {
             .source_facts(*source)
             .is_ok_and(|f| f.enabled_since.is_some())
     };
-    let on: Vec<Source> = super::sync::BOTH.into_iter().filter(on).collect();
+    let on: Vec<Source> = Source::ALL.into_iter().filter(on).collect();
     for &source in &on {
         let Some(file) = hooks::hook_file(ctx, source) else {
             continue;
@@ -83,7 +113,11 @@ pub(super) fn run(ctx: &mut Ctx, store: &Store) {
         // The note names the program: another copy of it, run by hand, takes nothing over. And an
         // agent whose folder is gone was removed: the folder does not come back for a hook.
         let noted = store.meta_get(&hook_key(source)).ok().flatten();
-        if noted.is_some_and(|noted| noted == hook_note(&exe, &file))
+        let here = |noted: String| {
+            let mut lines = noted.lines();
+            lines.next() == Some(&exe) && lines.next().map(Path::new) == Some(&file)
+        };
+        if noted.is_some_and(here)
             && file.parent().is_some_and(Path::is_dir)
             && matches!(
                 hooks::state(ctx, source),

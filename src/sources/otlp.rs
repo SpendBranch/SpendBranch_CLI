@@ -1,12 +1,12 @@
 //! The lenient filter of Claude Code's OTLP log export (`claude-code-otlp/v2`): what the local
-//! relay lets through. Pure. The server filters again, strictly; this one exists so that what
+//! relay lets through. Pure. It exists so that what
 //! leaves the machine is only what the company authorized, even if the agent exports more.
 //!
 //! Kept: records of an `api_request` event, and of each record only its name, its time and the
 //! declared attributes (`KEYS`), each in the shape its key promises (counters as whole numbers
 //! from 0 to 10^12, identifiers in the contract's patterns, the speed as one of its two words).
 //! Resource attributes, the record body, every other attribute, free text and any text over 256
-//! characters never pass. Not here: the mapping into observations, which the server does.
+//! characters never pass.
 //!
 //! The body is walked as it is parsed (`lenient_bytes`): only the records that pass are ever held,
 //! so a body costs little more than what is kept, never a copy of everything it holds. The same
@@ -93,8 +93,7 @@ struct Lite {
 }
 
 /// The fields of an OTLP `AnyValue`: a value names one. A counter that names more is ambiguous
-/// (the server reads `stringValue`, then `boolValue` and `doubleValue`, before `intValue`) and
-/// never passes; a text key keeps its `stringValue`, which the server also reads first.
+/// and never passes; a text key keeps its `stringValue`.
 const VALUE_KINDS: [&str; 7] = [
     "stringValue",
     "boolValue",

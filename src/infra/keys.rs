@@ -120,7 +120,7 @@ pub fn generate() -> Result<DeviceKey> {
 /// `profile` is the user's home folder: on Windows a key file is only written or read inside it.
 pub fn open(dir: &Path, installation_id: &str, profile: Option<&Path>) -> Box<dyn KeyStore> {
     let files = KeyFiles::in_profile(dir, profile);
-    if !files.exists()
+    if !files.in_use()
         && let Some(keychain) = Keychain::platform(installation_id)
     {
         return Box::new(keychain);
@@ -230,20 +230,11 @@ impl KeyFiles {
         }
     }
 
-    /// Windows: whether the guard is on and `dir` is not inside the profile.
+    /// Whether the guard is on and `dir` is not inside the profile.
     fn outside_profile(&self) -> bool {
-        #[cfg(windows)]
-        if let Some(profile) = &self.profile {
-            return !profile.as_deref().is_some_and(|profile| {
-                match (resolved(&self.dir), resolved(profile)) {
-                    (Some(dir), Some(profile)) => within_profile(&dir, &profile),
-                    _ => false,
-                }
-            });
-        }
-        #[cfg(not(windows))]
-        let _ = &self.profile;
-        false
+        self.profile
+            .as_ref()
+            .is_some_and(|profile| outside_profile(&self.dir, profile.as_deref()))
     }
 
     fn path(&self, slot: Slot) -> PathBuf {
@@ -254,8 +245,32 @@ impl KeyFiles {
         })
     }
 
-    fn exists(&self) -> bool {
-        Slot::ALL.iter().any(|s| self.path(*s).exists())
+    /// Whether a key that signs is in a file. One of a login that never ended does not count.
+    pub fn in_use(&self) -> bool {
+        [Slot::Active, Slot::Next]
+            .iter()
+            .any(|s| self.path(*s).exists())
+    }
+
+    /// Deletes every key file of the folder, with what a write cut short left.
+    pub fn delete_all(&self) -> Result<()> {
+        for slot in Slot::ALL {
+            self.delete(slot)?;
+        }
+        let entries = match fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("device.key.") && name.ends_with(".tmp") {
+                fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -325,6 +340,22 @@ impl KeyStore for KeyFiles {
             Err(e) => Err(e.into()),
         }
     }
+}
+
+/// Windows: whether `dir` is not inside `profile`, where the profile's access rules keep other
+/// users out. An unknown profile has nothing inside.
+#[cfg(windows)]
+pub fn outside_profile(dir: &Path, profile: Option<&Path>) -> bool {
+    !profile.is_some_and(|profile| match (resolved(dir), resolved(profile)) {
+        (Some(dir), Some(profile)) => within_profile(&dir, &profile),
+        _ => false,
+    })
+}
+
+/// Elsewhere the folder's own mode keeps other users out, wherever it is.
+#[cfg(not(windows))]
+pub fn outside_profile(_dir: &Path, _profile: Option<&Path>) -> bool {
+    false
 }
 
 /// The real path of `path` (links and `..` resolved), for a folder that may not exist yet: its

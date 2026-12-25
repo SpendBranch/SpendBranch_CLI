@@ -5,7 +5,7 @@
 //! ```
 //!
 //! The thresholds are a safety net against gross regressions (they only apply to release
-//! builds). The plan's goal is a first read of 1 GB of transcripts in under 10 s, which is
+//! builds). The goal is a first read of 1 GB of transcripts in under 10 s, which is
 //! about 100 MiB/s; these floors are set at half of that. The CI runs this file on all 6
 //! systems: the hook under 200 ms, a sync with nothing new under 300 ms, a first sync under
 //! 30 MB of memory (Linux, where /proc shows it).
@@ -166,8 +166,7 @@ fn reading_and_saving_stay_within_budget() {
     }
 }
 
-/// The hook is the one thing the agent waits for: from start to exit, under 200 ms (the plan's
-/// budget). Measured on the real binary with a connected device, so it also starts the
+/// The hook is the one thing the agent waits for: from start to exit, under 200 ms. Measured on the real binary with a connected device, so it also starts the
 /// detached `sync` (which stops at once: there is no key).
 #[test]
 #[ignore = "slow; run in release mode with the others"]
@@ -178,8 +177,26 @@ fn the_hook_exits_in_under_200_ms() {
     {
         let store = Store::open(dir.path()).unwrap();
         store.meta_set("device_id", "dev-1").unwrap();
+        store.enable_source(Source::ClaudeCode, now()).unwrap();
     }
-    let body = br#"{"hook_event_name":"SessionEnd","session_id":"s1","transcript_path":"/x"}"#;
+    // A folder with an `origin`: the hook asks git about it and remembers the answer.
+    let folder = dir.path().join("work");
+    std::fs::create_dir(&folder).unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/portal.git",
+        ],
+    ] {
+        let done = Command::new("git").args(args).current_dir(&folder).status();
+        assert!(done.unwrap().success());
+    }
+    let body = serde_json::json!({"hook_event_name": "SessionEnd", "session_id": "s1",
+        "transcript_path": "/x", "cwd": folder})
+    .to_string();
     let mut times = Vec::new();
     for _ in 0..15 {
         let started = Instant::now();
@@ -191,7 +208,12 @@ fn the_hook_exits_in_under_200_ms() {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        child.stdin.take().unwrap().write_all(body).unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(body.as_bytes())
+            .unwrap();
         let out = child.wait_with_output().unwrap();
         times.push(started.elapsed());
         assert!(out.status.success());
@@ -305,7 +327,7 @@ fn a_first_sync_of_a_big_transcript_stays_under_30_mb() {
         if let Some(kib) = peak {
             assert!(kib < 30 * 1024, "peak memory {kib} KiB");
         }
-        // The plan's goal is 1 GB in 10 s; a 5x margin keeps a slow CI machine from failing.
+        // The goal is 1 GB in 10 s; a 5x margin keeps a slow CI machine from failing.
         assert!(took < Duration::from_secs(10), "200 MiB took {took:?}");
     }
 }

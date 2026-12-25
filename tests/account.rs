@@ -530,6 +530,63 @@ fn a_login_to_another_organization_after_a_logout_still_discards_the_buffer() {
     assert_eq!(rig.store().pending_counts().unwrap(), (0, 0));
 }
 
+/// What the note about the time away says, before the question about the organization.
+fn noted_before_the_question(text: &str) -> Option<&str> {
+    let (before, _) = text.split_once("Is that your organization?")?;
+    before.lines().find(|l| l.contains("Still on from before"))
+}
+
+#[test]
+fn logging_in_again_says_that_what_was_done_while_logged_out_is_sent() {
+    let rig = Rig::ready();
+    assert_eq!(rig.run(&["login"]).code, 0);
+    // Connected all along: there was no time away.
+    let out = rig.run(&["login"]);
+    assert_eq!(noted_before_the_question(&out.text), None, "{}", out.text);
+
+    assert_eq!(rig.run(&["logout"]).code, 0);
+    let out = rig.run_with(&["login"], "n\n", false, &[]);
+    let note = noted_before_the_question(&out.text).expect("a note");
+    assert!(
+        note.contains("Claude Code, Codex") && note.contains("spendbranch disable <agent>"),
+        "{note}"
+    );
+
+    // The way out it gives works without a connection, and the note follows it.
+    let out = rig.run(&["disable", "codex"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    let out = rig.run_with(&["login"], "n\n", false, &[]);
+    let note = noted_before_the_question(&out.text).expect("a note");
+    assert!(
+        note.contains("Claude Code") && !note.contains("Codex"),
+        "{note}"
+    );
+    assert_eq!(rig.run(&["disable", "claude-code"]).code, 0);
+    let out = rig.run(&["login"]);
+    assert_eq!(noted_before_the_question(&out.text), None, "{}", out.text);
+    // Turned on again, it starts from now.
+    assert_eq!(rig.run(&["enable", "codex"]).code, 0);
+    let store = rig.store();
+    assert!(
+        store
+            .reader_state(Source::Codex)
+            .unwrap()
+            .skip_before
+            .is_some()
+    );
+}
+
+#[test]
+fn another_organization_is_not_told_about_the_time_away() {
+    let rig = Rig::ready();
+    assert_eq!(rig.run(&["logout"]).code, 0);
+    rig.server
+        .configure(|s| s.script.organization_id = Some("org_2".into()));
+    let out = rig.run(&["login"]);
+    assert_eq!(noted_before_the_question(&out.text), None, "{}", out.text);
+    assert!(out.text.contains(messages::BUFFER_DISCARDED));
+}
+
 #[test]
 fn a_running_sync_holds_the_login_back_and_a_late_one_gives_up_cleanly() {
     let rig = Rig::new();
@@ -997,6 +1054,26 @@ fn on_windows_login_refuses_a_key_file_outside_the_profile_before_asking_the_ser
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn on_windows_a_chosen_data_folder_outside_the_profile_is_never_created() {
+    let rig = Rig::new();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let data = elsewhere.path().join("spendbranch");
+    let env = [("SPENDBRANCH_HOME", data.to_str().unwrap())];
+    for command in [&["setup"][..], &["login"], &["sync"], &["status"]] {
+        let out = rig.run_with(command, "y\n", false, &env);
+        assert_ne!(out.code, 0, "{command:?}: {}", out.text);
+        assert!(
+            out.text.contains("outside your user profile"),
+            "{command:?}: {}",
+            out.text
+        );
+        assert!(!data.exists(), "{command:?}");
+    }
+    assert!(rig.paths_seen().is_empty());
+}
+
 /// The data folder of a rig that logged in, now seen from a profile it is not inside.
 #[cfg(windows)]
 fn as_another_profile(profile: &std::path::Path) -> [(&'static str, &str); 1] {
@@ -1051,4 +1128,106 @@ fn on_windows_logout_with_a_key_outside_the_profile_skips_the_revoke_and_clears_
     );
     assert!(!rig.store().is_connected().unwrap());
     assert!(!rig.key_file(Slot::Active), "logout deletes the local key");
+}
+
+#[test]
+fn turned_on_for_another_organization_an_agent_starts_from_that_moment() {
+    let rig = Rig::new();
+    authorize(&rig);
+    rig.run(&["login"]);
+    rig.run(&["enable", "codex"]);
+    rig.server
+        .configure(|s| s.script.organization_id = Some("org_2".into()));
+    rig.run(&["login"]);
+    let before = rig::now_ms();
+    assert_eq!(rig.run(&["enable", "codex"]).code, 0);
+    let store = rig.store();
+    let from = store.reader_state(Source::Codex).unwrap().skip_before;
+    assert!(
+        from.is_some_and(|at| at.millis() >= before),
+        "what was done for the one before is not for this one: {from:?}"
+    );
+}
+
+#[test]
+fn a_logout_takes_the_relay_endpoint_and_every_copy_of_the_key_with_it() {
+    let rig = Rig::new();
+    authorize(&rig);
+    rig.run(&["login"]);
+    assert_eq!(rig.run(&["enable", "claude-code"]).code, 0);
+    assert_eq!(rig.run(&["otel", "claude-code"]).code, 0);
+    let file = |name: &str| rig.dir.path().join(name);
+    assert!(file("otel-claude_code.env").exists());
+    // What a login that was killed leaves behind.
+    let left = ["device.key.pending", "device.key.active.77.tmp"];
+    for name in left {
+        std::fs::write(file(name), "x").unwrap();
+    }
+    let out = rig.run(&["logout"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(out.text.contains(messages::LOGOUT_LOCAL_DELETED));
+    for key in ["relay_token", "relay_port"] {
+        assert_eq!(rig.store().meta_get(key).unwrap(), None, "{key}");
+    }
+    assert!(!file("otel-claude_code.env").exists());
+    assert!(left.iter().all(|name| !file(name).exists()));
+    // Also when there is no connection any more.
+    std::fs::write(file(left[0]), "x").unwrap();
+    assert!(
+        rig.run(&["logout"])
+            .text
+            .contains(messages::ALREADY_DISCONNECTED)
+    );
+    assert!(!file(left[0]).exists());
+}
+
+#[test]
+fn a_login_without_the_keychain_does_not_forget_the_key_left_in_it() {
+    let rig = Rig::new();
+    authorize(&rig);
+    assert_eq!(rig.run(&["login"]).code, 0);
+    // That login was made with a keychain; this one has none.
+    rig.store().meta_set("key_in", "keychain").unwrap();
+    assert_eq!(rig.run(&["login"]).code, 0);
+    let out = rig.run(&["logout"]);
+    assert!(
+        out.text.contains(messages::KEY_LEFT_IN_KEYCHAIN),
+        "{}",
+        out.text
+    );
+}
+
+#[test]
+fn a_key_in_a_keychain_that_cannot_be_opened_is_not_said_to_be_deleted() {
+    let rig = Rig::new();
+    rig.run(&["login"]);
+    // The login was made with a keychain; now there is none, and the file is used instead.
+    rig.store().meta_set("key_in", "keychain").unwrap();
+    for _ in 0..2 {
+        let out = rig.run(&["logout"]);
+        assert!(
+            out.text.contains(messages::KEY_LEFT_IN_KEYCHAIN),
+            "{}",
+            out.text
+        );
+        assert!(!out.text.contains(messages::LOGOUT_LOCAL_DELETED));
+    }
+}
+
+#[test]
+fn a_server_the_person_said_no_to_is_not_the_next_default() {
+    let rig = Rig::new();
+    let out = rig.run_with(&["login"], "n\n", false, &[]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert_eq!(rig.store().meta_get("last_server").unwrap(), None);
+}
+
+#[test]
+fn a_lone_enter_is_asked_again_on_a_narrow_terminal_too() {
+    // Taken as no, it would revoke the device that was just approved.
+    let rig = Rig::new();
+    rig.columns.set(Some(60));
+    let env = [("SPENDBRANCH_NO_BROWSER", "1")];
+    let out = rig.run_with(&["login"], "\ny\n", true, &env);
+    assert!(rig.store().is_connected().unwrap(), "{}", out.text);
 }

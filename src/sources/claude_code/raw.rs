@@ -6,8 +6,7 @@ use serde::Deserialize;
 use std::sync::Arc;
 
 // Only allowlisted fields are named here. Serde skips every other field, the conversation
-// text included, without storing it. A key repeated in one line makes the line unsupported
-// (the reference keeps the last one).
+// text included, without storing it. A key repeated in one line makes the line unsupported.
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub(super) struct Line {
@@ -80,7 +79,7 @@ pub(super) struct Pending {
     pub(super) at: i64,
     pub(super) role: AgentRole,
     pub(super) counters: Counters,
-    /// Served at fast speed, and run in the US: what changes the price of the counters.
+    /// Served at fast speed, and run in the US.
     pub(super) fast: bool,
     pub(super) us: bool,
     pub(super) version: Option<String>,

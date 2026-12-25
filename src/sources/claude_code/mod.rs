@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 pub const PARSER: &str = "claude-code/v3";
 
-/// Exactly what the owner authorizes. Compared as plain strings with the authorization:
+/// Exactly what the company authorizes. Compared as plain strings with the authorization:
 /// changing a single character breaks `enable` (`FIELDS_NOT_AUTHORIZED`).
 pub const FIELDS: [&str; 35] = [
     "type",
@@ -69,6 +69,9 @@ pub struct ReadResult {
     /// Every folder named in what was read. Never serialized.
     #[serde(skip)]
     pub seen_folders: Vec<Arc<str>>,
+    /// Who pays, as the transcript says: a later read of the same file starts from it.
+    #[serde(skip)]
+    pub payer: Option<String>,
     pub new_keys: Vec<String>,
     /// 1-based line numbers the parser could not use.
     pub unsupported_lines: Vec<usize>,

@@ -49,7 +49,7 @@ pub(in crate::commands) fn enable_with(
         say(ctx, &m::not_authorized(agent), 1)?;
         return Ok(Enabled::NotAuthorized);
     };
-    // Every field this reader reads must be on the owner's list, the same names in the same
+    // Every field this reader reads must be on the company's list, the same names in the same
     // order: anything else is refused at upload (`FIELDS_NOT_AUTHORIZED`).
     let (_, fields) = source.reader();
     if !source.is_authorized_by(granted.parser_version.as_str(), &granted.fields) {
@@ -83,7 +83,8 @@ pub(in crate::commands) fn enable_with(
 
 pub fn disable(ctx: &mut Ctx, source: Source) -> Result<i32> {
     let mut account = open(ctx)?;
-    if !account.store.is_connected()? {
+    // Logged out, an agent still on can be turned off: the next login would read it.
+    if !account.store.is_connected()? && !account.store.source_enabled(source)? {
         return say(ctx, m::NOT_CONNECTED, 1);
     }
     account.store.pause_source(source)?;

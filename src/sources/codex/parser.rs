@@ -254,6 +254,10 @@ impl<'a> Parser<'a> {
             }
             return;
         }
+        let thread = usage_of(&p.thread_token_usage);
+        if self.records.is_empty() && thread.is_some() && thread == self.prev_thread {
+            return; // the last record of the read before, written again
+        }
         self.by_response.insert(response_id.to_owned(), usage);
         let speed = self.speed_for(turn_id);
         self.records.push(Record {
@@ -263,7 +267,7 @@ impl<'a> Parser<'a> {
             turn_id: turn_id.to_owned(),
             response_id: response_id.to_owned(),
             usage,
-            thread: usage_of(&p.thread_token_usage),
+            thread,
             model_at_time: self.current_model.clone(),
             folder_at_time: self.current_folder.clone(),
             speed,
@@ -311,6 +315,7 @@ impl<'a> Parser<'a> {
             observations,
             folders,
             folder: self.current_folder,
+            begun_in: meta.folder,
             new_keys,
             last_ordinal: self.last_ordinal,
             foreign_records: self.foreign,

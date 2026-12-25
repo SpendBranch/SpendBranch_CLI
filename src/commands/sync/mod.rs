@@ -9,17 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const INGEST: &str = "/api/ingest/v1/events";
 pub(super) const MAX_PASSES: usize = 100_000;
-pub(in crate::commands) const BOTH: [Source; 4] = [
-    Source::ClaudeCode,
-    Source::Codex,
-    Source::Cursor,
-    Source::Copilot,
-];
 
 /// What this run did, for the last lines.
 #[derive(Default)]
 pub(super) struct Tally {
-    pub(super) collected: u64,
     pub(super) accepted: u64,
     pub(super) sent_any: bool,
     pub(super) rejected: BTreeMap<String, u64>,
@@ -116,7 +109,7 @@ struct Opened {
 
 /// `Err` is the exit code of a run that cannot start: why is already on the screen.
 fn start(ctx: &mut Ctx) -> Result<std::result::Result<Opened, i32>> {
-    let dir = crate::infra::paths::data_dir(ctx.env)?;
+    let dir = account::data_dir(ctx)?;
     let Some(_lock) = lock::try_acquire(&dir)? else {
         return say(ctx, m::SYNC_RUNNING, 0).map(Err);
     };
@@ -207,7 +200,7 @@ pub(super) fn first(ctx: &mut Ctx) -> (Mark, String, String) {
 /// `sync --dry-run`: the same reading and the same batches, over a copy of the state held in
 /// memory, and no request at all.
 pub fn dry_run(ctx: &mut Ctx, import: Option<&Import>) -> Result<i32> {
-    let dir = crate::infra::paths::data_dir(ctx.env)?;
+    let dir = account::data_dir(ctx)?;
     let mut copy = {
         let store = crate::infra::store::Store::open(&dir)?;
         if !store.is_connected()? {
@@ -232,7 +225,7 @@ pub fn dry_run(ctx: &mut Ctx, import: Option<&Import>) -> Result<i32> {
     for body in &preview.bodies {
         say(ctx, &String::from_utf8_lossy(body), 0)?;
     }
-    for source in BOTH {
+    for source in Source::ALL {
         if let Some(n) = tally.held.get(source.name()) {
             say(ctx, &m::dry_run_held(render::agent_name(source), *n), 0)?;
         }
@@ -242,7 +235,7 @@ pub fn dry_run(ctx: &mut Ctx, import: Option<&Import>) -> Result<i32> {
     }
     say(
         ctx,
-        &m::dry_run_end(preview.bodies.len(), preview.events),
+        &m::dry_run_end(preview.bodies.len() as u64, preview.events as u64),
         0,
     )
 }

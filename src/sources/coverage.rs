@@ -14,7 +14,7 @@ pub fn failure_now(source: Source, now: Iso, reason: GapReason) -> CoverageRepor
 }
 
 /// Adds an `observed` report from the earliest event read up to the first gap of this same
-/// read (or now). An `observed` that covered the failure would close the gap on the server.
+/// read (or now). An `observed` that covered the failure would hide it.
 pub fn with_observed(
     source: Source,
     mut coverage: Vec<CoverageReport>,

@@ -1,5 +1,5 @@
 //! `login`, `logout`, `status`, `enable` and `disable`: the device's account and its sources.
-use super::{Ctx, Result, say};
+use super::{Ctx, Refused, Result, say};
 use crate::api::{ApiFailure, CliStatus, ServerUrl, StatusView};
 use crate::auth::{DeviceId, DeviceKey};
 use crate::cli::{VERSION, messages as m};
@@ -8,6 +8,7 @@ use crate::infra::{
     clock,
     http::{Client, Signer},
     keys::{self, KeyStore, Slot},
+    paths,
     store::Store,
 };
 use std::{path::PathBuf, time::Duration};
@@ -16,6 +17,9 @@ const LOGOUT: &str = "/api/cli/v1/logout";
 const STATUS: &str = "/api/cli/v1/status";
 /// Noted while `Slot::Next` may hold a key: with it absent, nobody has to look there.
 pub(super) const CHANGING_KEY: &str = "changing_key";
+/// Where the key was saved: a keychain that is not available later still holds it.
+const KEY_IN: &str = "key_in";
+const IN_KEYCHAIN: &str = "keychain";
 /// How long to wait for the server to say whether it has the new key.
 const PROBE_WAIT: Duration = Duration::from_secs(5);
 
@@ -31,7 +35,25 @@ pub(super) struct Account {
 }
 
 pub(super) fn open(ctx: &Ctx) -> Result<Account> {
-    let dir = crate::infra::paths::data_dir(ctx.env)?;
+    data_dir(ctx)?;
+    open_anywhere(ctx)
+}
+
+/// The data folder, for whoever is about to use it. On Windows one that someone chose has to be
+/// inside the user's profile: elsewhere another user may read or change it.
+pub(super) fn data_dir(ctx: &Ctx) -> Result<PathBuf> {
+    // First: a relative folder is refused for being one.
+    let dir = paths::data_dir(ctx.env)?;
+    let profile = crate::env::user_home(ctx.env);
+    if paths::chosen_dir(ctx.env).is_some() && keys::outside_profile(&dir, profile.as_deref()) {
+        return Err(Refused(m::data_outside_profile(&dir.display().to_string())).into());
+    }
+    Ok(dir)
+}
+
+/// `logout` and `uninstall` clean up wherever the folder is.
+fn open_anywhere(ctx: &Ctx) -> Result<Account> {
+    let dir = paths::data_dir(ctx.env)?;
     let store = Store::open(&dir)?;
     // `SPENDBRANCH_KEY_STORE=file` keeps the key in a file even where a keychain exists:
     // for a headless box, and for tests that must never touch the real keychain.

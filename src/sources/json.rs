@@ -30,7 +30,7 @@ impl Leaf {
         }
     }
 
-    /// `Number.isSafeInteger` in the reference: an integer value within +-(2^53 - 1).
+    /// An integer value within +-(2^53 - 1), which a JSON number holds exactly.
     pub fn safe_int(&self) -> Option<i64> {
         match self {
             Leaf::Num(n) if n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_991.0 => {
@@ -91,7 +91,7 @@ impl<'de> Deserialize<'de> for Leaf {
 }
 
 /// A field that should hold an object. Anything else (string, array, null...) becomes
-/// `Obj(None)` instead of an error, like the reference's `record()`.
+/// `Obj(None)` instead of an error.
 #[derive(Debug)]
 pub struct Obj<T>(pub Option<T>);
 
@@ -141,7 +141,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Obj<T> {
     }
 }
 
-/// A usage counter as the reference reads it: absent or null is unknown, a safe
+/// A usage counter: absent or null is unknown, a safe
 /// non-negative integer up to the contract ceiling is a value, anything else is bad.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Counter {

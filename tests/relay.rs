@@ -82,10 +82,7 @@ impl Relay {
                     TOKEN,
                     &forward,
                     &tx,
-                    PeerChecks {
-                        at_accept: &|_, _| true,
-                        on_connection: &|_, _| true,
-                    },
+                    PeerChecks::this_user(),
                     timeouts,
                 )
                 .unwrap(),
@@ -632,6 +629,7 @@ fn stop_after(child: &mut Child, expected: &str) -> String {
 
 /// What `otel` handed the agent: (port, token).
 fn agent_endpoint(rig: &Rig) -> (u16, String) {
+    assert_eq!(rig.run(&["enable", "claude-code"]).code, 0);
     assert_eq!(rig.run(&["otel", "claude-code"]).code, 0);
     let store = rig.store();
     let port = store
@@ -717,8 +715,21 @@ fn after_a_login_to_another_organization_the_relay_sends_nothing_until_it_is_sta
         .configure(|s| s.script.organization_id = Some("org_2".into()));
     assert_eq!(rig.run(&["login"]).code, 0);
 
-    assert_ne!(post_to(port, &token, &sample()).0, 200);
+    post_to(port, &token, &sample());
     assert_eq!(sent(), before, "nothing went to the other organization");
+    // Turned on for the new one, this relay is still the one started for the old one...
+    assert_eq!(rig.run(&["enable", "claude-code"]).code, 0);
+    assert_ne!(post_to(port, &token, &sample()).0, 200);
+    assert_eq!(sent(), before);
+    // ...and another only starts once the person points the agent at it again.
+    let out = rig.run(&["relay"]);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.text
+            .contains(spendbranch::cli::messages::RELAY_NEEDS_OTEL),
+        "{}",
+        out.text
+    );
 }
 
 #[test]
@@ -762,7 +773,7 @@ fn the_program_forwards_signed_what_passed_the_filter_and_keeps_nothing() {
     );
 
     let mut child = child;
-    let out = stop_after(&mut child, "Dropped 1 batch(es) so far:");
+    let out = stop_after(&mut child, "Dropped 1 batch so far:");
     let mut err = String::new();
     child
         .0
@@ -810,7 +821,7 @@ fn the_program_discards_what_comes_from_a_paused_agent_and_says_so() {
     assert!(body.contains("rejectedLogRecords"), "{body}");
     assert!(rig.server.state.lock().unwrap().otlp.received.is_empty());
 
-    stop_after(&mut child, "Discarded 1 batch(es) so far:");
+    stop_after(&mut child, "Discarded 1 batch so far:");
 }
 
 #[test]
@@ -838,7 +849,7 @@ fn the_program_discards_while_the_last_authorization_it_saw_is_outdated() {
     assert_eq!(post_to(port, &token, &sample()), (200, "{}".to_owned()));
 
     let why = spendbranch::cli::messages::different_fields("Claude Code");
-    stop_after(&mut child, &format!("Discarded 1 batch(es) so far: {why}"));
+    stop_after(&mut child, &format!("Discarded 1 batch so far: {why}"));
 }
 
 #[test]
@@ -927,6 +938,7 @@ fn the_program_refuses_a_busy_port_an_unpaired_device_and_a_missing_otel() {
 
     authorize(&rig);
     assert_eq!(rig.run(&["login"]).code, 0);
+    assert_eq!(rig.run(&["enable", "claude-code"]).code, 0);
     let (code, said) = run(None);
     assert_eq!(code, Some(1));
     assert!(

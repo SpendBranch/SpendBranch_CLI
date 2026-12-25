@@ -1,6 +1,6 @@
 //! The `ingest/v1` contract (schema/ingest-v1.json) as Rust types. Pure: no I/O.
 //! Every text type validates in its constructor, so an invalid value cannot exist.
-//! Only deltas travel: the server never sums totals.
+//! Only deltas travel, never totals.
 use serde::{Deserialize, Serialize};
 
 pub const CONTRACT_VERSION: &str = "ingest/v1";
@@ -18,6 +18,9 @@ pub enum Source {
 }
 
 impl Source {
+    /// Every agent, in the order the screens list them.
+    pub const ALL: [Self; 4] = [Self::ClaudeCode, Self::Codex, Self::Cursor, Self::Copilot];
+
     /// The contract's name for the source, also the key used in `state.db`.
     pub fn name(self) -> &'static str {
         match self {

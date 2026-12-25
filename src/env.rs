@@ -10,8 +10,8 @@ pub fn user_home(env: Env) -> Option<std::path::PathBuf> {
     env(var).filter(|v| !v.is_empty()).map(Into::into)
 }
 
-/// An agent's own configuration folder: `$CLAUDE_CONFIG_DIR` or `~/.claude`, `$CODEX_HOME` or
-/// `~/.codex`. The one place that decides it, for the readers and for the hook files alike.
+/// An agent's own configuration folder: its variable (`$CLAUDE_CONFIG_DIR`), or its folder in the
+/// home (`~/.claude`). The one place that decides it, for the readers and for the hook files alike.
 pub fn agent_dir(env: Env, source: crate::contract::Source) -> Option<std::path::PathBuf> {
     use crate::contract::Source;
     let (var, dot) = match source {

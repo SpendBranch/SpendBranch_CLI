@@ -129,7 +129,7 @@ pub fn read_all_checked(
         filter_version: state.filter.version(),
         ..ReadOutcome::empty(Source::Cursor, now)
     };
-    let mut resolver = RepoResolver::new(cfg.home.clone());
+    let mut resolver = RepoResolver::new(cfg.home.clone()).knowing(state.repositories.clone());
     let mut folders = Folders::default();
     let mut fresh = HashSet::new();
     let mut cursors = HashMap::new();
@@ -207,7 +207,7 @@ pub fn read_all_checked(
             .get(&key)
             .and_then(|s| serde_json::from_str::<OffsetCursor>(s).ok());
         let mut parsed = Vec::new();
-        match read_jsonl_incremental(&path, prev.as_ref(), |line| {
+        match read_jsonl_incremental(&path, prev.as_ref(), |_, line| {
             if let Some(item) = cursor::parse_agent_line(line) {
                 parsed.push(item);
             }
@@ -257,6 +257,7 @@ pub fn read_all_checked(
         }
     }
 
+    out.repositories = resolver.found;
     settle(&mut out, &state.cursors, cursors);
     out
 }

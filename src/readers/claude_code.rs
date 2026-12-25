@@ -66,6 +66,9 @@ struct FileCursor {
     offset: u64,
     /// Fingerprint of the bytes just before `offset`.
     tail: u64,
+    /// Who pays, when a line before `offset` said so.
+    #[serde(default)]
+    payer: Option<String>,
 }
 
 struct FileRead {
@@ -76,11 +79,19 @@ struct FileRead {
     result: Option<crate::sources::claude_code::ReadResult>,
 }
 
-/// `"requestId":"<id>"` anywhere in the line: the key of the message the line belongs to.
-fn request_key(line: &str) -> Option<&str> {
-    let rest = &line[line.find("\"requestId\":\"")? + 13..];
-    let id = &rest[..rest.find('"')?];
-    (!id.is_empty()).then_some(id)
+/// The key of the message the line belongs to: `"requestId":"<id>"` anywhere in it, else the
+/// message's own id.
+fn message_key(line: &str) -> Option<&str> {
+    let after = |mark: &str| {
+        let rest = &line[line.find(mark)? + mark.len()..];
+        let id = &rest[..rest.find('"')?];
+        (!id.is_empty()).then_some(id)
+    };
+    after("\"requestId\":\"").or_else(|| {
+        line.contains("\"type\":\"assistant\"")
+            .then(|| after("\"id\":\"msg_"))
+            .flatten()
+    })
 }
 
 /// What the file looks like now.
@@ -92,7 +103,7 @@ struct Stat {
 }
 
 impl Stat {
-    fn cursor(&self, offset: u64, tail: u64) -> FileCursor {
+    fn cursor(&self, offset: u64, tail: u64, payer: Option<String>) -> FileCursor {
         FileCursor {
             dev: self.dev,
             ino: self.ino,
@@ -100,13 +111,14 @@ impl Stat {
             mtime_ms: self.mtime_ms,
             offset,
             tail,
+            payer,
         }
     }
 
     /// Nothing new to read: the cursor only learns the file's present size and time.
-    fn quiet(&self, offset: u64, tail: u64) -> FileRead {
+    fn quiet(&self, offset: u64, tail: u64, payer: Option<String>) -> FileRead {
         FileRead {
-            cursor: self.cursor(offset, tail),
+            cursor: self.cursor(offset, tail, payer),
             fed: 0,
             non_empty: 0,
             result: None,
@@ -130,6 +142,8 @@ struct Pass<'a> {
     /// The last message may still be growing: it is held back.
     recent: bool,
     max_line: usize,
+    /// Who pays, as said before `start`.
+    payer: Option<String>,
 }
 
 fn read_file(
@@ -156,17 +170,18 @@ fn read_file(
         && k.mtime_ms == stat.mtime_ms
         && k.offset == stat.size
     {
-        return Ok(Some(stat.quiet(k.offset, k.tail)));
+        return Ok(Some(stat.quiet(k.offset, k.tail, k.payer.clone())));
     }
     let mut file = File::open(path)?;
     let start = start_of(&mut file, known, same_file, stat.size);
+    let payer = known.filter(|_| start > 0).and_then(|k| k.payer.clone());
     if stat.size == start {
         let tail = if start == 0 {
             0
         } else {
             known.map_or(0, |k| k.tail)
         };
-        return Ok(Some(stat.quiet(start, tail)));
+        return Ok(Some(stat.quiet(start, tail, payer)));
     }
     // A modification time well ahead of the clock (the clock was set back, a file was copied)
     // says nothing about the age. Then only a file that changed since the last read is still
@@ -182,6 +197,7 @@ fn read_file(
         seen,
         recent,
         max_line,
+        payer,
     };
     stream_new(file, start, &stat, &pass).map(Some)
 }
@@ -193,7 +209,7 @@ fn stream_new(mut file: File, start: u64, stat: &Stat, pass: &Pass) -> io::Resul
         subagent_file: pass.role == AgentRole::Subagent,
         seen: Some(pass.seen),
     };
-    let mut parser = Parser::new(&options);
+    let mut parser = Parser::new(&options).paid_by(pass.payer.clone());
     let (mut fed, mut non_empty) = (0usize, 0usize);
     let mut feed = |bytes: &[u8], too_long: bool| {
         fed += 1;
@@ -219,7 +235,7 @@ fn stream_new(mut file: File, start: u64, stat: &Stat, pass: &Pass) -> io::Resul
             break;
         };
         let text = String::from_utf8_lossy(&buf);
-        let key = if too_long { None } else { request_key(&text) };
+        let key = if too_long { None } else { message_key(&text) };
         open_message.push(&buf, too_long, line_start, key, &mut feed);
     }
     let end = open_message
@@ -231,11 +247,12 @@ fn stream_new(mut file: File, start: u64, stat: &Stat, pass: &Pass) -> io::Resul
     } else {
         tail_hash(&mut file, end)?
     };
+    let result = parser.finish();
     Ok(FileRead {
-        cursor: stat.cursor(end, tail),
+        cursor: stat.cursor(end, tail, result.payer.clone()),
         fed,
         non_empty,
-        result: Some(parser.finish()),
+        result: Some(result),
     })
 }
 
@@ -315,7 +332,7 @@ impl<'a> Scan<'a> {
             },
             fresh: HashSet::new(),
             local,
-            repos: RepoResolver::new(config.home.clone()),
+            repos: RepoResolver::new(config.home.clone()).knowing(state.repositories.clone()),
             folders: Folders::default(),
             cursors: HashMap::new(),
             unsupported: Vec::new(),
@@ -459,6 +476,7 @@ impl<'a> Scan<'a> {
         settle(&mut self.out, &self.state.cursors, self.cursors);
         self.out.unsupported_files = self.unsupported;
         self.out.untested_version = self.untested;
+        self.out.repositories = self.repos.found;
         self.out
     }
 }

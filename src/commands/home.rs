@@ -5,11 +5,11 @@ use crate::cli::render;
 use crate::cli::screen::{Home, HomeAgent};
 use crate::contract::{Iso, Source};
 use crate::hooks::State;
-use crate::infra::{paths, store::Store};
+use crate::infra::store::Store;
 use std::path::Path;
 
 pub fn home(ctx: &Ctx) -> Home {
-    match paths::data_dir(ctx.env) {
+    match account::data_dir(ctx) {
         Ok(dir) if Store::exists(&dir) => read(ctx, &dir).unwrap_or(Home::Unreadable),
         _ => Home::NotConnected,
     }
@@ -21,12 +21,18 @@ fn read(ctx: &Ctx, dir: &Path) -> Result<Home> {
         return Ok(Home::NotConnected);
     }
     let mut agents = Vec::new();
-    for source in [Source::ClaudeCode, Source::Codex] {
+    for source in Source::ALL {
+        let (reading, hooks) = (store.source_enabled(source)?, hooks::supports_hooks(source));
+        if !reading && !hooks {
+            continue;
+        }
         agents.push(HomeAgent {
-            name: render::agent_name(source),
-            arg: source.arg(),
-            reading: store.source_enabled(source)?,
-            hooked: hooks::view(ctx, source).state == State::Installed,
+            name: match source {
+                Source::Copilot => "Copilot", // the pane is narrow
+                other => render::agent_name(other),
+            },
+            reading,
+            hooked: hooks.then(|| hooks::state(ctx, source) == State::Installed),
         });
     }
     let now = account::now();

@@ -191,15 +191,27 @@ taken for Codex, any other `.jsonl` for Claude Code. What was already sent is no
   collected.
 - Leaving a folder out discards what of it was waiting to upload. Taking it back does not send what
   you did there meanwhile. What was already uploaded stays on the server.
+- Orca keeps its git worktrees in `~/orca/workspaces`. With `only`, that folder has to be on the
+  list too: `spendbranch projects include ~/orca/workspaces`. `projects` and `status` say so when
+  it is missing.
+- A worktree removed before the next sync keeps its repository in Claude Code sessions, as long as
+  the hook or a sync saw the folder while it existed.
 - OpenTelemetry does not say the folder, so `spendbranch relay` discards everything while a folder
   is left out.
 - `spendbranch disable <agent>` pauses an agent: what was waiting is discarded, and what you do
   while it is off is never read.
+- `logout` does not pause: back in the same organization, what the agents still on did meanwhile is
+  sent too, and the login says so before asking you to confirm. To leave it out, run
+  `spendbranch disable <agent>` before you log in again.
+- `spendbranch otel` and `spendbranch relay` need Claude Code to be on
+  (`spendbranch enable claude-code`).
 
 ### How uploads behave
 
 - `sync` reads what is new into a local buffer, then sends the buffer in batches. Nothing leaves
   the buffer until the server has answered for it.
+- The buffer holds 100,000 events or 50 MB. When it is full, reading waits for room. A single read
+  bigger than that, like the first one of a long history, still goes in whole.
 - The end of a session starts a sync at most every 2 minutes; any other hook event at most every
   10 minutes.
 - A sync started by the schedule or by a hook also puts back the schedule and the hooks that `setup`
@@ -210,9 +222,12 @@ taken for Codex, any other `.jsonl` for Claude Code. What was already sent is no
 - During a sync, what the company authorized is asked at most every 10 minutes, or on every sync
   while it keeps an agent from being read; `spendbranch status` always asks the server.
 - A batch the server refuses as out of contract, or as too large, is split until the item at
-  fault is alone; only that item is dropped, and `status` counts it.
+  fault is alone; only that item is dropped, and `status` counts it. When one after another is
+  refused and nothing goes through, the sync stops and the rest stays in the buffer.
 - A batch that keeps getting server errors is split the same way. An item that keeps failing on its
   own is never dropped: it stays in the buffer, is tried again on later uploads, and `status` says so.
+- An agent turned off, a folder left out or a logout while a sync waits to try again takes effect
+  at once: what it left out is not sent.
 
 ## Uninstall
 
@@ -232,6 +247,10 @@ It asks first, then:
 4. deletes the data folder and the program itself.
 
 `spendbranch uninstall --yes` does the same without the question, for scripts.
+
+A step that fails does not stop the others, and each one says what is left. If a hook could not be
+removed, the program, its `PATH` lines and the data folder stay, because the agent would still start
+it: fix the file it names and run `spendbranch uninstall` again.
 
 If you set `SPENDBRANCH_HOME` to a folder that is not named `spendbranch`, that folder is left as
 it is: delete what you want from it yourself.

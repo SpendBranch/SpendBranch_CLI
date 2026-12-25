@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PARSER: &str = "codex/v3";
 
-/// Exactly what the owner authorizes: see `claude_code::FIELDS`.
+/// Exactly what the company authorizes: see `claude_code::FIELDS`.
 pub const FIELDS: [&str; 28] = [
     "timestamp",
     "type",
@@ -77,6 +77,10 @@ pub struct ReadResult {
     /// The folder in force at the end of what was read. Never serialized.
     #[serde(skip)]
     pub folder: Option<String>,
+    /// The folder the session began in, the one its repository and branch are of. Never
+    /// serialized.
+    #[serde(skip)]
+    pub begun_in: Option<String>,
     pub new_keys: Vec<String>,
     pub last_ordinal: i64,
     pub foreign_records: usize,
@@ -100,6 +104,7 @@ fn empty(format: Format, unsupported: Vec<UnsupportedLine>) -> ReadResult {
         observations: vec![],
         folders: vec![],
         folder: None,
+        begun_in: None,
         new_keys: vec![],
         last_ordinal: -1,
         foreign_records: 0,

@@ -15,13 +15,6 @@ use crate::infra::clock;
 use crate::sources::folders::Rule;
 use std::io::{self, Write};
 
-const AGENTS: [Source; 4] = [
-    Source::ClaudeCode,
-    Source::Codex,
-    Source::Cursor,
-    Source::Copilot,
-];
-
 pub(super) fn run(
     ctx: &mut Ctx,
     server: Option<String>,
@@ -51,7 +44,7 @@ pub(super) fn run(
         "",
     )?;
 
-    let asked: Vec<Source> = AGENTS
+    let asked: Vec<Source> = Source::ALL
         .into_iter()
         .filter(|s| only.is_none_or(|o| o == *s))
         .collect();
@@ -73,18 +66,20 @@ pub(super) fn run(
             }
         })
         .collect();
-    let seen: Vec<String> = asked
+    let missing: Vec<Source> = asked
         .iter()
+        .copied()
         .filter(|s| {
-            found.contains(s) || only.is_some() || matches!(s, Source::ClaudeCode | Source::Codex)
+            !found.contains(s)
+                && (only.is_some() || matches!(s, Source::ClaudeCode | Source::Codex))
         })
-        .map(|s| {
-            let there = if found.contains(s) {
-                "found"
-            } else {
-                "not found"
-            };
-            format!("{} {there}", render::agent_name(*s))
+        .collect();
+    let seen: Vec<String> = [(&found, "found"), (&missing, "not found")]
+        .into_iter()
+        .filter(|(sources, _)| !sources.is_empty())
+        .map(|(sources, there)| {
+            let names: Vec<_> = sources.iter().map(|s| render::agent_name(*s)).collect();
+            format!("{} {there}", names.join(", "))
         })
         .collect();
     if found.is_empty() {

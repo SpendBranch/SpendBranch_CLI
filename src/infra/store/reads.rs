@@ -1,6 +1,6 @@
 //! What readers leave behind: the buffer, pending coverage, seen keys and cursors, all
 //! committed together.
-use super::{Result, Store, account::paused, filter};
+use super::{Result, Store, account::paused, filter, repositories};
 use crate::contract::{CoverageReport, Iso, Source};
 use crate::sources::folders::Folder;
 use crate::sources::outcome::{ReadOutcome, ReaderState, SeenAccount};
@@ -9,10 +9,12 @@ use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 /// The `meta` key of the local Claude account as last seen.
 const CLAUDE_ACCOUNT: &str = "claude_account";
 
-/// How long an event key is remembered. The privacy notice publishes it (`cli-seen-keys`).
+/// How long an event key is remembered.
 pub use crate::sources::outcome::SEEN_KEEP_MS;
 
-/// Buffer ceiling. Past it nothing is discarded: the reader records a `buffer_full` gap.
+/// Buffer ceiling. Past it nothing is discarded: the reader records a `buffer_full` gap. One read
+/// bigger than all of it (a long history, the first time) goes in whole while nothing of its
+/// agent waits: it would never fit otherwise.
 #[derive(Clone, Copy, Debug)]
 pub struct SpoolLimits {
     pub items: u64,
@@ -80,8 +82,8 @@ impl Store {
             .flatten();
         let conn = &self.conn;
         let is_seen = move |hash: u64| {
-            // A failed lookup counts as "not seen": the worst case is sending an event twice,
-            // which the server drops. The opposite mistake would lose it.
+            // A failed lookup counts as "not seen": sending an event twice counts it once, and the
+            // opposite mistake would lose it.
             conn.prepare_cached("SELECT 1 FROM seen WHERE source = ?1 AND key_hash = ?2")
                 .and_then(|mut q| q.exists(params![name, hash as i64]))
                 .unwrap_or(false)
@@ -89,6 +91,7 @@ impl Store {
         let mut state = ReaderState::new(cursors, unsupported, untested, is_seen);
         state.skip_before = skip_before.and_then(Iso::from_millis);
         state.filter = self.folder_filter()?;
+        state.repositories = self.repositories()?;
         if source == Source::ClaudeCode {
             state.account = self
                 .meta_get(CLAUDE_ACCOUNT)?
@@ -108,8 +111,7 @@ impl Store {
     }
 
     /// Buffer, pending coverage, seen keys and cursors in ONE transaction. Either all of it
-    /// is saved or none: a crash before the commit repeats the read (the server drops the
-    /// repeat), a crash after it finds the cursor already moved.
+    /// is saved or none: a crash before the commit repeats the read, a crash after it finds the cursor already moved.
     ///
     /// A changed local account is saved first and on its own: a read that keeps nothing still saw
     /// it, and forgetting that would let a switch there and back pass unnoticed. A crash after it
@@ -118,8 +120,7 @@ impl Store {
         if let Some(account) = &outcome.account {
             self.meta_set(CLAUDE_ACCOUNT, &serde_json::to_string(account)?)?;
         }
-        // An event more than a day ahead of this clock cannot be right (the server would hold it
-        // as CLOCK_SKEW for a day and then we would drop it): it never enters the buffer.
+        // An event more than a day ahead of this clock cannot be right: it never enters the buffer.
         let latest = outcome.read_at.millis() + crate::sync::CLOCK_SKEW_CAP_MS;
         let (mut payloads, mut folders, mut future) = (Vec::new(), Vec::new(), 0usize);
         for (i, observation) in outcome.observations.iter().enumerate() {
@@ -128,7 +129,10 @@ impl Store {
                 continue;
             }
             payloads.push(serde_json::to_string(observation)?);
-            folders.push(outcome.folders.get(i).and_then(Option::as_deref));
+            folders.push((
+                outcome.folders.get(i).and_then(Option::as_deref),
+                outcome.named_by.get(&i).map(|f| &**f),
+            ));
         }
         // Immediate: take the write lock now, waiting for it. A transaction that starts as a
         // read and later wants to write fails at once if another process wrote in between.
@@ -138,7 +142,7 @@ impl Store {
         if paused(&tx, outcome.source.name())? || filter::version(&tx)? != outcome.filter_version {
             return Ok(Commit::Dropped);
         }
-        if !fits(&tx, &payloads, limits)? {
+        if !fits(&tx, outcome.source.name(), &payloads, limits)? {
             return Ok(Commit::Full); // the transaction is dropped: nothing is written
         }
         let name = outcome.source.name();
@@ -146,6 +150,7 @@ impl Store {
         write_seen(&tx, name, outcome)?;
         write_cursors(&tx, name, outcome)?;
         write_unsupported(&tx, name, outcome)?;
+        repositories::write(&tx, &outcome.repositories, outcome.read_at)?;
         tx.execute(
             "INSERT INTO source(name, last_read_at, untested_version) VALUES(?1, ?2, ?3)
              ON CONFLICT(name) DO UPDATE SET last_read_at = excluded.last_read_at,
@@ -172,6 +177,40 @@ impl Store {
         Ok(())
     }
 
+    /// Records the gap of a read the full buffer refused. While nothing of the source was read
+    /// in between, the gap already waiting grows instead of getting a neighbour.
+    pub fn add_full_gap(&mut self, gap: &CoverageReport, last_read: Option<Iso>) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let waiting: Vec<(i64, String)> = {
+            let mut query = tx.prepare_cached(
+                "SELECT id, payload FROM pending_coverage
+                 WHERE json_extract(payload, '$.source') = ?1
+                   AND json_extract(payload, '$.reason') = 'buffer_full'",
+            )?;
+            let rows = query.query_map([gap.source().name()], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut from = gap.from();
+        for (id, payload) in waiting {
+            let Ok(before) = serde_json::from_str::<CoverageReport>(&payload) else {
+                continue;
+            };
+            if last_read.is_none_or(|read| before.to() >= read) {
+                from = from.min(before.from());
+                tx.execute("DELETE FROM pending_coverage WHERE id = ?1", [id])?;
+            }
+        }
+        let whole = CoverageReport::new(gap.source(), from, gap.to(), gap.state());
+        tx.execute(
+            "INSERT INTO pending_coverage(payload) VALUES(?1)",
+            [serde_json::to_string(whole.as_ref().unwrap_or(gap))?],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Items waiting in the buffer and the coverage reports waiting to be sent.
     pub fn pending_counts(&self) -> Result<(u64, u64)> {
         let one = |sql: &str| -> Result<u64> {
@@ -184,8 +223,8 @@ impl Store {
     }
 }
 
-/// Whether the new payloads fit in the buffer, by count and by size.
-fn fits(tx: &Transaction, payloads: &[String], limits: SpoolLimits) -> Result<bool> {
+/// Whether the new payloads fit in the buffer, by count and by size (see [`SpoolLimits`]).
+fn fits(tx: &Transaction, source: &str, payloads: &[String], limits: SpoolLimits) -> Result<bool> {
     if payloads.is_empty() {
         return Ok(true);
     }
@@ -194,10 +233,19 @@ fn fits(tx: &Transaction, payloads: &[String], limits: SpoolLimits) -> Result<bo
             Ok((r.get(0)?, r.get(1)?))
         })?;
     let added: u64 = payloads.iter().map(|p| p.len() as u64 + 1).sum();
-    Ok(
-        items as u64 + payloads.len() as u64 <= limits.items
-            && bytes as u64 + added <= limits.bytes,
-    )
+    let count = payloads.len() as u64;
+    if items as u64 + count <= limits.items && bytes as u64 + added <= limits.bytes {
+        return Ok(true);
+    }
+    let never_fits = count > limits.items || added > limits.bytes;
+    Ok(never_fits && !waits(tx, source)?)
+}
+
+/// Whether anything of this agent is in the buffer.
+fn waits(tx: &Transaction, source: &str) -> Result<bool> {
+    let mut query =
+        tx.prepare_cached("SELECT 1 FROM spool WHERE json_extract(payload, '$.source') = ?1")?;
+    Ok(query.exists([source])?)
 }
 
 /// The observations and the coverage reports, and the count of events turned away for being in
@@ -206,15 +254,21 @@ fn write_buffer(
     tx: &Transaction,
     outcome: &ReadOutcome,
     payloads: &[String],
-    folders: &[Option<&Folder>],
+    folders: &[(Option<&Folder>, Option<&Folder>)],
     future: usize,
 ) -> Result<()> {
-    let mut insert =
-        tx.prepare_cached("INSERT INTO spool(payload, queued_at, folder) VALUES(?1, ?2, ?3)")?;
-    for (payload, folder) in payloads.iter().zip(folders) {
+    let mut insert = tx.prepare_cached(
+        "INSERT INTO spool(payload, queued_at, folder, begun_in) VALUES(?1, ?2, ?3, ?4)",
+    )?;
+    let text = |folder: &Option<&Folder>| folder.map(serde_json::to_string).transpose();
+    for (payload, (folder, begun_in)) in payloads.iter().zip(folders) {
         // Written out row by row: the texts of every row at once are a lot to hold.
-        let folder = folder.map(serde_json::to_string).transpose()?;
-        insert.execute(params![payload, outcome.read_at.millis(), folder])?;
+        insert.execute(params![
+            payload,
+            outcome.read_at.millis(),
+            text(folder)?,
+            text(begun_in)?
+        ])?;
     }
     if future > 0 {
         tx.execute(

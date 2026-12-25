@@ -22,6 +22,8 @@ mod contract;
 mod filter;
 #[path = "fixtures.rs"]
 mod fixtures;
+#[path = "four_agents.rs"]
+mod four_agents;
 #[path = "hooks.rs"]
 mod hooks;
 #[path = "hooks_cli.rs"]
@@ -58,8 +60,6 @@ mod relay_rules;
 mod renew;
 #[path = "repair.rs"]
 mod repair;
-#[path = "retention_terms.rs"]
-mod retention_terms;
 #[path = "scheduler.rs"]
 mod scheduler;
 #[path = "setup.rs"]

@@ -51,6 +51,7 @@ fn a_homebrew_version_folder_becomes_the_opt_path_that_survives_upgrades() {
 
 // --- the schedule ---------------------------------------------------------------------
 
+#[cfg(unix)] // The folder is a path of the pretend system.
 #[test]
 fn systemd_gets_a_service_and_a_timer_that_run_the_sync_every_half_hour_and_at_login() {
     let rig = Rig::new();
@@ -94,6 +95,7 @@ fn installing_the_schedule_again_leaves_the_same_files_and_one_timer() {
     assert_eq!(fs::read_dir(rig.unit_dir()).unwrap().count(), 2);
 }
 
+#[cfg(unix)] // The folder is a path of the pretend system.
 #[test]
 fn without_systemd_the_crontab_gets_our_lines_and_the_others_stay() {
     let rig = Rig::new();
@@ -516,4 +518,28 @@ fn a_home_with_a_dollar_is_written_as_it_is_in_the_systemd_environment() {
         unit.contains("Environment=\"SPENDBRANCH_HOME=/data/$HOME-ish\""),
         "Environment= does not expand `$`: doubling it would change the folder\n{unit}"
     );
+}
+
+#[cfg(unix)] // The folder is a path of the pretend system.
+#[test]
+fn the_schedule_finds_the_data_folder_of_this_terminal() {
+    // systemd, launchd and cron do not see what the shell files export.
+    let rig = Rig::new();
+    let xdg = rig.dir.path().join("cfg");
+    let text = xdg.to_str().unwrap();
+    rig.install_schedule(Platform::Linux, &[("XDG_CONFIG_HOME", text)])
+        .unwrap();
+    let service =
+        std::fs::read_to_string(xdg.join("systemd/user/spendbranch-sync.service")).unwrap();
+    let data = xdg.join("spendbranch");
+    assert!(
+        service.contains(&format!("SPENDBRANCH_HOME={}", data.display())),
+        "{service}"
+    );
+    // The usual place needs no word.
+    let plain = Rig::new();
+    plain.install_schedule(Platform::Linux, &[]).unwrap();
+    let service =
+        std::fs::read_to_string(plain.unit_dir().join("spendbranch-sync.service")).unwrap();
+    assert!(!service.contains("SPENDBRANCH_HOME"), "{service}");
 }

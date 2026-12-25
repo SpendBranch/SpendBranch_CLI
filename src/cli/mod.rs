@@ -59,6 +59,10 @@ pub fn run_with(args: &[String], env: Env, io: &mut Io) -> i32 {
     match dispatch(args, env, io) {
         Ok(code) => code,
         Err(e) => {
+            if let Some(refused) = e.downcast_ref::<commands::Refused>() {
+                let _ = writeln!(io.out, "{refused}");
+                return 1;
+            }
             // `eprintln!` panics when stderr cannot be written; a failed message is no reason to crash.
             let _ = writeln!(std::io::stderr(), "unexpected error: {e}");
             1

@@ -66,6 +66,16 @@ pub struct PeerChecks<'a> {
     pub on_connection: PeerCheck<'a>,
 }
 
+impl PeerChecks<'static> {
+    /// Only clients of this user get in.
+    pub fn this_user() -> Self {
+        Self {
+            at_accept: &same_user_quick,
+            on_connection: &same_user_slow,
+        }
+    }
+}
+
 /// Serves until `stop` is set; after setting it, connect to the listener once, so the wait for
 /// the next connection ends. Connections are handled on their own threads, at most 32 at once.
 /// Only a request that carries `token` gets past the door.
@@ -76,14 +86,18 @@ pub fn serve(
     forward: Forward,
     events: &Sender<Event>,
 ) -> io::Result<()> {
-    let checks = PeerChecks {
-        at_accept: &same_user_quick,
-        on_connection: &same_user_slow,
-    };
-    serve_checked(listener, stop, token, forward, events, checks)
+    serve_with(
+        listener,
+        stop,
+        token,
+        forward,
+        events,
+        PeerChecks::this_user(),
+        Timeouts::default(),
+    )
 }
 
-/// Timeouts enforced per connection; tests can supply tight durations so slow-client tests finish quickly.
+/// How long a connection may take.
 #[derive(Clone, Copy)]
 pub struct Timeouts {
     pub read: Duration,
@@ -101,27 +115,7 @@ impl Default for Timeouts {
     }
 }
 
-/// `serve`, with the user checks given.
-pub fn serve_checked(
-    listener: &TcpListener,
-    stop: &AtomicBool,
-    token: &str,
-    forward: Forward,
-    events: &Sender<Event>,
-    checks: PeerChecks,
-) -> io::Result<()> {
-    serve_with(
-        listener,
-        stop,
-        token,
-        forward,
-        events,
-        checks,
-        Timeouts::default(),
-    )
-}
-
-/// `serve`, with custom peer checks and connection timeouts.
+/// `serve`, with the user checks and the timeouts given.
 pub fn serve_with(
     listener: &TcpListener,
     stop: &AtomicBool,

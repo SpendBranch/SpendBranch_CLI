@@ -1,6 +1,6 @@
 //! Owner-only files and folders: 0700 / 0600 on Unix. On Windows the protection
-//! is the ACL of the user's own profile folder, so nothing extra is done there (the key file
-//! store refuses a folder outside the profile: see `keys::KeyFiles::in_profile`).
+//! is the ACL of the user's own profile folder, so nothing extra is done there (a
+//! folder chosen outside the profile is refused: see `keys::outside_profile`).
 use std::{
     fs::{self, File, OpenOptions},
     io,
@@ -125,6 +125,14 @@ pub fn open(path: &Path, append: bool) -> io::Result<File> {
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
     }
     Ok(file)
+}
+
+/// Deletes the file; one that is not there is fine.
+pub fn remove(path: &Path) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// Replaces the content of an owner-only file.

@@ -1,4 +1,4 @@
-//! Guards the F0 contract: the schema is valid, every fixture is complete and
+//! Guards the contract: the schema is valid, every fixture is complete and
 //! every expected observation conforms to `schema/ingest-v1.json`.
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};

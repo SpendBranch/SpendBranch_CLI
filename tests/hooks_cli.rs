@@ -121,7 +121,12 @@ fn a_file_that_is_not_valid_json_is_never_touched() {
     let rig = Rig::new();
     let file = codex_file(&rig);
     fs::create_dir_all(file.parent().unwrap()).unwrap();
-    for content in [&b"{ nope"[..], b"[]", b"\xff\xfe\x00"] {
+    // Each one names the program: a hook may be in there, so removing it is not said to be done.
+    for content in [
+        &b"{ spendbranch"[..],
+        b"[\"spendbranch\"]",
+        b"\xff\xfe\x00spendbranch",
+    ] {
         fs::write(&file, content).unwrap();
         for action in ["install", "uninstall"] {
             let out = rig.run(&["hooks", action, "codex"]);
@@ -191,7 +196,7 @@ fn a_symlinked_settings_file_stays_a_symlink() {
 }
 
 #[test]
-fn the_old_typescript_line_is_replaced_when_installing() {
+fn the_line_of_an_older_version_is_replaced_when_installing() {
     let rig = Rig::new();
     let file = claude_file(&rig);
     fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -505,7 +510,8 @@ fn a_path_cmd_would_cut_gets_no_codex_hook_and_says_why() {
         (r"C:\Users\R&D\spendbranch.exe", 1),
         (r"C:\Users\a^b\spendbranch.exe", 1),
         (r"C:\Users\me@corp\spendbranch.exe", 1),
-        (r"C:\Users\Joe (Work)\spendbranch.exe", 0),
+        (r"C:\Users\Joe (Work)\spendbranch.exe", 1),
+        (r"C:\Users\Joe Work\spendbranch.exe", 0),
     ] {
         let mut rig = Rig::new();
         rig.system.exe = exe.into();
@@ -544,4 +550,34 @@ fn a_program_path_that_would_add_a_command_is_not_written_into_a_hook() {
             "{exe}"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_settings_file_that_does_not_exist_yet_stays_a_link() {
+    let rig = Rig::new();
+    let link = claude_file(&rig);
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("../dotfiles/settings.json", &link).unwrap();
+    assert_eq!(rig.run(&["hooks", "install", "claude-code"]).code, 0);
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    let real = rig.dir.path().join("dotfiles/settings.json");
+    assert!(
+        fs::read_to_string(real)
+            .unwrap()
+            .contains("hook claude-code")
+    );
+}
+
+#[test]
+fn a_long_last_answer_does_not_hide_the_folder_of_the_session() {
+    let input = json!({
+        "last_assistant_message": "x".repeat(300_000), "cwd": "/work/portal",
+        "hook_event_name": "Stop", "session_id": "s1",
+    })
+    .to_string();
+    assert_eq!(
+        spendbranch::hooks::folder(input.as_bytes()).as_deref(),
+        Some("/work/portal")
+    );
 }

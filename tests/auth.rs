@@ -16,8 +16,7 @@ const BODY: &[u8] = br#"{"deviceCode":"abc"}"#;
 const PATH: &str = "/api/cli/v1/tokens";
 
 /// `tests/vectors/sb-v1.json` was computed by Python's `cryptography` (OpenSSL), not by this
-/// crate, and the API copies the same file: if the signed text or the encoding drifts from
-/// the spec, this is what notices.
+/// crate: if the signed text or the encoding drifts, this is what notices.
 #[test]
 fn signature_matches_the_shared_vectors() {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};

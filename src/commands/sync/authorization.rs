@@ -2,8 +2,8 @@
 //! `sync`, `sync --dry-run` and the relay.
 use super::super::account::{Connection, status_of};
 use super::super::{Ctx, Result, spinning};
-use super::send::waiting_until;
-use super::{BOTH, ms};
+use super::ms;
+use super::send::{same_device, waiting_until};
 use crate::api::{SourceState, StatusView};
 use crate::contract::{Iso, Source};
 use crate::infra::store::{GRANTS, LAST_GRANTS, Store};
@@ -27,7 +27,7 @@ pub(super) struct Answer {
 impl Answer {
     fn of(view: &StatusView) -> Self {
         let (mut active, mut readers) = (BTreeMap::new(), BTreeMap::new());
-        for source in BOTH {
+        for source in Source::ALL {
             let listed = || view.sources.iter().filter(|s| s.source == source);
             let on = listed().find(|s| s.state == SourceState::Active);
             if let Some(s) = on {
@@ -49,7 +49,7 @@ impl Answer {
     pub(super) fn everything() -> Self {
         Self {
             at: ms(),
-            active: BOTH.into_iter().map(|s| (s.name(), None)).collect(),
+            active: Source::ALL.into_iter().map(|s| (s.name(), None)).collect(),
             readers: None,
         }
     }
@@ -81,7 +81,7 @@ impl Answer {
 
     fn parse(text: &str) -> Option<Self> {
         let saved: Value = serde_json::from_str(text).ok()?;
-        let named = |name: &str| BOTH.into_iter().find(|s| s.name() == name);
+        let named = |name: &str| Source::ALL.into_iter().find(|s| s.name() == name);
         let mut active = BTreeMap::new();
         for (name, window) in saved["sources"].as_object()? {
             let window = match window.as_str() {
@@ -133,10 +133,12 @@ fn keep(store: &Store, answer: &Answer) -> Result<()> {
     Ok(())
 }
 
-/// Keeps what the server just said, and gives it back.
-pub(super) fn heard(store: &Store, view: &StatusView) -> Result<Answer> {
+/// Keeps what the server just said, and gives it back. A logout made meanwhile keeps nothing.
+pub(super) fn heard(store: &Store, c: &Connection, view: &StatusView) -> Result<Answer> {
     let answer = Answer::of(view);
-    keep(store, &answer)?;
+    if same_device(store, c)? {
+        keep(store, &answer)?;
+    }
     Ok(answer)
 }
 
@@ -161,7 +163,7 @@ pub(super) fn known(ctx: &mut Ctx, store: &Store, c: &Connection) -> Result<Know
     let recent =
         saved(store, GRANTS)?.filter(|a| a.readers.is_some() && rules::grants_fresh(a.at, ms()));
     let mut on = Vec::new();
-    for source in BOTH {
+    for source in Source::ALL {
         if store.source_facts(source)?.enabled_since.is_some() {
             on.push(source);
         }
@@ -176,7 +178,7 @@ pub(super) fn known(ctx: &mut Ctx, store: &Store, c: &Connection) -> Result<Know
             // The server answered: whatever failed before is over.
             store.sync_delete(&["failures"])?;
             return Ok(Known {
-                answer: Some(heard(store, &view)?),
+                answer: Some(heard(store, c, &view)?),
                 asked: Some(true),
             });
         }

@@ -1,6 +1,6 @@
 //! Reads GitHub Copilot local usage from VS Code `chatSessions/*.jsonl` (+ `workspace.json`).
 use super::{
-    Folders, OffsetCursor, cursor_json, git::RepoResolver, is_real_dir, is_real_file, mtime_ms,
+    Folders, OffsetCursor, cursor_json, git::RepoResolver, is_real_dir, is_real_file,
     read_jsonl_incremental, settle, uri_to_folder,
 };
 use crate::contract::{GapReason, Iso, Repository, Source};
@@ -60,8 +60,7 @@ struct WorkspaceJson {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct CopilotCursor {
     file: OffsetCursor,
-    session_id: Option<String>,
-    account_label: Option<String>,
+    chat: copilot::Chat,
 }
 
 struct Scan<'a> {
@@ -83,11 +82,26 @@ impl<'a> Scan<'a> {
                 filter_version: state.filter.version(),
                 ..ReadOutcome::empty(Source::Copilot, now)
             },
-            resolver: RepoResolver::new(cfg.home.clone()),
+            resolver: RepoResolver::new(cfg.home.clone()).knowing(state.repositories.clone()),
             folders: Folders::default(),
             fresh: HashSet::new(),
             cursors: HashMap::new(),
         }
+    }
+
+    /// A chat that could not be read is a gap, told once.
+    fn unreadable(&mut self, key: String, folder_path: Option<&str>) {
+        let folder = self.folders.of(folder_path);
+        if !self.state.unsupported_files.contains(&key)
+            && self.state.collects(folder.as_deref(), self.now)
+        {
+            self.out.coverage.push(failure_now(
+                Source::Copilot,
+                self.now,
+                GapReason::AdapterError,
+            ));
+        }
+        self.out.unsupported_files.push(key);
     }
 
     fn read_chat_dir(&mut self, chat_dir: &Path, folder_path: Option<&str>) {
@@ -104,10 +118,6 @@ impl<'a> Scan<'a> {
         if paths.is_empty() {
             return;
         }
-        let repo = folder_path
-            .and_then(|p| self.resolver.resolve(p))
-            .and_then(|r| Repository::new(&r));
-
         for path in paths {
             let key = path.to_string_lossy().into_owned();
             let prev = self
@@ -115,53 +125,30 @@ impl<'a> Scan<'a> {
                 .cursors
                 .get(&key)
                 .and_then(|s| serde_json::from_str::<CopilotCursor>(s).ok());
-            let Ok(meta) = fs::symlink_metadata(&path) else {
-                continue;
+            let mut chat = prev.as_ref().map(|c| c.chat.clone()).unwrap_or_default();
+            let mut started_over = false;
+            let read =
+                read_jsonl_incremental(&path, prev.as_ref().map(|c| &c.file), |start, line| {
+                    if start == 0 && !started_over {
+                        // From the top (a new or rewritten file): what was known is not of it.
+                        (chat, started_over) = (copilot::Chat::default(), true);
+                    }
+                    chat.push_line(line);
+                });
+            let file = match (read, prev) {
+                (Ok(Some(file)), _) => file,
+                (Ok(None), Some(prev)) => prev.file,
+                (Ok(None), None) => continue,
+                (Err(_), _) => {
+                    self.unreadable(key, folder_path);
+                    continue;
+                }
             };
-            if meta.file_type().is_symlink() || !meta.is_file() {
-                continue;
-            }
-            let age = self.now.millis() - mtime_ms(&meta);
-            let settled = age >= OPEN_MESSAGE_MS;
-            let mut parser = copilot::ChatParser::with_header(
-                settled,
-                prev.as_ref().and_then(|c| c.session_id.clone()),
-                prev.as_ref().and_then(|c| c.account_label.clone()),
-            );
-            let mut parsed = Vec::new();
-            match read_jsonl_incremental(&path, prev.as_ref().map(|c| &c.file), |line| {
-                parser.push_line(line, &mut parsed);
-            }) {
-                Ok(Some(next_file)) => {
-                    let (session_id, account_label) = parser.header();
-                    let next = CopilotCursor {
-                        file: next_file,
-                        session_id,
-                        account_label,
-                    };
-                    self.cursors.insert(key, cursor_json(&next));
-                }
-                Ok(None) => {
-                    if let Some(raw_prev) = self.state.cursors.get(&key) {
-                        self.cursors.insert(key, raw_prev.clone());
-                    }
-                    continue;
-                }
-                Err(_) => {
-                    let folder = self.folders.of(folder_path);
-                    if !self.state.unsupported_files.contains(&key)
-                        && self.state.collects(folder.as_deref(), self.now)
-                    {
-                        self.out.coverage.push(failure_now(
-                            Source::Copilot,
-                            self.now,
-                            GapReason::AdapterError,
-                        ));
-                    }
-                    self.out.unsupported_files.push(key);
-                    continue;
-                }
-            }
+            // A time ahead of the clock says nothing of the age: such a file counts as settled.
+            let settled = !(0..OPEN_MESSAGE_MS).contains(&(self.now.millis() - file.mtime_ms));
+            let parsed = if settled { chat.take_new() } else { Vec::new() };
+            self.cursors
+                .insert(key, cursor_json(&CopilotCursor { file, chat }));
             for mut obs in parsed {
                 let hash = key_hash(&format!(
                     "{}:{}",
@@ -178,7 +165,10 @@ impl<'a> Scan<'a> {
                     continue;
                 }
                 if obs.repository.is_none() {
-                    obs.repository = repo.clone();
+                    // Only here: git is not asked about a folder that is left out.
+                    obs.repository = folder_path
+                        .and_then(|p| self.resolver.resolve(p))
+                        .and_then(|r| Repository::new(&r));
                 }
                 self.out.observations.push(obs);
                 self.out.folders.push(folder);
@@ -216,6 +206,7 @@ pub fn read(cfg: &Config, state: &ReaderState, now: Iso) -> ReadOutcome {
             scan.read_chat_dir(empty_dir, None);
         }
     }
+    scan.out.repositories = scan.resolver.found;
     settle(&mut scan.out, &state.cursors, scan.cursors);
     scan.out
 }

@@ -31,6 +31,8 @@ impl Method {
     }
 }
 
+const BAD_PATH: &str = "the path of this program or of its data folder has a line break or a character the system would expand";
+
 type Result<T> = std::result::Result<T, String>;
 
 fn home(env: Env) -> Result<PathBuf> {
@@ -97,18 +99,21 @@ fn systemd_usable(sys: &dyn System) -> bool {
     tool(sys, "systemctl", &["--user", "show-environment"], None).is_ok()
 }
 
-/// `SPENDBRANCH_HOME`, when the person set it; refused when it or `exe` cannot be written as text.
+/// The data folder, when it is not the usual one: the schedule does not see what the person's
+/// shell sets. Refused when it or `exe` cannot be written as text.
 fn checked_home(env: Env, platform: Platform, exe: &str) -> Result<Option<String>> {
-    let home_dir = env("SPENDBRANCH_HOME").filter(|h| !h.is_empty());
+    let usual = |k: &str| env(k).filter(|_| !matches!(k, "SPENDBRANCH_HOME" | "XDG_CONFIG_HOME"));
+    let home_dir = match (data_dir(env), data_dir(&usual)) {
+        (Ok(here), Ok(there)) if here == there => None,
+        (Ok(here), _) => Some(here.to_str().ok_or(BAD_PATH)?.to_owned()),
+        (Err(e), _) => return Err(e.to_string()),
+    };
     if !text::fits_a_command(exe, platform == Platform::Windows)
         || home_dir
             .as_deref()
             .is_some_and(|h| !text::fits_a_command(h, platform == Platform::Windows))
     {
-        return Err(
-            "the path of this program or SPENDBRANCH_HOME has a line break or a character the system would expand"
-                .into(),
-        );
+        return Err(BAD_PATH.into());
     }
     Ok(home_dir)
 }
@@ -243,7 +248,11 @@ pub fn remove(sys: &dyn System, env: Env, platform: Platform) -> Result<bool> {
         Platform::MacOs => remove_launchd(sys, env),
         Platform::Windows => {
             let old = delete_task(sys, text::WINDOWS_OLD_TASK).is_ok();
-            Ok(delete_task(sys, text::WINDOWS_TASK).is_ok() | old)
+            match delete_task(sys, text::WINDOWS_TASK) {
+                // Refused, and not because there is none.
+                Err(why) if installed(sys, env, platform) => Err(why),
+                gone => Ok(gone.is_ok() | old),
+            }
         }
     }
 }
