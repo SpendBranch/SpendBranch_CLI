@@ -17,6 +17,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # The exact Rust that tests and builds the release, raised by hand in ci.yml and release.yml
+  # together: a new compiler never reaches a release untested.
+  RUST_VERSION: "1.100.1"
   # Test builds keep file and line for panics and backtraces, without full debug info: much less
   # to write and link on every system.
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -68,7 +71,7 @@ jobs:
     steps: &check-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust
-        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update && rustup default stable
+        run: rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal --component rustfmt,clippy --no-self-update && rustup default ${{ env.RUST_VERSION }}
       # Compiled dependencies, per system. Only main saves, so pull requests reuse its cache and
       # cannot fill or change it.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -156,7 +159,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust
-        run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+        run: rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal --no-self-update && rustup default ${{ env.RUST_VERSION }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: installers-${{ matrix.name }}
@@ -199,7 +202,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust, the musl target and C compiler
         run: |
-          rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+          rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal --no-self-update && rustup default ${{ env.RUST_VERSION }}
           rustup target add "$TARGET"
           sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

@@ -221,3 +221,25 @@ fn every_test_file_is_built() {
     }
     assert!(missing.is_empty(), "test files that never run: {missing:?}");
 }
+
+/// What the tests ran on is what builds the release: one exact Rust, the same in both workflows.
+#[test]
+fn the_release_is_built_by_the_exact_rust_the_tests_ran_on() {
+    let workflow = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
+        fs::read_to_string(path.join(name)).unwrap()
+    };
+    let pinned = |text: &str| {
+        let line = text
+            .lines()
+            .find_map(|l| l.strip_prefix("  RUST_VERSION: "));
+        line.expect("a RUST_VERSION").trim_matches('"').to_owned()
+    };
+    let (ci, release) = (workflow("ci.yml"), workflow("release.yml"));
+    let version = pinned(&release);
+    assert_eq!(version, pinned(&ci));
+    assert_eq!(version.split('.').count(), 3, "an exact version: {version}");
+    for text in [ci, release] {
+        assert!(!text.contains("install stable") && !text.contains("default stable"));
+    }
+}
