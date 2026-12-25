@@ -517,3 +517,26 @@ fn a_home_with_a_dollar_is_written_as_it_is_in_the_systemd_environment() {
         "Environment= does not expand `$`: doubling it would change the folder\n{unit}"
     );
 }
+
+#[test]
+fn the_schedule_finds_the_data_folder_of_this_terminal() {
+    // systemd, launchd and cron do not see what the shell files export.
+    let rig = Rig::new();
+    let xdg = rig.dir.path().join("cfg");
+    let text = xdg.to_str().unwrap();
+    rig.install_schedule(Platform::Linux, &[("XDG_CONFIG_HOME", text)])
+        .unwrap();
+    let service =
+        std::fs::read_to_string(xdg.join("systemd/user/spendbranch-sync.service")).unwrap();
+    let data = xdg.join("spendbranch");
+    assert!(
+        service.contains(&format!("SPENDBRANCH_HOME={}", data.display())),
+        "{service}"
+    );
+    // The usual place needs no word.
+    let plain = Rig::new();
+    plain.install_schedule(Platform::Linux, &[]).unwrap();
+    let service =
+        std::fs::read_to_string(plain.unit_dir().join("spendbranch-sync.service")).unwrap();
+    assert!(!service.contains("SPENDBRANCH_HOME"), "{service}");
+}

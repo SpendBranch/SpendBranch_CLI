@@ -28,7 +28,7 @@ pub fn shell_files(env: Env) -> Vec<PathBuf> {
 /// Takes our PATH lines out of `file`. A file that held nothing else (the fish file is ours
 /// alone) is deleted. `Ok(false)`: no such file, or nothing of ours in it.
 pub fn strip_path_lines(file: &Path) -> io::Result<bool> {
-    let text = match fs::read_to_string(file) {
+    let text = match fs::read(file) {
         Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e),
@@ -36,7 +36,7 @@ pub fn strip_path_lines(file: &Path) -> io::Result<bool> {
     let Some(kept) = without_path_lines(&text) else {
         return Ok(false);
     };
-    if kept.trim().is_empty() && file.extension().is_some_and(|e| e == "fish") {
+    if kept.trim_ascii().is_empty() && file.extension().is_some_and(|e| e == "fish") {
         fs::remove_file(file)?;
     } else {
         // Written in place: the file keeps its owner, mode and any link pointing at it.

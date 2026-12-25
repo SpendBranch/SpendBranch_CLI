@@ -7,8 +7,9 @@ pub const INTERVAL_MS: i64 = 10 * 60 * 1000;
 /// The end of a session starts a `sync` at most this often: several sessions ending together
 /// start one.
 pub const SESSION_END_INTERVAL_MS: i64 = 2 * 60 * 1000;
-/// What the hook reads of the agent's stdin: it is only there to be logged.
-pub const MAX_INPUT: usize = 64 * 1024;
+/// The most the hook reads of the agent's stdin: past it the event is not understood. The end
+/// of a turn brings the agent's whole last answer.
+pub const MAX_INPUT: usize = 1024 * 1024;
 const MAX_FIELD: usize = 64;
 
 /// Letters, digits and `-_.:` only, at most 64: what gets into `hook.log`. Anything else is

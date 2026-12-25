@@ -25,9 +25,20 @@ fn beside(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Where `write` really writes.
+/// Where `write` really writes: the end of the links, also when the file is not there yet.
 fn followed(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    let mut target = path.to_path_buf();
+    // As many as the system itself follows, so a loop ends.
+    for _ in 0..40 {
+        if let Ok(real) = fs::canonicalize(&target) {
+            return real;
+        }
+        let Ok(next) = fs::read_link(&target) else {
+            break;
+        };
+        target = target.parent().unwrap_or(Path::new("")).join(next);
+    }
+    target
 }
 
 /// Deletes the copy `write` left beside `path`, if there is one.

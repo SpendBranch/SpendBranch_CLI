@@ -188,6 +188,11 @@ fetch() {
       if has curl; then
         curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$2" "$1"
       elif has wget; then
+        # BusyBox's wget cannot be told to stay on https and may not check certificates.
+        if ! wget --help 2>&1 | grep -q -e --https-only; then
+          echo "this wget cannot download safely: install curl (or GNU wget) and run this again" >&2
+          return 1
+        fi
         wget --https-only --secure-protocol=TLSv1_2 -q -O "$2" "$1"
       else
         echo "curl or wget is needed to download the CLI" >&2
@@ -224,8 +229,13 @@ size_of() {
   wc -c < "$1" | awk '{ printf "%.1f MB", $1 / 1048576 }'
 }
 
-# Adds the PATH line to <file> once (an existing identical line counts).
+# Adds the PATH line to <file> once (an existing identical line counts). One that cannot be
+# written is named at the end.
 add_line() {
+  append_line "$1" "$2" 2> /dev/null || refused="${refused:+$refused, }$(pretty "$1")"
+}
+
+append_line() {
   file=$1 line=$2
   if [ -f "$file" ] && grep -qxF "$line" "$file"; then
     return 0
@@ -255,7 +265,7 @@ modify_path() {
     posix_line="export PATH='$quoted':\"\$PATH\""
   fi
   login_shell=$(basename "${SHELL:-sh}")
-  added=""
+  added="" refused=""
 
   add_line "$HOME/.profile" "$posix_line"
   if [ "$login_shell" = bash ] || [ -f "$HOME/.bashrc" ]; then
@@ -271,7 +281,9 @@ modify_path() {
     fish_dir=$(printf '%s' "$dir" | sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g")
     add_line "$HOME/.config/fish/conf.d/spendbranch.fish" "fish_add_path '$fish_dir'"
   fi
-  if [ -n "$added" ]; then
+  if [ -n "$refused" ]; then
+    step "$WARN" PATH "could not write $refused: add $(pretty "$dir") yourself${added:+ (added to $added)}"
+  elif [ -n "$added" ]; then
     step "$OK" PATH "added to $added"
   else
     step "$OK" PATH "already in your shell files"

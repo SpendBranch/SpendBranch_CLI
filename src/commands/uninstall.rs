@@ -6,7 +6,7 @@ use super::hooks::{self, Removal};
 use super::{Ctx, Result, confirm, spinning};
 use crate::cli::{messages as m, render, screen};
 use crate::infra::{
-    paths, scheduler,
+    agent_files, paths, scheduler,
     system::Platform,
     uninstall::{self as files, DataDir},
 };
@@ -46,10 +46,15 @@ pub(super) fn run(ctx: &mut Ctx, yes: bool) -> Result<i32> {
         ("Data", data),
         ("Program", program),
     ];
-    let mut left = false;
+    let (mut left, mut hooks_left) = (false, false);
     for (i, (label, run)) in steps.into_iter().enumerate() {
-        let (mark, detail) = run(ctx)?;
+        let (mark, detail) = match label {
+            // A hook that stayed would call a program that is gone, in every session.
+            "Program" if hooks_left => (Mark::Warn, m::UNINSTALL_PROGRAM_KEPT.into()),
+            _ => run(ctx).unwrap_or_else(|e| (Mark::Bad, e.to_string())),
+        };
         left |= mark != Mark::Ok;
+        hooks_left |= label == "Hooks" && mark == Mark::Bad;
         let st = ctx.style;
         let mark = match mark {
             Mark::Ok => st.ok(),
@@ -116,23 +121,31 @@ fn disconnect(ctx: &mut Ctx) -> Result<(Mark, String)> {
 }
 
 fn hooks(ctx: &mut Ctx) -> Result<(Mark, String)> {
-    let mut removed = Vec::new();
+    let (mut removed, mut failed) = (Vec::new(), Vec::new());
     for source in [Source::ClaudeCode, Source::Codex] {
-        match hooks::remove(ctx, source)? {
-            Removal::Removed(_) => removed.push(render::agent_name(source)),
+        let agent = render::agent_name(source);
+        let files = hooks::hook_files(ctx, source);
+        match hooks::remove(source, &files) {
+            Removal::Removed(_) => removed.push(agent),
             Removal::Absent => {}
-            Removal::Failed(why) => return Ok((Mark::Bad, why)),
+            // Its backup stays: beside a file that could not be edited, it may be of use.
+            Removal::Failed(why) => {
+                failed.push(why);
+                continue;
+            }
         }
-        // Only now: beside a file that could not be edited, the backup may be of use.
-        if let Err(e) = hooks::remove_backup(ctx, source) {
-            let agent = render::agent_name(source);
-            return Ok((Mark::Bad, m::uninstall_failed(agent, &e.to_string())));
+        for file in &files {
+            if let Err(e) = agent_files::remove_backup(file) {
+                failed.push(m::uninstall_failed(agent, &e.to_string()));
+            }
         }
     }
-    Ok(if removed.is_empty() {
-        (Mark::Ok, m::UNINSTALL_NO_HOOKS.into())
+    let gone = (!removed.is_empty()).then(|| m::uninstall_hooks_removed(&removed.join(" · ")));
+    Ok(if !failed.is_empty() {
+        failed.extend(gone);
+        (Mark::Bad, failed.join("; "))
     } else {
-        (Mark::Ok, m::uninstall_hooks_removed(&removed.join(" · ")))
+        (Mark::Ok, gone.unwrap_or(m::UNINSTALL_NO_HOOKS.into()))
     })
 }
 
@@ -150,19 +163,21 @@ fn schedule(ctx: &mut Ctx) -> Result<(Mark, String)> {
 /// program's folder in the user Path (only a folder named `spendbranch`).
 fn path_lines(ctx: &mut Ctx) -> Result<(Mark, String)> {
     if ctx.system.platform() != Platform::Windows {
-        let mut changed = Vec::new();
+        let (mut changed, mut failed) = (Vec::new(), Vec::new());
         for file in files::shell_files(ctx.env) {
             let name = shown(ctx, &file.display().to_string());
             match files::strip_path_lines(&file) {
                 Ok(true) => changed.push(name),
                 Ok(false) => {}
-                Err(e) => return Ok((Mark::Bad, m::uninstall_failed(&name, &e.to_string()))),
+                Err(e) => failed.push(m::uninstall_failed(&name, &e.to_string())),
             }
         }
-        return Ok(if changed.is_empty() {
-            (Mark::Ok, m::UNINSTALL_NOTHING.into())
+        let gone = (!changed.is_empty()).then(|| m::uninstall_path_files(&changed.join(", ")));
+        return Ok(if !failed.is_empty() {
+            failed.extend(gone);
+            (Mark::Bad, failed.join("; "))
         } else {
-            (Mark::Ok, m::uninstall_path_files(&changed.join(", ")))
+            (Mark::Ok, gone.unwrap_or(m::UNINSTALL_NOTHING.into()))
         });
     }
     let Some(dir) = ctx.system.exe().ok().and_then(|exe| {

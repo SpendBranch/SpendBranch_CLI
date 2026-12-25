@@ -628,6 +628,7 @@ pub const UNINSTALL_CANCELLED: &str = "Cancelled. Nothing was removed.";
 pub const UNINSTALL_NEEDS_YES: &str =
     "Not a terminal: run `spendbranch uninstall --yes` to remove SpendBranch without a question.";
 pub const UNINSTALL_DONE: &str = "SpendBranch was removed from this computer.";
+pub const UNINSTALL_PROGRAM_KEPT: &str = "kept, because a hook above may still start it: fix that file, then run `spendbranch uninstall` again";
 pub const UNINSTALL_PARTIAL: &str =
     "SpendBranch was removed, except what the marked lines above say is left.";
 
@@ -677,7 +678,7 @@ pub const OTEL_WARNING: &str = "Do not turn on OTEL_LOG_USER_PROMPTS, OTEL_LOG_T
 
 pub const EXE_PATH_UNSAFE: &str = "The path of this program or SPENDBRANCH_HOME has a line break or a character the system would expand (on Windows: \" % $ `). Move it to a plain path and run this again.";
 
-pub const CODEX_PATH: &str = "On Windows, Codex cannot run a hook from a path with `&`, `^` or `@`, so it was not installed. The scheduled sync still collects Codex. To have the hook too, install in another folder (SPENDBRANCH_INSTALL_DIR).";
+pub const CODEX_PATH: &str = "On Windows, Codex cannot run a hook from a path with `&`, `^`, `@` or parentheses, so it was not installed. The scheduled sync still collects Codex. To have the hook too, install in another folder (SPENDBRANCH_INSTALL_DIR).";
 
 pub const NO_SERVER: &str = "This computer does not know your SpendBranch address yet. Copy the command from\n\"My devices\" on the web, or run:\n  spendbranch setup --server https://<your SpendBranch address>";
 

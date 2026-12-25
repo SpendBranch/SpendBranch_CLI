@@ -55,7 +55,7 @@ const WINDOWS_CMD: &str = r"C:\Windows\System32\cmd.exe /d /c ";
 /// Whether `cmd /c` runs a quoted `exe`: with one of these in it, `cmd` drops the quotes and cuts
 /// the path there.
 pub fn fits_codex(exe: &str) -> bool {
-    !exe.contains(['&', '^', '@'])
+    !exe.contains(['&', '^', '@', '(', ')'])
 }
 
 /// The command line for the executable and its arguments: quoted so a path with spaces works

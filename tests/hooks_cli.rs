@@ -505,7 +505,8 @@ fn a_path_cmd_would_cut_gets_no_codex_hook_and_says_why() {
         (r"C:\Users\R&D\spendbranch.exe", 1),
         (r"C:\Users\a^b\spendbranch.exe", 1),
         (r"C:\Users\me@corp\spendbranch.exe", 1),
-        (r"C:\Users\Joe (Work)\spendbranch.exe", 0),
+        (r"C:\Users\Joe (Work)\spendbranch.exe", 1),
+        (r"C:\Users\Joe Work\spendbranch.exe", 0),
     ] {
         let mut rig = Rig::new();
         rig.system.exe = exe.into();
@@ -544,4 +545,34 @@ fn a_program_path_that_would_add_a_command_is_not_written_into_a_hook() {
             "{exe}"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_settings_file_that_does_not_exist_yet_stays_a_link() {
+    let rig = Rig::new();
+    let link = claude_file(&rig);
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("../dotfiles/settings.json", &link).unwrap();
+    assert_eq!(rig.run(&["hooks", "install", "claude-code"]).code, 0);
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    let real = rig.dir.path().join("dotfiles/settings.json");
+    assert!(
+        fs::read_to_string(real)
+            .unwrap()
+            .contains("hook claude-code")
+    );
+}
+
+#[test]
+fn a_long_last_answer_does_not_hide_the_folder_of_the_session() {
+    let input = json!({
+        "last_assistant_message": "x".repeat(300_000), "cwd": "/work/portal",
+        "hook_event_name": "Stop", "session_id": "s1",
+    })
+    .to_string();
+    assert_eq!(
+        spendbranch::hooks::folder(input.as_bytes()).as_deref(),
+        Some("/work/portal")
+    );
 }

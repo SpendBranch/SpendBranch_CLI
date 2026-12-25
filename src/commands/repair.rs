@@ -7,7 +7,7 @@ use crate::cli::VERSION;
 use crate::contract::Source;
 use crate::hooks::State;
 use crate::infra::{paths, scheduler, store::Store};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const SCHEDULE: &str = "installed_schedule";
 
@@ -58,6 +58,16 @@ fn hook_note(exe: &str, file: &Path) -> String {
 
 pub(super) fn hook_installed(ctx: &Ctx, source: Source, exe: &str, file: &Path) {
     note(ctx, &hook_key(source), &hook_note(exe, file));
+}
+
+/// The file the hook was last put in, which may not be where this environment looks.
+pub(super) fn noted_hook_file(ctx: &Ctx, source: Source) -> Option<PathBuf> {
+    let dir = paths::data_dir(ctx.env).ok()?;
+    if !Store::exists(&dir) {
+        return None;
+    }
+    let note = Store::open(&dir).ok()?.meta_get(&hook_key(source)).ok()??;
+    note.split_once('\n').map(|(_, file)| PathBuf::from(file))
 }
 
 pub(super) fn hook_removed(ctx: &Ctx, source: Source) -> Result<()> {
