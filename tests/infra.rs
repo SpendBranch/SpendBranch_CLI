@@ -787,3 +787,12 @@ fn a_repository_found_too_late_is_not_remembered() {
     store.pause_source(Source::Codex).unwrap();
     assert!(!kept(&mut store, version), "turned off meanwhile");
 }
+
+#[test]
+fn what_is_kept_on_this_computer_has_these_limits() {
+    use spendbranch::infra::{hook_log, store::SEEN_KEEP_MS, store::SpoolLimits};
+    let spool = SpoolLimits::default();
+    assert_eq!(SEEN_KEEP_MS, 45 * 24 * 60 * 60 * 1000);
+    assert_eq!((spool.items, spool.bytes), (100_000, 50 * 1024 * 1024));
+    assert_eq!(hook_log::MAX_BYTES, 1024 * 1024);
+}

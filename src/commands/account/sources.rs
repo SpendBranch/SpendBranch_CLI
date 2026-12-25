@@ -49,7 +49,7 @@ pub(in crate::commands) fn enable_with(
         say(ctx, &m::not_authorized(agent), 1)?;
         return Ok(Enabled::NotAuthorized);
     };
-    // Every field this reader reads must be on the owner's list, the same names in the same
+    // Every field this reader reads must be on the company's list, the same names in the same
     // order: anything else is refused at upload (`FIELDS_NOT_AUTHORIZED`).
     let (_, fields) = source.reader();
     if !source.is_authorized_by(granted.parser_version.as_str(), &granted.fields) {

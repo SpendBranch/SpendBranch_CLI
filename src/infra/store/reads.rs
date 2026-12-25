@@ -9,7 +9,7 @@ use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 /// The `meta` key of the local Claude account as last seen.
 const CLAUDE_ACCOUNT: &str = "claude_account";
 
-/// How long an event key is remembered. The privacy notice publishes it (`cli-seen-keys`).
+/// How long an event key is remembered.
 pub use crate::sources::outcome::SEEN_KEEP_MS;
 
 /// Buffer ceiling. Past it nothing is discarded: the reader records a `buffer_full` gap.
@@ -80,8 +80,8 @@ impl Store {
             .flatten();
         let conn = &self.conn;
         let is_seen = move |hash: u64| {
-            // A failed lookup counts as "not seen": the worst case is sending an event twice,
-            // which the server drops. The opposite mistake would lose it.
+            // A failed lookup counts as "not seen": sending an event twice counts it once, and the
+            // opposite mistake would lose it.
             conn.prepare_cached("SELECT 1 FROM seen WHERE source = ?1 AND key_hash = ?2")
                 .and_then(|mut q| q.exists(params![name, hash as i64]))
                 .unwrap_or(false)
@@ -109,8 +109,7 @@ impl Store {
     }
 
     /// Buffer, pending coverage, seen keys and cursors in ONE transaction. Either all of it
-    /// is saved or none: a crash before the commit repeats the read (the server drops the
-    /// repeat), a crash after it finds the cursor already moved.
+    /// is saved or none: a crash before the commit repeats the read, a crash after it finds the cursor already moved.
     ///
     /// A changed local account is saved first and on its own: a read that keeps nothing still saw
     /// it, and forgetting that would let a switch there and back pass unnoticed. A crash after it
@@ -119,8 +118,7 @@ impl Store {
         if let Some(account) = &outcome.account {
             self.meta_set(CLAUDE_ACCOUNT, &serde_json::to_string(account)?)?;
         }
-        // An event more than a day ahead of this clock cannot be right (the server would hold it
-        // as CLOCK_SKEW for a day and then we would drop it): it never enters the buffer.
+        // An event more than a day ahead of this clock cannot be right: it never enters the buffer.
         let latest = outcome.read_at.millis() + crate::sync::CLOCK_SKEW_CAP_MS;
         let (mut payloads, mut folders, mut future) = (Vec::new(), Vec::new(), 0usize);
         for (i, observation) in outcome.observations.iter().enumerate() {

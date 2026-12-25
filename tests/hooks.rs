@@ -162,7 +162,7 @@ fn uninstall_removes_the_hooks_key_only_when_it_is_left_empty_by_us() {
 }
 
 #[test]
-fn the_line_the_typescript_cli_wrote_is_replaced_not_duplicated() {
+fn the_line_an_older_version_wrote_is_replaced_not_duplicated() {
     let old = "node '/home/me/.npm/spendbranch/dist/cli.js' hook claude-code";
     let original = json!({"hooks": {
         "SessionEnd": [{"hooks": [{"type": "command", "command": old, "async": true, "timeout": 10}]}],

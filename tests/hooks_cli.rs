@@ -191,7 +191,7 @@ fn a_symlinked_settings_file_stays_a_symlink() {
 }
 
 #[test]
-fn the_old_typescript_line_is_replaced_when_installing() {
+fn the_line_of_an_older_version_is_replaced_when_installing() {
     let rig = Rig::new();
     let file = claude_file(&rig);
     fs::create_dir_all(file.parent().unwrap()).unwrap();

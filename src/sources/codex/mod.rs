@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PARSER: &str = "codex/v3";
 
-/// Exactly what the owner authorizes: see `claude_code::FIELDS`.
+/// Exactly what the company authorizes: see `claude_code::FIELDS`.
 pub const FIELDS: [&str; 28] = [
     "timestamp",
     "type",

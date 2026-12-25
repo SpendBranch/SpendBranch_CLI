@@ -5,7 +5,7 @@
 //! ```
 //!
 //! The thresholds are a safety net against gross regressions (they only apply to release
-//! builds). The plan's goal is a first read of 1 GB of transcripts in under 10 s, which is
+//! builds). The goal is a first read of 1 GB of transcripts in under 10 s, which is
 //! about 100 MiB/s; these floors are set at half of that. The CI runs this file on all 6
 //! systems: the hook under 200 ms, a sync with nothing new under 300 ms, a first sync under
 //! 30 MB of memory (Linux, where /proc shows it).
@@ -166,8 +166,7 @@ fn reading_and_saving_stay_within_budget() {
     }
 }
 
-/// The hook is the one thing the agent waits for: from start to exit, under 200 ms (the plan's
-/// budget). Measured on the real binary with a connected device, so it also starts the
+/// The hook is the one thing the agent waits for: from start to exit, under 200 ms. Measured on the real binary with a connected device, so it also starts the
 /// detached `sync` (which stops at once: there is no key).
 #[test]
 #[ignore = "slow; run in release mode with the others"]
@@ -328,7 +327,7 @@ fn a_first_sync_of_a_big_transcript_stays_under_30_mb() {
         if let Some(kib) = peak {
             assert!(kib < 30 * 1024, "peak memory {kib} KiB");
         }
-        // The plan's goal is 1 GB in 10 s; a 5x margin keeps a slow CI machine from failing.
+        // The goal is 1 GB in 10 s; a 5x margin keeps a slow CI machine from failing.
         assert!(took < Duration::from_secs(10), "200 MiB took {took:?}");
     }
 }

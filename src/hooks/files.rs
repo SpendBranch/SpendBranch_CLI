@@ -20,7 +20,7 @@ pub enum State {
     NotInstalled,
     Installed,
     /// Ours is there but not as this build would write it: another binary, a missing event,
-    /// or the line the TypeScript CLI wrote.
+    /// or the line an older version wrote.
     Outdated,
     Invalid,
 }
@@ -124,7 +124,7 @@ fn words(command: &str) -> Option<Vec<String>> {
 
 /// Our entry: a program whose file name starts with `spendbranch` (any folder, any suffix such
 /// as `spendbranch-x86_64-linux`: another install of ours is replaced) followed by exactly our
-/// arguments, or the line the TypeScript CLI wrote (`node '<.../spendbranch/...>' hook
+/// arguments, or the line an older version wrote (`node '<.../spendbranch/...>' hook
 /// claude-code`). A command that only mentions `spendbranch` somewhere is someone else's.
 /// `install` also owns the exact line it writes, whatever the binary is called.
 pub fn is_ours(source: Source, command: &str) -> bool {

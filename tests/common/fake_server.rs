@@ -1,8 +1,8 @@
 //! A real HTTP server on a local port that behaves like the API's device routes: it pairs
-//! devices and checks request signatures in the order the spec lists them.
+//! devices and checks request signatures.
 //!
 //! It deliberately does not use the crate's own `auth` module. It builds the signed text
-//! by hand from the spec, so a mistake in the client's code is not repeated here.
+//! by hand, so a mistake in the client's code is not repeated here.
 // Each test binary that includes this file uses a part of it.
 #![allow(dead_code)]
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
@@ -90,7 +90,7 @@ pub struct State {
     /// One entry per batch that was understood: (observations, coverage, bytes on the wire).
     pub batches: Vec<(usize, usize, usize)>,
     identities: HashSet<(String, String, String)>,
-    /// What the 9.4 `collection` is worked out from: for each source this device has sent.
+    /// What `collection` is worked out from: for each source this device has sent.
     seen_at: HashMap<String, i64>,
     observed_until: HashMap<String, i64>,
     /// `(source, from, to, reason)` in the order reported, and the observed ranges after them.
@@ -547,7 +547,7 @@ fn approve_pending(s: &mut State, id: &str) {
     );
 }
 
-/// `CliStatus` of the spec. The fingerprint is worked out here by hand, from the raw key.
+/// The status. The fingerprint is worked out here by hand, from the raw key.
 fn status(s: &State, id: &str) -> Reply {
     let device = &s.devices[id];
     let hex: String = Sha256::digest(device.key.as_bytes())
@@ -582,7 +582,7 @@ fn status(s: &State, id: &str) -> Reply {
     json(200, answer)
 }
 
-/// The checks of the spec, in its order. Returns the device id or the reply to send.
+/// The checks of a signed request. Returns the device id or the reply to send.
 fn authenticate(s: &mut State, req: &Seen) -> Result<String, Reply> {
     let header = |n: &str| req.headers.get(n).map(String::as_str);
     let unauth = || error(401, "UNAUTHENTICATED");
@@ -598,7 +598,7 @@ fn authenticate(s: &mut State, req: &Seen) -> Result<String, Reply> {
     let Some(device) = s.devices.get(id).filter(|d| d.active) else {
         return Err(unauth());
     };
-    // 2. the signature is valid for that device's key (no revocation if not)
+    // 2. the signature is valid for that device's key
     let mut hash = String::new();
     for b in Sha256::digest(&req.body) {
         hash.push_str(&format!("{b:02x}"));
@@ -618,7 +618,7 @@ fn authenticate(s: &mut State, req: &Seen) -> Result<String, Reply> {
         }
         return Err(unauth());
     }
-    // 3. the timestamp is within 5 minutes of the server's clock (no revocation)
+    // 3. the timestamp is within 5 minutes of the server's clock
     let server_now = now_ms() + s.clock_offset_ms;
     let in_window = ts
         .parse::<i64>()
@@ -637,7 +637,7 @@ fn authenticate(s: &mut State, req: &Seen) -> Result<String, Reply> {
     Ok(id.to_owned())
 }
 
-/// `POST /api/ingest/otlp/v1/logs`: its own ceiling of 60 batches a minute per device, JSON (plain
+/// `POST /api/ingest/otlp/v1/logs`: a ceiling of batches a minute, JSON (plain
 /// or gzip) up to 1 MiB, and the strict filter: a record with an attribute outside the declared
 /// ones, or with a key given twice, is refused whole.
 fn otlp_logs(s: &mut State, req: &Seen, device: &str) -> Reply {
@@ -757,8 +757,7 @@ fn ingest(s: &mut State, req: &Seen, device: &str) -> Reply {
     if read.is_err() {
         return error(400, "VALIDATION_FAILED");
     }
-    // Over 1 MiB once decompressed, or more than 200 times what was sent (a bomb): the batch
-    // is too big, and a smaller one gets through.
+    // Too big once decompressed: a smaller one gets through.
     if plain.len() > limit || plain.len() > req.body.len() * 200 {
         return error(413, "PAYLOAD_TOO_LARGE");
     }
@@ -842,8 +841,7 @@ fn ingest(s: &mut State, req: &Seen, device: &str) -> Reply {
             text("externalSessionId"),
             text("externalEventId"),
         );
-        // The order of the contract: authorization, fields, clock, window, then ownership, then
-        // the repeat. Scripted refusals stand in for the first two and for ownership.
+        // Scripted refusals come first; the ownership one comes after the clock.
         let scripted = s.ingest.reject.get(&identity.2).cloned();
         let owned = scripted.as_deref() == Some("SESSION_OWNED");
         let refused = if scripted.is_some() && !owned {
@@ -870,7 +868,7 @@ fn ingest(s: &mut State, req: &Seen, device: &str) -> Reply {
         });
     }
     // Coverage is kept only for the sources whose authorization is active and only when it ends
-    // within the clock window (API 9.11: a `to` in the future would pin `observedUntil`); the rest
+    // within the clock window; the rest
     // is ignored without an error and without changing the results.
     let active: Vec<String> = s
         .sources
@@ -924,7 +922,7 @@ fn ingest(s: &mut State, req: &Seen, device: &str) -> Reply {
     json(200, serde_json::json!({ "results": results }))
 }
 
-/// `collection` of the 9.4 contract: one entry per source this device has sent; the gaps are
+/// `collection` in the status: one entry per source this device has sent; the gaps are
 /// the `unavailable` reports that no `observed` range told afterwards covers whole; at most 20,
 /// those that start latest first.
 fn collection(s: &State) -> Vec<serde_json::Value> {

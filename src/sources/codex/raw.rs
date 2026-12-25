@@ -5,7 +5,7 @@ use crate::contract::{ExternalId, Iso, MAX_TOKENS_PER_COUNTER, Model, Speed};
 use serde::Deserialize;
 
 // Only allowlisted fields are named; serde skips the rest unstored. A repeated key in one
-// line makes it unsupported (the reference keeps the last one).
+// line makes it unsupported.
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub(super) struct Line {

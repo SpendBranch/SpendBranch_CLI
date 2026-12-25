@@ -25,8 +25,7 @@ pub const SERVER_ERRORS_TO_NARROW: u32 = TRIES_PER_RUN;
 pub const REFUSALS_TO_STOP: u32 = 10;
 /// A wait longer than this is not slept through: it is saved as `nextAttemptAt`.
 pub const MAX_SLEEP: Duration = Duration::from_secs(8);
-/// The furthest a saved `nextAttemptAt` may be: the server's longest `Retry-After` (24 h) and
-/// a margin. Anything past it is a clock that was wrong when it was saved.
+/// The furthest a saved `nextAttemptAt` may be: the longest `Retry-After` taken and a margin. Anything past it is a clock that was wrong when it was saved.
 pub const MAX_DEFER_MS: i64 = (crate::api::MAX_RETRY_AFTER_SECS as i64 + 15 * 60) * 1000;
 
 /// A buffered observation that passed the contract again on the way out.
@@ -83,7 +82,7 @@ pub fn parse_coverage(
 /// The reports as they go in a batch: an `observed` range of a source that starts where the
 /// last report of that source (an `observed` range too) ends is joined to it. Nothing else is
 /// joined, and the order of each source's reports is kept, so a gap and the ranges told after
-/// it keep their order. The server checks the joined ranges like any other.
+/// it keep their order.
 pub fn merge_coverage(reports: &[(i64, CoverageReport)]) -> Vec<CoverageReport> {
     let mut out: Vec<CoverageReport> = Vec::with_capacity(reports.len());
     let mut last: BTreeMap<&'static str, usize> = BTreeMap::new();

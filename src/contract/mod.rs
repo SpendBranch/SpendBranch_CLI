@@ -1,6 +1,6 @@
 //! The `ingest/v1` contract (schema/ingest-v1.json) as Rust types. Pure: no I/O.
 //! Every text type validates in its constructor, so an invalid value cannot exist.
-//! Only deltas travel: the server never sums totals.
+//! Only deltas travel, never totals.
 use serde::{Deserialize, Serialize};
 
 pub const CONTRACT_VERSION: &str = "ingest/v1";

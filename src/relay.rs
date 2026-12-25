@@ -17,7 +17,7 @@ pub const TOKEN_HEADER: &str = "x-spendbranch-token";
 /// macOS 49152+), so no outgoing connection holds one by chance, and never the well-known 4318.
 pub const PORTS: std::ops::RangeInclusive<u16> = 20_000..=32_767;
 pub const MAX_BODY: u64 = 1024 * 1024;
-/// The same ceiling the server keeps for these routes: more would only come back refused.
+/// Requests past this in one minute are refused.
 pub const MAX_PER_MINUTE: u32 = 60;
 const WINDOW_MS: i64 = 60_000;
 
@@ -105,7 +105,7 @@ fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-/// The first failing check, in the order of the plan's table, as a status code. `Ok` is the
+/// The first failing check, as a status code. `Ok` is the
 /// length of the body to read. Everything that answers 403 comes before any other answer, so
 /// nothing else is learned (or counted) without the token.
 pub fn check(head: &Head, token: &str) -> Result<usize, u16> {

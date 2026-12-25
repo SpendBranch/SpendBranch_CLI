@@ -11,7 +11,7 @@ use crate::infra::{
 };
 
 const KEY: &str = "/api/cli/v1/key";
-/// A key changes when the device has this long left (or less) of its 90 days.
+/// A key changes when the device has this long left or less.
 const DUE_MS: i64 = 60 * 24 * 60 * 60 * 1000;
 
 /// Only with the `sync` lock held: two of these at once would each make a key.
