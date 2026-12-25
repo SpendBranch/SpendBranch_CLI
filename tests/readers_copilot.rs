@@ -499,6 +499,24 @@ fn the_counters_written_after_the_request_are_read() {
 }
 
 #[test]
+fn a_request_taken_out_of_the_chat_makes_room_for_the_next() {
+    let mut rig = Rig::new();
+    let chat = rig.empty_root().join("c.jsonl");
+    rig.write_chat(
+        &chat,
+        &log(&[
+            asked("r1"),
+            answered(0, "p1", 30),
+            // The list is cut and nothing is added: the change has no `v`.
+            json!({"kind": 2, "k": ["requests"], "i": 0}),
+            asked("r2"),
+            answered(0, "p2", 7),
+        ]),
+    );
+    assert_eq!(outputs(&rig.collect()), [("r2", Some(7))]);
+}
+
+#[test]
 fn counters_that_come_in_a_later_read_find_their_request() {
     let mut rig = Rig::new();
     let chat = rig.empty_root().join("c.jsonl");

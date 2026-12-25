@@ -167,13 +167,14 @@ fn ask(
         "asking what the company authorizes",
         &|| status_of(c),
         &mut |_| Ok(false),
-        &|_| Ok(true),
+        &|store| same_device(store, c),
     )? {
         Ok(v) => v,
-        Err(Final::Deferred | Final::Changed) => return Ok(Err(Some(1))),
+        Err(Final::Deferred) => return Ok(Err(Some(1))),
+        Err(Final::Changed) => return Ok(Err(say(ctx, m::NOT_CONNECTED, 1).map(Some)?)),
         Err(Final::Failure(f) | Final::Narrow(f)) => return Ok(Err(stop(ctx, store, &f)?)),
     };
-    let answer = heard(store, &view)?;
+    let answer = heard(store, c, &view)?;
     Ok(Ok(granted(store, &answer, true, tally)?))
 }
 
@@ -349,6 +350,8 @@ enum Flow {
 
 /// How many batches of one, in a row, the server refused and were dropped (`sync_state`).
 const REFUSED: &str = "refusedInARow";
+/// The coverage waits until the observations have gone without it (`sync_state`).
+const HELD: &str = "coverageHeld";
 
 fn refused(
     ctx: &mut Ctx,
@@ -432,8 +435,10 @@ fn server_failing(
     sent: Sent,
 ) -> Result<Pass> {
     let Some(head) = sent.items.first() else {
-        // The coverage alone: it waits for another run, and the observations go without it.
+        // The coverage alone: it waits, and the observations go without it, in the next run too
+        // when this one has to stop here.
         run.granted.hold_coverage = true;
+        store.sync_set(HELD, "1")?;
         store.sync_delete(&[STRIKES])?;
         return Ok(Pass::Next);
     };
@@ -503,7 +508,14 @@ fn record(
     }
     tally.accepted += applied.accepted;
     tally.sent_any = true;
-    store.sync_delete(&["failures", "nextAttemptAt", "lastError", STRIKES, REFUSED])?;
+    store.sync_delete(&[
+        "failures",
+        "nextAttemptAt",
+        "lastError",
+        STRIKES,
+        REFUSED,
+        HELD,
+    ])?;
     let stuck = store.sync_get(STUCK)?;
     if stuck.is_some() {
         match rules::stuck_remove(stuck.as_deref(), sent.items.iter().map(rules::item_key)) {
@@ -598,7 +610,10 @@ pub(super) fn upload(
         },
     };
     let mut run = Run {
-        granted,
+        granted: Granted {
+            hold_coverage: store.sync_get(HELD)?.is_some(),
+            ..granted
+        },
         connection: c,
         installation,
         signer: Signer {
@@ -615,7 +630,13 @@ pub(super) fn upload(
     for _ in 0..MAX_PASSES {
         match pass(ctx, store, tally, &mut run, &mut max_items)? {
             Pass::Next => {}
-            Pass::Done(code) => return Ok(code),
+            Pass::Done(code) => {
+                if code.is_none() {
+                    // Nothing is left to go before the coverage.
+                    store.sync_delete(&[HELD])?;
+                }
+                return Ok(code);
+            }
         }
     }
     Ok(None)
@@ -629,6 +650,9 @@ fn pass(
     run: &mut Run,
     max_items: &mut usize,
 ) -> Result<Pass> {
+    if !same_device(store, run.connection)? {
+        return Ok(Pass::Done(say(ctx, m::NOT_CONNECTED, 1).map(Some)?));
+    }
     let strikes = store
         .sync_get(STRIKES)?
         .and_then(|t| rules::Strikes::parse(&t));
@@ -710,10 +734,7 @@ fn pass(
                 None => pass,
             });
         }
-        Err(Final::Changed) if store.is_connected()? => return Ok(Pass::Next),
-        Err(Final::Changed) => {
-            return Ok(Pass::Done(say(ctx, m::NOT_CONNECTED, 1).map(Some)?));
-        }
+        Err(Final::Changed) => return Ok(Pass::Next),
         Err(Final::Failure(f)) => {
             return Ok(
                 match refused(ctx, store, tally, run, &f, sent(), max_items)? {
@@ -754,14 +775,16 @@ fn pass(
     Ok(Pass::Next)
 }
 
+/// Whether this device is still the one connected: another process may have logged out.
+pub(super) fn same_device(store: &Store, c: &Connection) -> Result<bool> {
+    Ok(store.meta_get("device_id")?.as_deref() == Some(c.device.as_str()))
+}
+
 /// Whether the batch may still go: this device is the one connected, and nothing of it was taken
 /// out of the buffer (an agent turned off, a folder left out).
 fn same_batch(store: &Store, c: &Connection, sent: &Sent) -> Result<bool> {
     let ids: Vec<i64> = sent.items.iter().map(|i| i.id).collect();
-    Ok(
-        store.meta_get("device_id")?.as_deref() == Some(c.device.as_str())
-            && store.holds(&ids, &sent.coverage)?,
-    )
+    Ok(same_device(store, c)? && store.holds(&ids, &sent.coverage)?)
 }
 
 /// The reused answer is out of date: ask the server, and go on with what it says.

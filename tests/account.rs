@@ -1104,6 +1104,22 @@ fn a_logout_takes_the_relay_endpoint_and_every_copy_of_the_key_with_it() {
 }
 
 #[test]
+fn a_login_without_the_keychain_does_not_forget_the_key_left_in_it() {
+    let rig = Rig::new();
+    authorize(&rig);
+    assert_eq!(rig.run(&["login"]).code, 0);
+    // That login was made with a keychain; this one has none.
+    rig.store().meta_set("key_in", "keychain").unwrap();
+    assert_eq!(rig.run(&["login"]).code, 0);
+    let out = rig.run(&["logout"]);
+    assert!(
+        out.text.contains(messages::KEY_LEFT_IN_KEYCHAIN),
+        "{}",
+        out.text
+    );
+}
+
+#[test]
 fn a_key_in_a_keychain_that_cannot_be_opened_is_not_said_to_be_deleted() {
     let rig = Rig::new();
     rig.run(&["login"]);

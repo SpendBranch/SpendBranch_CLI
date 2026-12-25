@@ -133,6 +133,8 @@ pub struct Ingest {
     pub refuse_batch: HashMap<String, (u16, String)>,
     /// Answers 503 to every batch that carries coverage.
     pub fail_coverage: bool,
+    /// The `Retry-After` of those answers.
+    pub fail_coverage_retry: Option<u64>,
 }
 
 /// What the person does in the browser, and when the server says so.
@@ -816,7 +818,11 @@ fn ingest(s: &mut State, req: &Seen, device: &str) -> Reply {
         return error(status, &code);
     }
     if s.ingest.fail_coverage && !coverage.is_empty() {
-        return error(503, "UNAVAILABLE");
+        let mut r = error(503, "UNAVAILABLE");
+        if let Some(secs) = s.ingest.fail_coverage_retry {
+            r.1.push(("Retry-After".into(), secs.to_string()));
+        }
+        return r;
     }
     s.batches
         .push((observations.len(), coverage.len(), req.body.len()));

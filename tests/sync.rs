@@ -1472,6 +1472,74 @@ fn coverage_the_server_keeps_failing_on_does_not_hold_the_events() {
 }
 
 #[test]
+fn coverage_that_fails_with_a_long_pause_does_not_hold_the_events_either() {
+    let rig = Rig::ready();
+    let db = rusqlite::Connection::open(rig.dir.path().join("state.db")).unwrap();
+    let (from, to) = ("2026-11-10T10:00:00.000Z", "2026-11-10T11:00:00.000Z");
+    coverage(&db, "codex", from, to, "observed", None);
+    rig.buffer(now_ms(), events(3));
+    rig.server.configure(|s| {
+        s.ingest.fail_coverage = true;
+        s.ingest.fail_coverage_retry = Some(30);
+    });
+    sync_until(&rig, |r| r.buffered() == 0);
+    assert_eq!(sizes(&rig), [(3, 0)]);
+    rig.server.configure(|s| s.ingest.fail_coverage = false);
+    sync_until(&rig, |r| r.store().pending_counts().unwrap() == (0, 0));
+    assert_eq!(rig.server.state.lock().unwrap().stored_coverage.len(), 1);
+}
+
+fn log_out(dir: &std::path::Path) {
+    spendbranch::infra::store::Store::open(dir)
+        .unwrap()
+        .meta_delete("device_id")
+        .unwrap();
+}
+
+#[test]
+fn a_logout_while_the_authorization_is_asked_again_sends_nothing() {
+    let rig = Rig::ready();
+    rig.buffer(now_ms(), events(4));
+    let grants = ["grantsView", "lastAuthorization"];
+    rig.store().sync_delete(&grants).unwrap();
+    rig.server.configure(|s| s.status_down = true);
+    let state = rig.server.state.clone();
+    *rig.meanwhile.borrow_mut() = Some(Box::new(move |dir| {
+        state.lock().unwrap().status_down = false;
+        log_out(dir);
+    }));
+    let out = rig.run(&["sync"]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(out.text.contains(messages::NOT_CONNECTED), "{}", out.text);
+    assert!(rig.server.state.lock().unwrap().stored.is_empty());
+    for key in grants {
+        assert_eq!(rig.sync_state(key), None, "{key}");
+    }
+}
+
+#[test]
+fn a_logout_during_the_pause_before_a_smaller_batch_sends_nothing() {
+    let rig = Rig::ready();
+    rig.buffer(now_ms(), events(4));
+    // Two strikes from runs before: the next server error halves the batch after its pause.
+    let head = rig.store().queued(&["codex"], i64::MAX, 1).unwrap()[0].id;
+    let strikes = spendbranch::sync::Strikes {
+        head,
+        size: 4,
+        count: 2,
+    };
+    rig.store()
+        .sync_set("serverStrikes", &strikes.text())
+        .unwrap();
+    fail(&rig, vec![(503, "UNAVAILABLE", Some(5))]);
+    *rig.meanwhile.borrow_mut() = Some(Box::new(log_out));
+    let out = rig.run(&["sync"]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(out.text.contains(messages::NOT_CONNECTED), "{}", out.text);
+    assert!(rig.server.state.lock().unwrap().stored.is_empty());
+}
+
+#[test]
 fn every_session_of_another_member_in_a_batch_leaves_the_buffer() {
     let rig = Rig::ready();
     let mut items = vec![

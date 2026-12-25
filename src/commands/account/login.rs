@@ -205,11 +205,10 @@ fn save(
     // Of the device before.
     forget_next(account)?;
     let store = &account.store;
-    let place = match account.keys.backend() {
-        Backend::Keychain => IN_KEYCHAIN,
-        Backend::File => "file",
-    };
-    store.meta_set(KEY_IN, place)?;
+    // Never taken back here: without the keychain, the key an earlier login left in it stays.
+    if account.keys.backend() == Backend::Keychain {
+        store.meta_set(KEY_IN, IN_KEYCHAIN)?;
+    }
     account.keys.save(Slot::Active, key)?;
     // Before the device: a relay that is running must never see the new one under the old name.
     store.meta_set("org_id", &approval.organization_id)?;

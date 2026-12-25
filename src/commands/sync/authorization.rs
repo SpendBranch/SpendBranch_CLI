@@ -3,7 +3,7 @@
 use super::super::account::{Connection, status_of};
 use super::super::{Ctx, Result, spinning};
 use super::ms;
-use super::send::waiting_until;
+use super::send::{same_device, waiting_until};
 use crate::api::{SourceState, StatusView};
 use crate::contract::{Iso, Source};
 use crate::infra::store::{GRANTS, LAST_GRANTS, Store};
@@ -133,10 +133,12 @@ fn keep(store: &Store, answer: &Answer) -> Result<()> {
     Ok(())
 }
 
-/// Keeps what the server just said, and gives it back.
-pub(super) fn heard(store: &Store, view: &StatusView) -> Result<Answer> {
+/// Keeps what the server just said, and gives it back. A logout made meanwhile keeps nothing.
+pub(super) fn heard(store: &Store, c: &Connection, view: &StatusView) -> Result<Answer> {
     let answer = Answer::of(view);
-    keep(store, &answer)?;
+    if same_device(store, c)? {
+        keep(store, &answer)?;
+    }
     Ok(answer)
 }
 
@@ -176,7 +178,7 @@ pub(super) fn known(ctx: &mut Ctx, store: &Store, c: &Connection) -> Result<Know
             // The server answered: whatever failed before is over.
             store.sync_delete(&["failures"])?;
             return Ok(Known {
-                answer: Some(heard(store, &view)?),
+                answer: Some(heard(store, c, &view)?),
                 asked: Some(true),
             });
         }

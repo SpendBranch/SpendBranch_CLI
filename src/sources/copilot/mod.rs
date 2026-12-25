@@ -185,16 +185,16 @@ pub struct Chat {
 
 impl Chat {
     pub fn push_line(&mut self, line: &str) {
-        let Ok(ChatLine {
-            kind,
-            k,
-            v: Some(v),
-            i,
-        }) = serde_json::from_str::<ChatLine>(line)
-        else {
+        let Ok(ChatLine { kind, k, v, i }) = serde_json::from_str::<ChatLine>(line) else {
             return;
         };
         let path = k.unwrap_or_default();
+        let v = match v {
+            Some(v) => v,
+            // A list that was only cut: the change says where, and adds nothing.
+            None if i.is_some() => Value::Null,
+            None => return,
+        };
         match (path.first().and_then(Value::as_str), path.get(1)) {
             (None, _) if path.is_empty() => match v {
                 Value::Array(_) => self.add(&v, None),
