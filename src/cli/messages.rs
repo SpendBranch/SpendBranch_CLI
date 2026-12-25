@@ -44,10 +44,13 @@ pub const HELP_GROUPS: [Group; 4] = [
         &[
             ("enable <agent>", "start reading this agent's sessions"),
             ("disable <agent>", "pause: drop what waits to upload"),
-            ("hooks install <agent>", "send usage when a session ends"),
+            (
+                "hooks install <agent>",
+                "claude-code or codex: send when a session ends",
+            ),
             (
                 "hooks uninstall <agent>",
-                "remove that hook, others untouched",
+                "claude-code or codex: remove it, others untouched",
             ),
         ],
     ),
@@ -668,7 +671,8 @@ pub const UNINSTALL_CANCELLED: &str = "Cancelled. Nothing was removed.";
 pub const UNINSTALL_NEEDS_YES: &str =
     "Not a terminal: run `spendbranch uninstall --yes` to remove SpendBranch without a question.";
 pub const UNINSTALL_DONE: &str = "SpendBranch was removed from this computer.";
-pub const UNINSTALL_PROGRAM_KEPT: &str = "kept, because a hook above may still start it: fix that file, then run `spendbranch uninstall` again";
+pub const UNINSTALL_KEPT: &str = "kept until the hook above is removed";
+pub const UNINSTALL_FIX_HOOK: &str = "A hook may still start the program, so it was kept. Fix the file named above,\nthen run `spendbranch uninstall` again.";
 pub const UNINSTALL_PARTIAL: &str =
     "SpendBranch was removed, except what the marked lines above say is left.";
 

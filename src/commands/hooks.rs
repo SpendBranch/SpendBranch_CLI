@@ -137,11 +137,15 @@ pub(super) enum Removal {
     Failed(String),
 }
 
-/// The files that may hold our hook: the one of this environment, and the one it was put in when
-/// that was another (`CLAUDE_CONFIG_DIR` or `CODEX_HOME` set in one terminal only).
+/// The files that may hold our hook: the one of this environment, and the others it was put in
+/// (`CLAUDE_CONFIG_DIR` or `CODEX_HOME` set in one terminal only).
 pub(super) fn hook_files(ctx: &Ctx, source: Source) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = hook_file(ctx, source).into_iter().collect();
-    files.extend(repair::noted_hook_file(ctx, source).filter(|f| !files.contains(f)));
+    for noted in repair::noted_hook_files(ctx, source) {
+        if !files.contains(&noted) {
+            files.push(noted);
+        }
+    }
     files
 }
 
@@ -172,11 +176,16 @@ pub(super) fn remove(source: Source, files: &[PathBuf]) -> Removal {
 fn remove_from(source: Source, file: &Path) -> std::result::Result<bool, String> {
     let shown = file.display().to_string();
     let failed = |e: String| m::uninstall_failed(&shown, &e);
+    // A file that cannot be edited is only trouble when a hook of ours may be in it.
+    let unusable = |layout| match agent_files::may_be_ours(file, "spendbranch") {
+        Ok(false) => Ok(false),
+        _ => Err(m::hook_file_problem(&shown, layout)),
+    };
     let Read::Text(original) = read(file).map_err(|e| failed(e.to_string()))? else {
-        return Err(m::hook_file_problem(&shown, false));
+        return unusable(false);
     };
     match rules::uninstall(source, original.as_deref()) {
-        Err(problem) => Err(m::hook_file_problem(&shown, problem == Problem::Layout)),
+        Err(problem) => unusable(problem == Problem::Layout),
         Ok(Plan::Unchanged) => Ok(false),
         Ok(Plan::Write(text)) => agent_files::write(file, &text)
             .map(|()| true)
@@ -195,10 +204,13 @@ pub(super) fn uninstall(ctx: &mut Ctx, source: Source) -> Result<i32> {
     }
     let agent = render::agent_name(source);
     let files = hook_files(ctx, source);
-    // Before the file: even one that cannot be edited is not to be filled in again.
+    // Before the files: even one that cannot be edited is not to be filled in again.
     repair::hook_removed(ctx, source)?;
     match remove(source, &files) {
-        Removal::Failed(why) => say(ctx, &why, 1),
+        Removal::Failed(why) => {
+            repair::hook_left(ctx, source, &files);
+            say(ctx, &why, 1)
+        }
         Removal::Absent => say(ctx, &m::hook_absent(agent), 0),
         Removal::Removed(shown) => say(ctx, &m::hook_removed(agent, &shown), 0),
     }

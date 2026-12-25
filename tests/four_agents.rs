@@ -211,7 +211,10 @@ fn setup_and_one_sync_cover_the_four_agents_and_send_only_metadata() {
 
     let bodies = sent(&rig);
     assert!(bodies.contains("copilot-s"), "the bodies were not read");
-    for private in [SECRET, FOLDER, rig.dir.path().to_str().unwrap()] {
+    let home = rig.dir.path().to_str().unwrap();
+    // As JSON writes it: on Windows each `\\` is doubled.
+    let written = home.replace('\\', "\\\\");
+    for private in [SECRET, FOLDER, home, &written] {
         assert!(!bodies.contains(private), "`{private}` left the computer");
     }
     for entry in fs::read_dir(rig.dir.path()).unwrap() {

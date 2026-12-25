@@ -44,7 +44,7 @@ fn setup_connects_turns_collection_on_installs_both_hooks_and_the_schedule() {
     assert_eq!(out.code, 0, "{}", out.text);
     for expected in [
         "[ok] Connect     Acme Inc.",
-        "[ok] Agents      Claude Code found · Codex found",
+        "[ok] Agents      Claude Code, Codex found",
         "[ok] Reading     Claude Code · Codex",
         "    Collection on for Claude Code",
         "    Reads 35 fields from Claude Code sessions", // the list itself is `enable`'s
@@ -120,7 +120,7 @@ fn setup_without_any_agent_says_so_and_fails() {
     assert_eq!(out.code, 1);
     assert!(
         out.text
-            .contains("[x] Agents      Claude Code not found · Codex not found")
+            .contains("[x] Agents      Claude Code, Codex not found")
             && out.text.contains(m::SETUP_NO_AGENT),
         "{}",
         out.text

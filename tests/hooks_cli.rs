@@ -121,7 +121,12 @@ fn a_file_that_is_not_valid_json_is_never_touched() {
     let rig = Rig::new();
     let file = codex_file(&rig);
     fs::create_dir_all(file.parent().unwrap()).unwrap();
-    for content in [&b"{ nope"[..], b"[]", b"\xff\xfe\x00"] {
+    // Each one names the program: a hook may be in there, so removing it is not said to be done.
+    for content in [
+        &b"{ spendbranch"[..],
+        b"[\"spendbranch\"]",
+        b"\xff\xfe\x00spendbranch",
+    ] {
         fs::write(&file, content).unwrap();
         for action in ["install", "uninstall"] {
             let out = rig.run(&["hooks", action, "codex"]);

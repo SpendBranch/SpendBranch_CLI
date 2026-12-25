@@ -3,7 +3,7 @@
 //! whether something is left.
 use super::account::{self, Disconnected, Revoked};
 use super::hooks::{self, Removal};
-use super::{Ctx, Result, confirm, spinning};
+use super::{Ctx, Result, confirm, repair, spinning};
 use crate::cli::{messages as m, render, screen};
 use crate::infra::{
     agent_files, paths, scheduler,
@@ -49,8 +49,11 @@ pub(super) fn run(ctx: &mut Ctx, yes: bool) -> Result<i32> {
     let (mut left, mut hooks_left) = (false, false);
     for (i, (label, run)) in steps.into_iter().enumerate() {
         let (mark, detail) = match label {
-            // A hook that stayed would call a program that is gone, in every session.
-            "Program" if hooks_left => (Mark::Warn, m::UNINSTALL_PROGRAM_KEPT.into()),
+            // A hook that stayed would call a program that is gone, in every session. The next
+            // `uninstall` needs the command to be found, and the note of where the hook is.
+            "PATH" | "Path" | "Data" | "Program" if hooks_left => {
+                (Mark::Warn, m::UNINSTALL_KEPT.into())
+            }
             _ => run(ctx).unwrap_or_else(|e| (Mark::Bad, e.to_string())),
         };
         left |= mark != Mark::Ok;
@@ -69,7 +72,10 @@ pub(super) fn run(ctx: &mut Ctx, yes: bool) -> Result<i32> {
         }
     }
     writeln!(ctx.out)?;
-    if left {
+    if hooks_left {
+        writeln!(ctx.out, "{}", m::UNINSTALL_FIX_HOOK)?;
+        Ok(1)
+    } else if left {
         writeln!(ctx.out, "{}", m::UNINSTALL_PARTIAL)?;
         Ok(1)
     } else {
@@ -121,7 +127,7 @@ fn disconnect(ctx: &mut Ctx) -> Result<(Mark, String)> {
 }
 
 fn hooks(ctx: &mut Ctx) -> Result<(Mark, String)> {
-    let (mut removed, mut failed) = (Vec::new(), Vec::new());
+    let (mut removed, mut failed, mut copies) = (Vec::new(), Vec::new(), Vec::new());
     for source in [Source::ClaudeCode, Source::Codex] {
         let agent = render::agent_name(source);
         let files = hooks::hook_files(ctx, source);
@@ -130,23 +136,28 @@ fn hooks(ctx: &mut Ctx) -> Result<(Mark, String)> {
             Removal::Absent => {}
             // Its backup stays: beside a file that could not be edited, it may be of use.
             Removal::Failed(why) => {
+                repair::hook_left(ctx, source, &files);
                 failed.push(why);
                 continue;
             }
         }
         for file in &files {
             if let Err(e) = agent_files::remove_backup(file) {
-                failed.push(m::uninstall_failed(agent, &e.to_string()));
+                let copy = agent_files::backup_of(file);
+                copies.push(m::uninstall_failed(&shown(ctx, &copy), &e.to_string()));
             }
         }
     }
     let gone = (!removed.is_empty()).then(|| m::uninstall_hooks_removed(&removed.join(" · ")));
-    Ok(if !failed.is_empty() {
-        failed.extend(gone);
-        (Mark::Bad, failed.join("; "))
-    } else {
-        (Mark::Ok, gone.unwrap_or(m::UNINSTALL_NO_HOOKS.into()))
-    })
+    let mark = match (failed.is_empty(), copies.is_empty()) {
+        (false, _) => Mark::Bad,
+        // Only a copy stayed: nothing will start the program.
+        (true, false) => Mark::Warn,
+        (true, true) => return Ok((Mark::Ok, gone.unwrap_or(m::UNINSTALL_NO_HOOKS.into()))),
+    };
+    failed.extend(copies);
+    failed.extend(gone);
+    Ok((mark, failed.join("; ")))
 }
 
 fn schedule(ctx: &mut Ctx) -> Result<(Mark, String)> {

@@ -475,14 +475,18 @@ fn home_right(st: Style, home: &Home) -> Vec<String> {
                 r.push(format!("{dot} {}{}", pad(a.name, 13), st.dim(state)));
             }
             r.push(section("Upload"));
-            let sent = last_sent
-                .as_deref()
-                .map_or(String::new(), |s| st.dim(&format!(" · sent {s}")));
-            r.push(format!("{waiting} waiting{sent}"));
+            let waiting = format!("{waiting} waiting");
+            match last_sent.as_deref().map(|s| format!("sent {s}")) {
+                Some(sent) if width(&waiting) + width(&sent) + 3 <= RIGHT_TEXT => {
+                    r.push(format!("{waiting}{}", st.dim(&format!(" · {sent}"))));
+                }
+                Some(sent) => r.extend([waiting, st.dim(&sent)]),
+                None => r.push(waiting),
+            }
             r.push(section("Next"));
-            // `setup` also puts back a missing hook, and changes nothing that is right.
-            let missing = agents.iter().any(|a| a.reading && a.hooked == Some(false));
-            let next = if missing || agents.iter().all(|a| !a.reading) {
+            // With something wrong `status` says the command that fixes it. `setup` would also
+            // turn a paused agent back on.
+            let next = if agents.iter().all(|a| !a.reading) {
                 "spendbranch setup"
             } else {
                 "spendbranch status"
@@ -802,13 +806,19 @@ mod tests {
             waiting: 12,
             last_sent: Some("3 h ago".into()),
         };
+        let just_sent = Home::Connected {
+            organization: "Acme".into(),
+            agents: vec![agent("Claude Code", true, true)],
+            waiting: 100_000,
+            last_sent: Some("less than an hour ago".into()),
+        };
         let mut out = vec![
             help(st),
             usage_error(st, "unknown command 'x'", Some("sync")),
         ];
         out.extend(m::COMMAND_HELP.iter().map(|h| command_help(st, h)));
         if st.tty {
-            for h in [Home::NotConnected, Home::Unreadable, connected] {
+            for h in [Home::NotConnected, Home::Unreadable, connected, just_sent] {
                 out.push(home(st, &h));
             }
         }
@@ -1037,8 +1047,12 @@ mod tests {
             home(st, &h)
         };
         assert!(
-            next(vec![agent("Codex", true, false)]).contains("spendbranch setup"),
-            "it puts the hook back"
+            next(vec![
+                agent("Claude Code", true, false),
+                agent("Codex", false, true)
+            ])
+            .contains("spendbranch status"),
+            "it says which hook is missing; setup would turn Codex on"
         );
         assert!(next(vec![agent("Codex", false, false)]).contains("spendbranch setup"));
         assert!(next(vec![agent("Codex", true, true)]).contains("spendbranch status"));

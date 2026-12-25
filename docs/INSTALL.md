@@ -242,8 +242,8 @@ It asks first, then:
 `spendbranch uninstall --yes` does the same without the question, for scripts.
 
 A step that fails does not stop the others, and each one says what is left. If a hook could not be
-removed, the program stays, because the agent would still start it: fix the file it names and run
-`spendbranch uninstall` again.
+removed, the program, its `PATH` lines and the data folder stay, because the agent would still start
+it: fix the file it names and run `spendbranch uninstall` again.
 
 If you set `SPENDBRANCH_HOME` to a folder that is not named `spendbranch`, that folder is left as
 it is: delete what you want from it yourself.

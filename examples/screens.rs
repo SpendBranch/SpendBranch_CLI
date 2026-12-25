@@ -546,7 +546,7 @@ fn setup(st: Style, o: &Options) {
     joint(st);
     println!(
         "{}",
-        screen::step(st, &st.ok(), "Agents", "Claude Code found · Codex found")
+        screen::step(st, &st.ok(), "Agents", "Claude Code, Codex found")
     );
     joint(st);
     println!("{}", screen::step_start(st, "Folders"));

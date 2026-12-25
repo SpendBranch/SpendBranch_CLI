@@ -41,12 +41,26 @@ fn followed(path: &Path) -> PathBuf {
     target
 }
 
+/// Where the copy of `path` is, as text for the screen.
+pub fn backup_of(path: &Path) -> String {
+    beside(&followed(path), BACKUP).display().to_string()
+}
+
 /// Deletes the copy `write` left beside `path`, if there is one.
 pub fn remove_backup(path: &Path) -> io::Result<()> {
     match fs::remove_file(beside(&followed(path), BACKUP)) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
+}
+
+/// Whether the file may hold something of ours: `word` is in it, or a copy `write` made is beside.
+pub fn may_be_ours(path: &Path, word: &str) -> io::Result<bool> {
+    if fs::symlink_metadata(beside(&followed(path), BACKUP)).is_ok() {
+        return Ok(true);
+    }
+    let bytes = fs::read(path)?;
+    Ok(bytes.windows(word.len()).any(|w| w == word.as_bytes()))
 }
 
 /// Writes `text`. An existing file is copied to `<file>.spendbranch.bak` first and keeps its
