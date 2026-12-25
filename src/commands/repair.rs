@@ -2,7 +2,7 @@
 //! are gone or were written by another version. `setup` and `hooks install` leave a note of what
 //! they installed, and what the person takes out (`hooks uninstall`, `logout`) loses its note:
 //! only what has a note is ever put back. A schedule turned off with the system's own tools stays off.
-use super::{Ctx, Result, hooks};
+use super::{Ctx, Result, account, hooks};
 use crate::cli::VERSION;
 use crate::contract::Source;
 use crate::hooks::State;
@@ -17,7 +17,7 @@ fn hook_key(source: Source) -> String {
 
 /// Without its note a thing is only not repaired: failing to write one is not worth a word.
 fn note(ctx: &Ctx, key: &str, value: &str) {
-    if let Ok(dir) = paths::data_dir(ctx.env)
+    if let Ok(dir) = account::data_dir(ctx)
         && let Ok(store) = Store::open(&dir)
     {
         let _ = store.meta_set(key, value);

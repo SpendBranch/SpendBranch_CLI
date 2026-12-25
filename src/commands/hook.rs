@@ -1,11 +1,14 @@
 //! `hook claude-code` / `hook codex <Event>`: what the agents run. Never writes a word, never
 //! fails: whatever goes wrong here must not reach the agent. It reads nothing but the event,
 //! the session id and the folder, and starts a `sync` that outlives it.
-use super::{Ctx, Result, account::now};
+use super::{
+    Ctx, Result,
+    account::{self, now},
+};
 use crate::contract::{Iso, Source};
 use crate::env::user_home;
 use crate::hooks;
-use crate::infra::{hook_log, paths, store::Store};
+use crate::infra::{hook_log, store::Store};
 use crate::readers::{folder_on_disk, git::RepoResolver};
 use std::time::Duration;
 
@@ -38,7 +41,7 @@ pub(super) fn run(ctx: &mut Ctx, agent: Option<&str>, event: Option<&str>) -> Re
 /// Keeps the repository of the folder while it is there: a worktree may be removed before the
 /// next `sync` reads the session.
 fn remember(ctx: &Ctx, source: Source, cwd: &str, at: Iso) -> Result<()> {
-    let dir = paths::data_dir(ctx.env)?;
+    let dir = account::data_dir(ctx)?;
     if !Store::exists(&dir) {
         return Ok(());
     }
@@ -71,7 +74,7 @@ fn fire(
     input: Option<&[u8]>,
     at: Iso,
 ) -> Result<()> {
-    let dir = paths::data_dir(ctx.env)?;
+    let dir = account::data_dir(ctx)?;
     let (event, session) = match source {
         Source::Codex => (
             Some(format!(

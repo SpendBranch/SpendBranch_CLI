@@ -230,20 +230,11 @@ impl KeyFiles {
         }
     }
 
-    /// Windows: whether the guard is on and `dir` is not inside the profile.
+    /// Whether the guard is on and `dir` is not inside the profile.
     fn outside_profile(&self) -> bool {
-        #[cfg(windows)]
-        if let Some(profile) = &self.profile {
-            return !profile.as_deref().is_some_and(|profile| {
-                match (resolved(&self.dir), resolved(profile)) {
-                    (Some(dir), Some(profile)) => within_profile(&dir, &profile),
-                    _ => false,
-                }
-            });
-        }
-        #[cfg(not(windows))]
-        let _ = &self.profile;
-        false
+        self.profile
+            .as_ref()
+            .is_some_and(|profile| outside_profile(&self.dir, profile.as_deref()))
     }
 
     fn path(&self, slot: Slot) -> PathBuf {
@@ -349,6 +340,22 @@ impl KeyStore for KeyFiles {
             Err(e) => Err(e.into()),
         }
     }
+}
+
+/// Windows: whether `dir` is not inside `profile`, where the profile's access rules keep other
+/// users out. An unknown profile has nothing inside.
+#[cfg(windows)]
+pub fn outside_profile(dir: &Path, profile: Option<&Path>) -> bool {
+    !profile.is_some_and(|profile| match (resolved(dir), resolved(profile)) {
+        (Some(dir), Some(profile)) => within_profile(&dir, &profile),
+        _ => false,
+    })
+}
+
+/// Elsewhere the folder's own mode keeps other users out, wherever it is.
+#[cfg(not(windows))]
+pub fn outside_profile(_dir: &Path, _profile: Option<&Path>) -> bool {
+    false
 }
 
 /// The real path of `path` (links and `..` resolved), for a folder that may not exist yet: its

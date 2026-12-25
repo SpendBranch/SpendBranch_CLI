@@ -1,6 +1,6 @@
 //! `logout`: revoke the device on the server and delete what is local.
 use super::super::{Ctx, Result, otel, repair, say};
-use super::{Account, CHANGING_KEY, IN_KEYCHAIN, KEY_IN, Loaded, load, open, revoke};
+use super::{Account, CHANGING_KEY, IN_KEYCHAIN, KEY_IN, Loaded, load, open_anywhere, revoke};
 use crate::cli::messages as m;
 use crate::infra::{
     keys::{self, Backend, KeyFiles, Slot},
@@ -35,7 +35,7 @@ pub type Wait<'a> = &'a mut dyn FnMut(&mut Ctx, Request) -> Result<Revoked>;
 /// Revokes the device on the server (through `wait`) and deletes the local key and ids.
 /// Says nothing.
 pub fn disconnect(ctx: &mut Ctx, wait: Wait) -> Result<Disconnected> {
-    let account = open(ctx)?;
+    let account = open_anywhere(ctx)?;
     if !account.store.is_connected()? {
         return Ok(Disconnected::NotConnected {
             kept: delete_keys(&account)?,

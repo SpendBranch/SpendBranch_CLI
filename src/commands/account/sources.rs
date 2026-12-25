@@ -83,7 +83,8 @@ pub(in crate::commands) fn enable_with(
 
 pub fn disable(ctx: &mut Ctx, source: Source) -> Result<i32> {
     let mut account = open(ctx)?;
-    if !account.store.is_connected()? {
+    // Logged out, an agent still on can be turned off: the next login would read it.
+    if !account.store.is_connected()? && !account.store.source_enabled(source)? {
         return say(ctx, m::NOT_CONNECTED, 1);
     }
     account.store.pause_source(source)?;

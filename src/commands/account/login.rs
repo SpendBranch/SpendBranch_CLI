@@ -11,6 +11,7 @@ use crate::api::{
 };
 use crate::auth::DeviceKey;
 use crate::cli::{VERSION, messages as m, render, screen};
+use crate::contract::Source;
 use crate::infra::{
     http::Client,
     keys::{self, Backend, Slot},
@@ -114,6 +115,7 @@ fn connect(
     .ok();
     let member = raw.as_ref().and_then(|r| r.member().map(str::to_owned));
     let view = raw.and_then(crate::api::CliStatus::checked);
+    note_time_away(ctx, &account.store, &approval, server)?;
     if !confirmed(ctx, &approval.organization_name, member.as_deref())? {
         let _ = revoke(&new); // the server already made the device: take it back
         account.store.meta_delete(LAST_SERVER)?; // nor is this address the next default
@@ -138,6 +140,31 @@ fn connect(
         show_status(ctx, account, server, &new, view)?;
     }
     Ok(0)
+}
+
+/// Back in the organization this device logged out of, the agents still on are read from where
+/// they stopped: the person hears it while they can still say no.
+fn note_time_away(
+    ctx: &mut Ctx,
+    store: &Store,
+    approval: &crate::api::Approval,
+    server: &ServerUrl,
+) -> Result<()> {
+    let same = store.meta_get("org_id")?.as_deref() == Some(&approval.organization_id)
+        && store.meta_get("server")?.as_deref() == Some(&server.base());
+    if store.is_connected()? || !same {
+        return Ok(());
+    }
+    let mut on = Vec::new();
+    for source in Source::ALL {
+        if store.source_enabled(source)? {
+            on.push(render::agent_name(source));
+        }
+    }
+    if !on.is_empty() {
+        writeln!(ctx.out, "{}", m::time_away(&on.join(", ")))?;
+    }
+    Ok(())
 }
 
 /// Phishing of the code (RFC 8628 5.4): the person says whether this is their organization, and

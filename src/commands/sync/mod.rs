@@ -109,7 +109,7 @@ struct Opened {
 
 /// `Err` is the exit code of a run that cannot start: why is already on the screen.
 fn start(ctx: &mut Ctx) -> Result<std::result::Result<Opened, i32>> {
-    let dir = crate::infra::paths::data_dir(ctx.env)?;
+    let dir = account::data_dir(ctx)?;
     let Some(_lock) = lock::try_acquire(&dir)? else {
         return say(ctx, m::SYNC_RUNNING, 0).map(Err);
     };
@@ -200,7 +200,7 @@ pub(super) fn first(ctx: &mut Ctx) -> (Mark, String, String) {
 /// `sync --dry-run`: the same reading and the same batches, over a copy of the state held in
 /// memory, and no request at all.
 pub fn dry_run(ctx: &mut Ctx, import: Option<&Import>) -> Result<i32> {
-    let dir = crate::infra::paths::data_dir(ctx.env)?;
+    let dir = account::data_dir(ctx)?;
     let mut copy = {
         let store = crate::infra::store::Store::open(&dir)?;
         if !store.is_connected()? {

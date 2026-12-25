@@ -5,11 +5,11 @@ use crate::cli::render;
 use crate::cli::screen::{Home, HomeAgent};
 use crate::contract::{Iso, Source};
 use crate::hooks::State;
-use crate::infra::{paths, store::Store};
+use crate::infra::store::Store;
 use std::path::Path;
 
 pub fn home(ctx: &Ctx) -> Home {
-    match paths::data_dir(ctx.env) {
+    match account::data_dir(ctx) {
         Ok(dir) if Store::exists(&dir) => read(ctx, &dir).unwrap_or(Home::Unreadable),
         _ => Home::NotConnected,
     }

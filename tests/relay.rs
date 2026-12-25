@@ -629,6 +629,7 @@ fn stop_after(child: &mut Child, expected: &str) -> String {
 
 /// What `otel` handed the agent: (port, token).
 fn agent_endpoint(rig: &Rig) -> (u16, String) {
+    assert_eq!(rig.run(&["enable", "claude-code"]).code, 0);
     assert_eq!(rig.run(&["otel", "claude-code"]).code, 0);
     let store = rig.store();
     let port = store
@@ -937,6 +938,7 @@ fn the_program_refuses_a_busy_port_an_unpaired_device_and_a_missing_otel() {
 
     authorize(&rig);
     assert_eq!(rig.run(&["login"]).code, 0);
+    assert_eq!(rig.run(&["enable", "claude-code"]).code, 0);
     let (code, said) = run(None);
     assert_eq!(code, Some(1));
     assert!(

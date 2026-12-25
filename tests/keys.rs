@@ -337,3 +337,32 @@ fn on_windows_a_key_file_already_outside_the_profile_is_not_read_and_is_left_in_
         Err(Error::KeyOutsideProfile(_))
     ));
 }
+
+#[test]
+fn only_a_data_folder_someone_chose_is_held_to_the_profile() {
+    use spendbranch::infra::paths::chosen_dir;
+    let env = |set: &'static [(&'static str, &'static str)]| {
+        move |k: &str| {
+            let found = set.iter().find(|(name, _)| *name == k);
+            found.map(|(_, v)| (*v).to_owned())
+        }
+    };
+    let there = if cfg!(windows) { r"D:\data" } else { "/data" };
+    let home: &'static [(&str, &str)] = if cfg!(windows) {
+        &[("SPENDBRANCH_HOME", r"D:\data")]
+    } else {
+        &[("SPENDBRANCH_HOME", "/data")]
+    };
+    assert_eq!(chosen_dir(&env(home)), Some(there.into()));
+    // The system's own place for it is the person's, even where a company keeps it elsewhere.
+    let usual = [("APPDATA", r"\\files\me\AppData"), ("HOME", "/home/me")];
+    assert_eq!(
+        chosen_dir(&|k| usual
+            .iter()
+            .find(|(n, _)| *n == k)
+            .map(|(_, v)| (*v).to_owned())),
+        None
+    );
+    assert_eq!(chosen_dir(&env(&[("SPENDBRANCH_HOME", "")])), None);
+    assert_eq!(chosen_dir(&env(&[("XDG_CONFIG_HOME", "relative")])), None);
+}

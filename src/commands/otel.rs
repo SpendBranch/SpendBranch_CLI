@@ -1,7 +1,8 @@
 //! `otel claude-code`: the environment that points Claude Code's OpenTelemetry at the relay.
 use super::{Ctx, Result, account, say};
 use crate::cli::messages as m;
-use crate::infra::{paths, private_fs, system::Platform};
+use crate::contract::Source;
+use crate::infra::{private_fs, system::Platform};
 use crate::relay;
 
 /// Where `otel` keeps what it handed the agent, for `relay` to listen on and check.
@@ -65,12 +66,15 @@ pub(super) fn run(ctx: &mut Ctx) -> Result<i32> {
     if !account.store.is_connected()? {
         return say(ctx, m::NOT_CONNECTED, 1);
     }
+    if !account.store.source_enabled(Source::ClaudeCode)? {
+        return say(ctx, m::OTEL_AGENT_OFF, 1);
+    }
     // A new port and token on every run: running `otel` again is how a busy port is left behind.
     let mut random = [0u8; 34];
     getrandom::fill(&mut random).map_err(|_| std::io::Error::other("no randomness available"))?;
     let (token, port) = relay::new_endpoint(random);
     let windows = ctx.system.platform() == Platform::Windows;
-    let dir = paths::data_dir(ctx.env)?;
+    let dir = account.dir;
     let [unix_file, windows_file] = FILES;
     let file = dir.join(if windows { windows_file } else { unix_file });
     // What the relay checks first: a file written after a failed save would point the agent

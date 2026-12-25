@@ -200,11 +200,18 @@ taken for Codex, any other `.jsonl` for Claude Code. What was already sent is no
   is left out.
 - `spendbranch disable <agent>` pauses an agent: what was waiting is discarded, and what you do
   while it is off is never read.
+- `logout` does not pause: back in the same organization, what the agents still on did meanwhile is
+  sent too, and the login says so before asking you to confirm. To leave it out, run
+  `spendbranch disable <agent>` before you log in again.
+- `spendbranch otel` and `spendbranch relay` need Claude Code to be on
+  (`spendbranch enable claude-code`).
 
 ### How uploads behave
 
 - `sync` reads what is new into a local buffer, then sends the buffer in batches. Nothing leaves
   the buffer until the server has answered for it.
+- The buffer holds 100,000 events or 50 MB. When it is full, reading waits for room. A single read
+  bigger than that, like the first one of a long history, still goes in whole.
 - The end of a session starts a sync at most every 2 minutes; any other hook event at most every
   10 minutes.
 - A sync started by the schedule or by a hook also puts back the schedule and the hooks that `setup`

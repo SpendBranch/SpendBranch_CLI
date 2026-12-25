@@ -321,6 +321,13 @@ pub fn ready(organization: &str) -> String {
     format!("Ready: this device collects for \"{organization}\".")
 }
 
+/// `agents`: the ones still on in a device that had logged out.
+pub fn time_away(agents: &str) -> String {
+    format!(
+        "Still on from before: {agents}. What was done on this computer while it was logged out is sent too. To leave it out, answer no, run `spendbranch disable <agent>` and connect again."
+    )
+}
+
 pub fn confirm_organization(organization: &str) -> String {
     format!(
         "This device will send usage metadata to \"{organization}\".\nIs that your organization? [y/N] "
@@ -729,6 +736,14 @@ pub const NO_SERVER: &str = "This computer does not know your SpendBranch addres
 pub const MEMBER_UNKNOWN: &str = "Member: unknown (the server did not say who). Whoever approved the code may not be you: answer yes only if you just approved it yourself.";
 
 pub const RELAY_NEEDS_OTEL: &str = "Run `spendbranch otel claude-code` first: it picks the port and the token the relay checks, and writes them where Claude Code reads them.";
+
+pub fn data_outside_profile(dir: &str) -> String {
+    format!(
+        "The data folder {dir} is outside your user profile, where other users of this computer may be able to read or change it, so it is not used. If this computer was connected from there, run `spendbranch logout` first. Then set SPENDBRANCH_HOME to a folder inside your user profile, or clear it, and run `spendbranch setup`."
+    )
+}
+
+pub const OTEL_AGENT_OFF: &str = "Collection of Claude Code is off on this computer. Turn it on with `spendbranch enable claude-code`, then run this again.";
 
 pub fn otel_written(file: &str, windows: bool) -> String {
     let load = if windows {

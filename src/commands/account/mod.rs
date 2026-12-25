@@ -8,6 +8,7 @@ use crate::infra::{
     clock,
     http::{Client, Signer},
     keys::{self, KeyStore, Slot},
+    paths,
     store::Store,
 };
 use std::{path::PathBuf, time::Duration};
@@ -34,7 +35,25 @@ pub(super) struct Account {
 }
 
 pub(super) fn open(ctx: &Ctx) -> Result<Account> {
-    let dir = crate::infra::paths::data_dir(ctx.env)?;
+    data_dir(ctx)?;
+    open_anywhere(ctx)
+}
+
+/// The data folder, for whoever is about to use it. On Windows one that someone chose has to be
+/// inside the user's profile: elsewhere another user may read or change it.
+pub(super) fn data_dir(ctx: &Ctx) -> Result<PathBuf> {
+    let profile = crate::env::user_home(ctx.env);
+    if let Some(dir) = paths::chosen_dir(ctx.env)
+        && keys::outside_profile(&dir, profile.as_deref())
+    {
+        return Err(m::data_outside_profile(&dir.display().to_string()).into());
+    }
+    Ok(paths::data_dir(ctx.env)?)
+}
+
+/// `logout` and `uninstall` clean up wherever the folder is.
+fn open_anywhere(ctx: &Ctx) -> Result<Account> {
+    let dir = paths::data_dir(ctx.env)?;
     let store = Store::open(&dir)?;
     // `SPENDBRANCH_KEY_STORE=file` keeps the key in a file even where a keychain exists:
     // for a headless box, and for tests that must never touch the real keychain.
