@@ -666,16 +666,22 @@ fn a_response_written_again_after_a_read_does_not_stop_the_thread() {
     assert!(gaps(&second).is_empty());
 }
 
+/// A folder that is not there, with a full path on this system.
+fn missing(name: &str) -> String {
+    let root = if cfg!(windows) { "C:" } else { "" };
+    format!("{root}/nonexistent/{name}")
+}
+
 /// A session begun in one folder, with its turns made in another.
 fn moved_session() -> String {
     rollout(THREAD, 2, 9)
         .replace(
             "\"cli_version\"",
-            "\"cwd\":\"/nonexistent/secret\",\"cli_version\"",
+            &format!("\"cwd\":\"{}\",\"cli_version\"", missing("secret")),
         )
         .replace(
             "\"model\":\"gpt-test-1\"",
-            "\"cwd\":\"/nonexistent/open\",\"model\":\"gpt-test-1\"",
+            &format!("\"cwd\":\"{}\",\"model\":\"gpt-test-1\"", missing("open")),
         )
 }
 
@@ -687,7 +693,7 @@ fn a_session_begun_in_a_folder_left_out_never_names_its_repository() {
     write(&rig.session("2026/06/01/rollout-a.jsonl"), &moved_session());
     let rule = Rule {
         mode: Mode::Except,
-        folders: vec![named_folder("/nonexistent/secret", None).0],
+        folders: vec![named_folder(&missing("secret"), None).0],
     };
     rig.store.set_folder_rule(&rule, 0).unwrap();
     let out = rig.collect();
@@ -720,7 +726,7 @@ fn leaving_out_the_folder_a_session_began_in_takes_its_repository_from_what_wait
     };
     // Another folder: nothing of this session changes.
     rig.store
-        .set_folder_rule(&except("/nonexistent/else"), 0)
+        .set_folder_rule(&except(&missing("else")), 0)
         .unwrap();
     assert_eq!(waiting(&rig), before);
     // An item put back keeps knowing where its session began.
@@ -733,7 +739,7 @@ fn leaving_out_the_folder_a_session_began_in_takes_its_repository_from_what_wait
         .unwrap();
     let dropped = rig
         .store
-        .set_folder_rule(&except("/nonexistent/secret"), 0)
+        .set_folder_rule(&except(&missing("secret")), 0)
         .unwrap();
     assert_eq!(dropped, 0, "the usage was made in the other folder");
     let after = waiting(&rig);

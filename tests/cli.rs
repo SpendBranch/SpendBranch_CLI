@@ -76,7 +76,10 @@ fn run_sized(
 }
 
 fn run_in(home: &Path, args: &[&str]) -> (i32, String) {
-    run_env(args, &[("SPENDBRANCH_HOME", home.to_str().unwrap())], false)
+    // On Windows the data folder is only used inside the profile.
+    let home = home.to_str().unwrap();
+    let vars = [("SPENDBRANCH_HOME", home), ("USERPROFILE", home)];
+    run_env(args, &vars, false)
 }
 
 /// `spendbranch` alone, on a terminal, with a fresh data folder.

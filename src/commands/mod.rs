@@ -45,6 +45,18 @@ pub use home::home;
 
 pub(super) type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
+/// The command cannot go on, for a reason the person can act on: shown as it is.
+#[derive(Debug)]
+pub struct Refused(String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Error for Refused {}
+
 pub fn run(command: Command, ctx: &mut Ctx) -> Result<i32> {
     match command {
         Command::Setup {

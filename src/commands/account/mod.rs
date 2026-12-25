@@ -1,5 +1,5 @@
 //! `login`, `logout`, `status`, `enable` and `disable`: the device's account and its sources.
-use super::{Ctx, Result, say};
+use super::{Ctx, Refused, Result, say};
 use crate::api::{ApiFailure, CliStatus, ServerUrl, StatusView};
 use crate::auth::{DeviceId, DeviceKey};
 use crate::cli::{VERSION, messages as m};
@@ -42,13 +42,13 @@ pub(super) fn open(ctx: &Ctx) -> Result<Account> {
 /// The data folder, for whoever is about to use it. On Windows one that someone chose has to be
 /// inside the user's profile: elsewhere another user may read or change it.
 pub(super) fn data_dir(ctx: &Ctx) -> Result<PathBuf> {
+    // First: a relative folder is refused for being one.
+    let dir = paths::data_dir(ctx.env)?;
     let profile = crate::env::user_home(ctx.env);
-    if let Some(dir) = paths::chosen_dir(ctx.env)
-        && keys::outside_profile(&dir, profile.as_deref())
-    {
-        return Err(m::data_outside_profile(&dir.display().to_string()).into());
+    if paths::chosen_dir(ctx.env).is_some() && keys::outside_profile(&dir, profile.as_deref()) {
+        return Err(Refused(m::data_outside_profile(&dir.display().to_string())).into());
     }
-    Ok(paths::data_dir(ctx.env)?)
+    Ok(dir)
 }
 
 /// `logout` and `uninstall` clean up wherever the folder is.
