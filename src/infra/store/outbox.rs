@@ -137,11 +137,11 @@ impl Store {
                 delete.execute([id])?;
             }
             // Put back after the end, in the order they had, keeping how old they are and
-            // their folder. One gone already (`disable` or a folder left out while it was on
+            // their folders. One gone already (`disable` or a folder left out while it was on
             // its way) copies nothing and stays gone.
             let mut copy = tx.prepare_cached(
-                "INSERT INTO spool(payload, queued_at, folder)
-                 SELECT payload, queued_at, folder FROM spool WHERE id = ?1",
+                "INSERT INTO spool(payload, queued_at, folder, begun_in)
+                 SELECT payload, queued_at, folder, begun_in FROM spool WHERE id = ?1",
             )?;
             for item in &change.requeue {
                 copy.execute([item.id])?;

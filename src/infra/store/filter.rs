@@ -47,19 +47,39 @@ impl Store {
             "INSERT INTO folder_rule(since_ms, rule) VALUES(?1, ?2)",
             params![since_ms, text],
         )?;
-        let mut dropped = Vec::new();
+        let (mut dropped, mut unnamed) = (Vec::new(), Vec::new());
         {
-            let mut query = tx.prepare("SELECT id, folder FROM spool")?;
+            let mut query = tx.prepare("SELECT id, folder, begun_in FROM spool ORDER BY id")?;
             let rows = query.query_map([], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?))
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
             })?;
+            let takes = |text: Option<String>| {
+                let folder: Option<Folder> = text.and_then(|f| serde_json::from_str(&f).ok());
+                rule.takes(folder.as_ref())
+            };
             for row in rows {
-                let (id, folder) = row?;
-                let folder: Option<Folder> = folder.and_then(|f| serde_json::from_str(&f).ok());
-                if !rule.takes(folder.as_ref()) {
+                let (id, folder, begun_in) = row?;
+                if !takes(folder) {
                     dropped.push(id);
+                } else if begun_in.is_some() && !takes(begun_in) {
+                    unnamed.push(id);
                 }
             }
+        }
+        // The usage stays, without the repository and the branch of the folder left out. It gets
+        // a new id: a batch already made from the old text is not sent again.
+        for id in &unnamed {
+            tx.execute(
+                "INSERT INTO spool(payload, queued_at, folder)
+                 SELECT json_remove(payload, '$.repository', '$.branch'), queued_at, folder
+                 FROM spool WHERE id = ?1",
+                [id],
+            )?;
+            tx.execute("DELETE FROM spool WHERE id = ?1", [id])?;
         }
         for id in &dropped {
             tx.execute("DELETE FROM spool WHERE id = ?1", [id])?;

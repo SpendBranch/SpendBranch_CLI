@@ -127,7 +127,10 @@ impl Store {
                 continue;
             }
             payloads.push(serde_json::to_string(observation)?);
-            folders.push(outcome.folders.get(i).and_then(Option::as_deref));
+            folders.push((
+                outcome.folders.get(i).and_then(Option::as_deref),
+                outcome.named_by.get(&i).map(|f| &**f),
+            ));
         }
         // Immediate: take the write lock now, waiting for it. A transaction that starts as a
         // read and later wants to write fails at once if another process wrote in between.
@@ -240,15 +243,21 @@ fn write_buffer(
     tx: &Transaction,
     outcome: &ReadOutcome,
     payloads: &[String],
-    folders: &[Option<&Folder>],
+    folders: &[(Option<&Folder>, Option<&Folder>)],
     future: usize,
 ) -> Result<()> {
-    let mut insert =
-        tx.prepare_cached("INSERT INTO spool(payload, queued_at, folder) VALUES(?1, ?2, ?3)")?;
-    for (payload, folder) in payloads.iter().zip(folders) {
+    let mut insert = tx.prepare_cached(
+        "INSERT INTO spool(payload, queued_at, folder, begun_in) VALUES(?1, ?2, ?3, ?4)",
+    )?;
+    let text = |folder: &Option<&Folder>| folder.map(serde_json::to_string).transpose();
+    for (payload, (folder, begun_in)) in payloads.iter().zip(folders) {
         // Written out row by row: the texts of every row at once are a lot to hold.
-        let folder = folder.map(serde_json::to_string).transpose()?;
-        insert.execute(params![payload, outcome.read_at.millis(), folder])?;
+        insert.execute(params![
+            payload,
+            outcome.read_at.millis(),
+            text(folder)?,
+            text(begun_in)?
+        ])?;
     }
     if future > 0 {
         tx.execute(

@@ -156,6 +156,11 @@ const MIGRATIONS: &[&str] = &[
     CREATE TABLE folder_repository(folder_hash INTEGER PRIMARY KEY, repository TEXT NOT NULL,
         seen_ms INTEGER NOT NULL);
 ",
+    "
+    -- The folder the repository and the branch of a buffered item are of, when it is not the one
+    -- the item was made in: leaving it out takes both from the item. It stays on this machine.
+    ALTER TABLE spool ADD COLUMN begun_in TEXT;
+",
 ];
 
 const DB_FILE: &str = "state.db";

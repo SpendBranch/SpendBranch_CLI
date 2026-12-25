@@ -1439,6 +1439,41 @@ fn what_is_turned_off_while_a_failed_batch_waits_is_not_sent_again() {
 }
 
 #[test]
+fn a_batch_that_waits_does_not_go_with_the_repository_of_a_folder_left_out_meanwhile() {
+    use spendbranch::contract::{Iso, Source};
+    use spendbranch::readers::named_folder;
+    use spendbranch::sources::folders::{Mode, Rule};
+    let rig = Rig::ready();
+    let mut item = observation("codex", "s1", "e1", &at_now());
+    item.branch = Some(serde_json::from_value(json!("secret-branch")).unwrap());
+    let mut outcome = spendbranch::sources::outcome::ReadOutcome::empty(
+        Source::Codex,
+        Iso::from_millis(now_ms()).unwrap(),
+    );
+    outcome.observations = vec![item];
+    outcome.named_by = [(0, std::sync::Arc::new(named_folder("/x/secret", None).0))].into();
+    rig.store()
+        .commit_read(&outcome, spendbranch::infra::store::SpoolLimits::default())
+        .unwrap();
+    fail(&rig, vec![(503, "UNAVAILABLE", None)]);
+    *rig.meanwhile.borrow_mut() = Some(Box::new(|dir| {
+        let rule = Rule {
+            mode: Mode::Except,
+            folders: vec![named_folder("/x/secret", None).0],
+        };
+        spendbranch::infra::store::Store::open(dir)
+            .unwrap()
+            .set_folder_rule(&rule, now_ms())
+            .unwrap();
+    }));
+    rig.run(&["sync"]);
+    assert_eq!(rig.run(&["sync"]).code, 0);
+    let s = rig.server.state.lock().unwrap();
+    assert_eq!(s.stored.len(), 1);
+    assert_eq!(s.stored[0].get("branch"), None);
+}
+
+#[test]
 fn a_logout_while_a_failed_batch_waits_ends_the_run() {
     let rig = Rig::ready();
     rig.buffer(now_ms(), events(2));

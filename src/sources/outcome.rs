@@ -3,7 +3,7 @@
 use crate::contract::{CoverageReport, Iso, Source, UsageObservation};
 use crate::sources::folders::{Filter, Folder};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// How long an event key is remembered (`SEEN_KEEP_MS` = 45 days).
@@ -103,6 +103,9 @@ pub struct ReadOutcome {
     /// The folder each observation was made in, in the same order (missing: not known). It
     /// stays on this machine: it is never part of an observation.
     pub folders: Vec<Option<Arc<Folder>>>,
+    /// The folder the repository and the branch of an observation are of, by its position, when
+    /// that is not the one it was made in.
+    pub named_by: BTreeMap<usize, Arc<Folder>>,
     /// The version of the folder filter the read was made under.
     pub filter_version: i64,
     pub coverage: Vec<CoverageReport>,
@@ -127,6 +130,7 @@ impl ReadOutcome {
             read_at,
             observations: vec![],
             folders: vec![],
+            named_by: BTreeMap::new(),
             filter_version: 0,
             coverage: vec![],
             seen: vec![],
