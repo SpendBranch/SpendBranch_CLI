@@ -5,6 +5,7 @@ company authorized from Claude Code, Codex, Cursor and GitHub Copilot sessions, 
 IDs, model, token counts, repository, branch and the identifier of the provider account that pays.
 Prompts, responses, code and local paths never leave your computer. Inline ghost-text completions in
 Copilot leave no local session log and are not collected.
+[What leaves your machine](https://spendbranch.com/docs/what-leaves) explains every field.
 
 ## Install: one command
 

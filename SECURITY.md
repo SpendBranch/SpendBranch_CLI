@@ -20,7 +20,8 @@ These are the properties worth trying to break:
   region of an answer, a normalized repository (`host/owner/name`), a branch and, when the
   provider reports it, the identifier of the provider account that pays (a value that looks like
   an e-mail address is refused). Never prompts, responses, code, local paths, e-mail addresses or
-  people's names. The set of fields is fixed in the code and in `schema/ingest-v1.json`.
+  people's names. The set of fields is fixed in the code and in `schema/ingest-v1.json`, and
+  [What leaves your machine](https://spendbranch.com/docs/what-leaves) explains each one.
 - **What you leave out stays out.** A folder left out (`spendbranch projects`) and a paused agent
   (`spendbranch disable`) are applied on the device, before anything is buffered or reported as
   coverage. The choice and the folder names stay in the local database, and the server is not told.

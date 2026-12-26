@@ -1,6 +1,6 @@
 # SpendBranch CLI
 
-Collects only company-authorized metadata (IDs, model, token counts, speed tier, inference region, normalized repository, branch and the provider account identifier that pays) from local AI coding agent sessions (Claude Code, Codex, Cursor and GitHub Copilot) and uploads it to SpendBranch. Prompts, responses, code and local paths never leave the device.
+Collects only company-authorized metadata (IDs, model, token counts, speed tier, inference region, normalized repository, branch and the provider account identifier that pays) from local AI coding agent sessions (Claude Code, Codex, Cursor and GitHub Copilot) and uploads it to SpendBranch. Prompts, responses, code and local paths never leave the device. [What leaves your machine](https://spendbranch.com/docs/what-leaves) explains every field.
 
 ## Install
 
