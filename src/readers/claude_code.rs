@@ -14,10 +14,10 @@ use crate::contract::{
 use crate::env::{Env, agent_dir, user_home};
 use crate::sources::{
     Format,
-    claude_code::{Parser, ReadOptions, line_time},
+    claude_code::{Parser, ReadOptions},
     coverage::{failure_now, too_many_unsupported},
     key_hash,
-    outcome::{ReadOutcome, ReaderState, SeenAccount},
+    outcome::{LocalAccount, ReadOutcome, ReaderState, SeenAccount},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -256,31 +256,6 @@ fn stream_new(mut file: File, start: u64, stat: &Stat, pass: &Pass) -> io::Resul
     })
 }
 
-/// The first time a transcript names, from its top.
-fn first_time(path: &Path, max_line: usize) -> Option<Iso> {
-    let mut lines = Lines::new(BufReader::new(File::open(path).ok()?), 0, max_line);
-    let mut buf = Vec::new();
-    // A line too long to load may be the first of them: nothing after it stands for it.
-    while let Next::Line { too_long: false } = lines.next(&mut buf).ok()? {
-        if let Some(at) = line_time(&String::from_utf8_lossy(&buf)) {
-            return Some(at);
-        }
-    }
-    None
-}
-
-/// When a session began: the first time named in its own transcript, `<session id>.jsonl` (the
-/// earliest, when more than one folder holds it). What is being read now does not say: a
-/// resumed session is read from where it stopped, and a subagent's file carries its parent's
-/// session id. `None` when that transcript is not there or says no time.
-fn began(listed: &[(PathBuf, AgentRole)], session: &str, max_line: usize) -> Option<Iso> {
-    let own = listed
-        .iter()
-        .filter(|(path, _)| path.file_stem().is_some_and(|stem| stem == session));
-    let times: Option<Vec<Iso>> = own.map(|(path, _)| first_time(path, max_line)).collect();
-    times?.into_iter().min()
-}
-
 /// One pass over the transcripts: the cursors being rebuilt, and what was found.
 struct Scan<'a> {
     config: &'a Config,
@@ -288,13 +263,11 @@ struct Scan<'a> {
     now: Iso,
     /// The transcripts there are.
     listed: &'a [(PathBuf, AgentRole)],
-    /// [`began`], asked once per session.
-    beginnings: HashMap<String, Option<Iso>>,
     out: ReadOutcome,
     /// Events found in this very read: a forked session copies history into other files.
     fresh: HashSet<u64>,
     /// The account logged in now, and what is remembered of it.
-    local: Option<(account::LocalAccount, SeenAccount)>,
+    local: Option<(LocalAccount, SeenAccount)>,
     repos: RepoResolver,
     folders: Folders,
     cursors: HashMap<String, String>,
@@ -324,7 +297,6 @@ impl<'a> Scan<'a> {
             state,
             now,
             listed,
-            beginnings: HashMap::new(),
             out: ReadOutcome {
                 filter_version: state.filter.version(),
                 account: changed.cloned(),
@@ -409,20 +381,37 @@ impl<'a> Scan<'a> {
                 .as_ref()
                 .and_then(|f| self.repos.resolve(&f.path))
                 .and_then(|r| Repository::new(&r));
-            if let Some((local, seen)) = &self.local
-                && seen.covers(|| {
-                    let (listed, max_line) = (self.listed, self.config.max_line);
-                    let session = observation.external_session_id.as_str();
-                    *self
-                        .beginnings
-                        .entry(session.to_owned())
-                        .or_insert_with(|| began(listed, session, max_line))
-                })
-            {
-                with_account(&mut observation, local);
-            }
+            self.with_account(&mut observation);
             self.out.observations.push(observation);
             self.out.folders.push(folder);
+        }
+    }
+
+    /// A payer found in the transcript wins; then the account the session was seen running
+    /// under; then the one logged in now, when no other was ever seen here.
+    fn with_account(&self, o: &mut UsageObservation) {
+        let session = key_hash(o.external_session_id.as_str());
+        let seen = self.state.session_accounts.get(&session);
+        let local = self.local.as_ref();
+        let payer = match seen {
+            Some(account) => account.as_ref(),
+            None => local
+                .filter(|(_, seen)| seen.is_the_only_one())
+                .map(|(local, _)| local),
+        };
+        if o.payer_account_ref.is_none()
+            && let Some(payer) = payer
+        {
+            o.payer_account_ref = AccountRef::new(&payer.account);
+            o.payer_evidence = Some(PayerEvidence::LocalAccount);
+        }
+        let paying = o.payer_account_ref.as_ref().map(AccountRef::as_str);
+        if [payer, local.map(|(local, _)| local)]
+            .into_iter()
+            .flatten()
+            .any(|a| a.subscription && paying == Some(a.account.as_str()))
+        {
+            o.billing_mode = Some(BillingMode::Subscription);
         }
     }
 
@@ -510,17 +499,4 @@ pub fn read_one(
     scan.transcript(path, role);
     let unreadable = scan.unsupported.iter().any(|k| Path::new(k) == path);
     super::imported(scan.finish(), state, unreadable)
-}
-
-/// A payer found in the transcript wins; otherwise the device's own account is used.
-fn with_account(o: &mut UsageObservation, local: &account::LocalAccount) {
-    if o.payer_account_ref.is_none() {
-        o.payer_account_ref = AccountRef::new(&local.account);
-        o.payer_evidence = Some(PayerEvidence::LocalAccount);
-    }
-    let is_local =
-        o.payer_account_ref.as_ref().map(AccountRef::as_str) == Some(local.account.as_str());
-    if local.subscription && is_local {
-        o.billing_mode = Some(BillingMode::Subscription);
-    }
 }

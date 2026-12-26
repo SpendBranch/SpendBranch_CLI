@@ -28,9 +28,10 @@ pub(super) fn write(conn: &Connection, found: &[(u64, Option<String>)], at: Iso)
 }
 
 /// Only a hash says whose folder each one is, so they cannot be told apart: all are forgotten,
-/// and learned again.
+/// and learned again. The accounts of the sessions made in them go too.
 pub(super) fn forget_all(conn: &Connection) -> Result<()> {
     conn.execute("DELETE FROM folder_repository", [])?;
+    conn.execute("DELETE FROM session_account", [])?;
     Ok(())
 }
 

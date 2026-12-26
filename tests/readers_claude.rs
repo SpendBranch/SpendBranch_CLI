@@ -5,7 +5,10 @@ use spendbranch::contract::{
 };
 use spendbranch::infra::store::{Commit, SpoolLimits, Store};
 use spendbranch::readers::claude_code::{Config, read};
-use spendbranch::sources::{Source, outcome::ReadOutcome};
+use spendbranch::sources::{
+    Source,
+    outcome::{LocalAccount, ReadOutcome},
+};
 use std::{
     fs::{self, File, OpenOptions},
     io::Write,
@@ -1012,7 +1015,7 @@ fn nobody(request: &str) -> (String, Option<String>, bool) {
 }
 
 #[test]
-fn another_account_pays_only_from_the_moment_it_was_noticed() {
+fn once_two_accounts_were_seen_neither_pays_for_a_session_of_unknown_account() {
     let mut rig = Rig::new();
     log_in(&rig, "org_a");
     answer_at(&rig, "r1", "10:00:00");
@@ -1022,34 +1025,79 @@ fn another_account_pays_only_from_the_moment_it_was_noticed() {
     );
 
     log_in(&rig, "org_b");
-    answer_at(&rig, "r2", "11:59:59.999");
-    answer_at(&rig, "r3", "12:00:00");
-    answer_at(&rig, "r4", "12:10:00");
+    answer_at(&rig, "r2", "11:30:00");
+    answer_at(&rig, "r3", "12:10:00");
     assert_eq!(
         payers(&rig.collect_at(on_day("12:00:00"))),
-        [nobody("r2"), paid_by("r3", "org_b"), paid_by("r4", "org_b")]
+        [nobody("r2"), nobody("r3")]
     );
 
-    // The moment stays the one it was first noticed at.
-    answer_at(&rig, "r5", "11:30:00");
-    answer_at(&rig, "r6", "12:30:00");
-    assert_eq!(
-        payers(&rig.collect_at(on_day("13:00:00"))),
-        [nobody("r5"), paid_by("r6", "org_b")]
-    );
-
-    // Switching back is a switch like any other.
+    // Back to the first one: there are still two.
     log_in(&rig, "org_a");
-    answer_at(&rig, "r7", "13:30:00");
-    answer_at(&rig, "r8", "14:00:00");
+    answer_at(&rig, "r4", "14:00:00");
+    assert_eq!(payers(&rig.collect_at(on_day("14:30:00"))), [nobody("r4")]);
+}
+
+fn hook_saw(rig: &mut Rig, session: &str, organization: &str, time: &str) {
+    rig.store.meta_set("device_id", "dev-1").unwrap();
+    let account = LocalAccount {
+        account: organization.into(),
+        subscription: true,
+    };
+    rig.store
+        .remember_session_account(0, session, &account, on_day(time))
+        .unwrap();
+}
+
+#[test]
+fn a_session_pays_with_the_account_it_was_seen_running_under() {
+    let mut rig = Rig::new();
+    log_in(&rig, "org_a");
+    rig.collect_at(on_day("09:00:00"));
+    hook_saw(&mut rig, "s_a", "org_a", "10:00:00");
+    hook_saw(&mut rig, "s_b", "org_b", "10:05:00");
+    hook_saw(&mut rig, "both", "org_a", "10:10:00");
+    hook_saw(&mut rig, "both", "org_b", "10:20:00");
+    for session in ["s_a", "s_b", "both", "unseen"] {
+        answer_at(&rig, session, "10:00:00");
+    }
+    answer_in(
+        &rig,
+        "p/s_b/subagents/agent-1.jsonl",
+        "s_b",
+        "sub_b",
+        "10:01:00",
+    );
+    // The account logged in now is the first one, and it only pays for its own session.
     assert_eq!(
-        payers(&rig.collect_at(on_day("14:00:00"))),
-        [nobody("r7"), paid_by("r8", "org_a")]
+        payers(&rig.collect_at(on_day("11:00:00"))),
+        [
+            nobody("both"),
+            paid_by("s_a", "org_a"),
+            paid_by("s_b", "org_b"),
+            paid_by("sub_b", "org_b"),
+            nobody("unseen"),
+        ]
     );
 }
 
 #[test]
-fn a_payer_in_the_transcript_stays_but_gets_no_billing_type_from_before_the_switch() {
+fn an_account_the_hook_saw_during_the_first_read_is_not_forgotten() {
+    let mut rig = Rig::new();
+    log_in(&rig, "org_a");
+    let state = rig.store.reader_state(Source::ClaudeCode).unwrap();
+    let outcome = read(&rig.config(), &state, on_day("09:00:00"));
+    drop(state);
+    hook_saw(&mut rig, "s_b", "org_b", "09:01:00");
+    rig.store
+        .commit_read(&outcome, SpoolLimits::default())
+        .unwrap();
+    answer_at(&rig, "r1", "09:10:00");
+    assert_eq!(payers(&rig.collect_at(on_day("10:00:00"))), [nobody("r1")]);
+}
+
+#[test]
+fn a_payer_in_the_transcript_stays_and_only_its_own_account_says_the_billing_type() {
     let mut rig = Rig::new();
     log_in(&rig, "org_b");
     rig.collect_at(on_day("09:00:00"));
@@ -1079,108 +1127,9 @@ fn a_payer_in_the_transcript_stays_but_gets_no_billing_type_from_before_the_swit
         payers(&out),
         [
             paid_by("new", "org_a"),
-            ("old".into(), Some("org_a".into()), false),
+            paid_by("old", "org_a"),
             ("other".into(), Some("org_c".into()), false),
         ]
-    );
-}
-
-#[test]
-fn a_session_begun_before_a_switch_never_takes_the_new_account() {
-    let mut rig = Rig::new();
-    log_in(&rig, "org_a");
-    answer_at(&rig, "old", "10:00:00");
-    assert_eq!(
-        payers(&rig.collect_at(on_day("11:00:00"))),
-        [paid_by("old", "org_a")]
-    );
-    log_in(&rig, "org_b");
-    rig.collect_at(on_day("12:00:00")); // noticed
-
-    // Resumed: only the new line is read, and nothing saved says when the session began.
-    let resumed = rig.path("p/old.jsonl");
-    append(&resumed, &[line("old", "r2", "2026-06-01T12:30:00Z", 5)]);
-    set_age(&resumed, 24 * 3600);
-    // A subagent of it, in a file that begins after the switch.
-    answer_in(
-        &rig,
-        "p/old/subagents/agent-1.jsonl",
-        "old",
-        "r3",
-        "12:31:00",
-    );
-    // The same session carried to another folder, from some point on.
-    answer_in(&rig, "q/old.jsonl", "old", "r4", "12:32:00");
-    // A session begun after the switch, and its subagent.
-    answer_at(&rig, "new", "12:40:00");
-    answer_in(
-        &rig,
-        "p/new/subagents/agent-1.jsonl",
-        "new",
-        "r6",
-        "12:41:00",
-    );
-    assert_eq!(
-        payers(&rig.collect_at(on_day("13:00:00"))),
-        [
-            paid_by("new", "org_b"),
-            nobody("r2"),
-            nobody("r3"),
-            nobody("r4"),
-            paid_by("r6", "org_b"),
-        ]
-    );
-}
-
-#[test]
-fn after_a_switch_a_session_of_unknown_beginning_gets_no_local_account() {
-    let mut rig = Rig::new();
-    log_in(&rig, "org_a");
-    // Nothing to tell apart yet: no beginning is needed.
-    answer_in(
-        &rig,
-        "p/lost/subagents/agent-1.jsonl",
-        "lost",
-        "r1",
-        "10:00:00",
-    );
-    assert_eq!(
-        payers(&rig.collect_at(on_day("10:30:00"))),
-        [paid_by("r1", "org_a")]
-    );
-    log_in(&rig, "org_b");
-    rig.collect_at(on_day("11:00:00"));
-
-    // No transcript of its own.
-    answer_in(
-        &rig,
-        "p/gone/subagents/agent-1.jsonl",
-        "gone",
-        "r2",
-        "11:10:00",
-    );
-    // Its transcript opens with a line too long to load, which may be the first one.
-    let huge = json!({"type": "user", "timestamp": "2026-06-01T09:00:00Z",
-        "text": "x".repeat(spendbranch::readers::lines::MAX_LINE)});
-    settled(
-        &rig.path("p/long.jsonl"),
-        &[
-            huge.to_string(),
-            line("long", "r3", "2026-06-01T11:15:00Z", 5),
-        ],
-    );
-    // Lines that name no time come before the first one that does.
-    settled(
-        &rig.path("p/summed.jsonl"),
-        &[
-            json!({"type": "summary", "summary": "synthetic"}).to_string(),
-            "not json".to_owned(),
-            line("summed", "r4", "2026-06-01T11:20:00Z", 5),
-        ],
-    );
-    assert_eq!(
-        payers(&rig.collect_at(on_day("12:00:00"))),
-        [nobody("r2"), nobody("r3"), paid_by("r4", "org_b")]
     );
 }
 

@@ -9,6 +9,14 @@ use std::sync::Arc;
 /// How long an event key is remembered (`SEEN_KEEP_MS` = 45 days).
 pub const SEEN_KEEP_MS: i64 = 45 * 24 * 60 * 60 * 1000;
 
+/// The account logged in where an agent runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalAccount {
+    pub account: String,
+    /// Only with a safe signal (`*_subscription`), never guessed.
+    pub subscription: bool,
+}
+
 /// The account last seen logged in on this machine, for an agent whose session files do not
 /// always say who pays.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,12 +39,10 @@ impl SeenAccount {
         }
     }
 
-    /// Whether a session may be laid on this account. One begun before the account was noticed
-    /// may be another one's, and so may one whose beginning is not known: a session has one
-    /// payer, so nothing of it may be. `began` is only asked when there was another account.
-    pub fn covers(&self, began: impl FnOnce() -> Option<Iso>) -> bool {
-        self.since
-            .is_none_or(|since| began().is_some_and(|at| at >= since))
+    /// Whether no other account was ever seen here. Only then may a session of unknown account
+    /// be laid on this one: accounts used in turns share the folder of the sessions.
+    pub fn is_the_only_one(&self) -> bool {
+        self.since.is_none()
     }
 }
 
@@ -53,6 +59,9 @@ pub struct ReaderState<'a> {
     pub filter: Filter,
     /// The local account as last seen (Claude Code only).
     pub account: Option<SeenAccount>,
+    /// The account a session was seen running under, by the hash of its id (`None`: more than
+    /// one). Claude Code only.
+    pub session_accounts: HashMap<u64, Option<LocalAccount>>,
     /// The repository of folders seen before, by the hash of the folder.
     pub repositories: HashMap<u64, String>,
     seen: Box<dyn Fn(u64) -> bool + 'a>,
@@ -72,6 +81,7 @@ impl<'a> ReaderState<'a> {
             skip_before: None,
             filter: Filter::default(),
             account: None,
+            session_accounts: HashMap::new(),
             repositories: HashMap::new(),
             seen: Box::new(seen),
         }

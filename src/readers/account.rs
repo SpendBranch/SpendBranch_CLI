@@ -2,14 +2,9 @@
 //! nothing else in the file (e-mail, name, account id...) is ever stored.
 use crate::contract::AccountRef;
 use crate::sources::json::{Leaf, Obj};
+use crate::sources::outcome::LocalAccount;
 use serde::Deserialize;
 use std::{fs::File, io::BufReader, path::Path};
-
-pub struct LocalAccount {
-    pub account: String,
-    /// Only with a safe signal (`*_subscription`), never guessed.
-    pub subscription: bool,
-}
 
 #[derive(Deserialize, Default)]
 #[serde(default)]

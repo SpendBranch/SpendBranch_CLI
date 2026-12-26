@@ -843,8 +843,7 @@ fn a_dry_run_judges_an_account_switch_like_the_real_run_and_remembers_nothing() 
     assert!(remembered.as_deref().unwrap().contains("org_a"));
 
     log_in("org_b");
-    // One session goes on, another begins after the switch (a minute from now: the dry run
-    // notices the switch now, and the sync after it).
+    // One session goes on, another begins after the switch: neither says whose it is.
     append(
         &claude_file(&rig, "sess-1"),
         &[claude("second", WORK, MINUTE)],
@@ -862,7 +861,7 @@ fn a_dry_run_judges_an_account_switch_like_the_real_run_and_remembers_nothing() 
         .collect();
     assert_eq!(
         would_pay,
-        [(Some("second"), None), (Some("third"), Some("org_b"))],
+        [(Some("second"), None), (Some("third"), None)],
         "{}",
         out.text
     );
@@ -879,7 +878,7 @@ fn a_dry_run_judges_an_account_switch_like_the_real_run_and_remembers_nothing() 
         [
             (Some("first"), Some("org_a")),
             (Some("second"), None),
-            (Some("third"), Some("org_b"))
+            (Some("third"), None)
         ]
     );
     let after = rig.store().meta_get("claude_account").unwrap().unwrap();
@@ -1314,6 +1313,55 @@ fn the_hook_remembers_the_repository_of_a_folder_removed_before_the_sync() {
         )
         .unwrap();
     assert_eq!(kept, "integer github.com/acme/portal");
+}
+
+#[test]
+fn two_accounts_used_in_turns_never_pay_for_each_other() {
+    let rig = Rig::ready();
+    let home = rig.dir.path().to_path_buf();
+    let account = |dir: &Path, organization: &str| {
+        fs::create_dir_all(dir).unwrap();
+        let text = json!({"oauthAccount": {"organizationUuid": organization}}).to_string();
+        fs::write(dir.join(".claude.json"), text).unwrap();
+    };
+    let other = home.join("other-account");
+    account(&home, "org_a");
+    account(&other, "org_b");
+    sync(&rig);
+    let stop = |session: &str, extra: &[(&str, &str)]| {
+        *rig.system.stdin.borrow_mut() = Some(
+            json!({"hook_event_name": "Stop", "session_id": session, "cwd": "/w"})
+                .to_string()
+                .into_bytes(),
+        );
+        let out = rig.run_with(&["hook", "claude-code"], "", false, extra);
+        assert_eq!((out.code, out.text.as_str()), (0, ""));
+    };
+    stop("mine", &[]);
+    stop("theirs", &[("CLAUDE_CONFIG_DIR", other.to_str().unwrap())]);
+    for (session, request) in [("mine", "r1"), ("theirs", "r2"), ("unseen", "r3")] {
+        let mut line = claude(request, "/w", MINUTE);
+        line["sessionId"] = json!(session);
+        append(&claude_file(&rig, session), &[line]);
+    }
+    sync(&rig);
+    let stored = rig.server.state.lock().unwrap().stored.clone();
+    let mut paid: Vec<_> = stored
+        .iter()
+        .map(|o| {
+            let id = o["externalSessionId"].as_str().unwrap().to_owned();
+            (id, o["payerAccountRef"].as_str().map(str::to_owned))
+        })
+        .collect();
+    paid.sort();
+    assert_eq!(
+        paid,
+        [
+            ("mine".to_owned(), Some("org_a".to_owned())),
+            ("theirs".to_owned(), Some("org_b".to_owned())),
+            ("unseen".to_owned(), None),
+        ]
+    );
 }
 
 #[test]

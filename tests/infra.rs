@@ -27,7 +27,7 @@ fn a_new_database_has_the_schema_wal_and_private_permissions() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("data");
     let store = Store::open(&dir).unwrap();
-    assert_eq!(user_version(&dir), 7);
+    assert_eq!(user_version(&dir), 8);
     let conn = Connection::open(dir.join("state.db")).unwrap();
     for table in [
         "meta",
@@ -73,7 +73,7 @@ fn reopening_keeps_the_data_and_does_not_migrate_again() {
         Some("http://localhost:3000")
     );
     assert_eq!(again.meta_get("missing").unwrap(), None);
-    assert_eq!(user_version(dir.path()), 7);
+    assert_eq!(user_version(dir.path()), 8);
 }
 
 #[test]
@@ -244,7 +244,7 @@ fn many_processes_opening_a_new_database_at_once_all_succeed() {
                 .unwrap()
                 .unwrap_or_else(|e| panic!("round {round}: every opener must succeed: {e}"));
         }
-        assert_eq!(user_version(&path), 7);
+        assert_eq!(user_version(&path), 8);
     }
 }
 
@@ -254,11 +254,11 @@ fn a_newer_database_is_a_typed_error() {
     Store::open(dir.path()).unwrap();
     Connection::open(dir.path().join("state.db"))
         .unwrap()
-        .pragma_update(None, "user_version", 8)
+        .pragma_update(None, "user_version", 9)
         .unwrap();
     assert!(matches!(
         Store::open(dir.path()),
-        Err(spendbranch::infra::store::Error::NewerSchema { found: 8, known: 7 })
+        Err(spendbranch::infra::store::Error::NewerSchema { found: 9, known: 8 })
     ));
 }
 
@@ -558,7 +558,7 @@ fn migration_2_keeps_what_was_buffered_and_dates_it_as_entering_now() {
         .unwrap();
     }
     let store = Store::open(dir.path()).unwrap();
-    assert_eq!(user_version(dir.path()), 7);
+    assert_eq!(user_version(dir.path()), 8);
     let items = store.queued(&["codex"], i64::MAX, 10).unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].id, 7, "the id is kept, so the order is");
@@ -790,13 +790,13 @@ fn migration_3_counts_what_was_already_buffered() {
              ALTER TABLE source DROP COLUMN paused; ALTER TABLE source DROP COLUMN skip_before;
              DROP TABLE folder_rule; ALTER TABLE spool DROP COLUMN folder;
              ALTER TABLE spool DROP COLUMN begun_in;
-             DROP TABLE folder_repository;
+             DROP TABLE folder_repository; DROP TABLE session_account;
              PRAGMA user_version = 2;",
         )
         .unwrap();
     }
     let store = Store::open(dir.path()).unwrap();
-    assert_eq!(user_version(dir.path()), 7);
+    assert_eq!(user_version(dir.path()), 8);
     assert_eq!(store.pending_counts().unwrap().0, 2);
     let conn = Connection::open(dir.path().join("state.db")).unwrap();
     let items: i64 = conn
@@ -851,6 +851,52 @@ fn a_repository_found_too_late_is_not_remembered() {
     let version = store.folder_filter().unwrap().version();
     store.pause_source(Source::Codex).unwrap();
     assert!(!kept(&mut store, version), "turned off meanwhile");
+}
+
+#[test]
+fn the_account_of_a_session_goes_with_what_forgets_the_folders() {
+    use spendbranch::contract::{Iso, Source};
+    use spendbranch::sources::folders::Rule;
+    use spendbranch::sources::outcome::LocalAccount;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let at = Iso::parse("2026-12-01T10:00:00Z").unwrap();
+    let account = LocalAccount {
+        account: "org_a".into(),
+        subscription: false,
+    };
+    let kept = |store: &Store| {
+        let state = store.reader_state(Source::ClaudeCode).unwrap();
+        state.session_accounts.len()
+    };
+    store
+        .remember_session_account(0, "s1", &account, at)
+        .unwrap();
+    assert_eq!(kept(&store), 0, "not connected");
+    store.meta_set("device_id", "dev-1").unwrap();
+    store
+        .remember_session_account(0, "s1", &account, at)
+        .unwrap();
+    assert_eq!(kept(&store), 1);
+    let later = Iso::from_millis(at.millis() + 46 * 24 * 60 * 60 * 1000).unwrap();
+    store
+        .remember_session_account(0, "s2", &account, later)
+        .unwrap();
+    assert_eq!(kept(&store), 1, "the old one expired");
+    store
+        .set_folder_rule(&Rule::default(), at.millis())
+        .unwrap();
+    assert_eq!(kept(&store), 0, "the filter changed");
+    store
+        .remember_session_account(0, "s3", &account, later)
+        .unwrap();
+    assert_eq!(kept(&store), 0, "seen under the old filter");
+    let version = store.folder_filter().unwrap().version();
+    store
+        .remember_session_account(version, "s3", &account, later)
+        .unwrap();
+    store.pause_source(Source::ClaudeCode).unwrap();
+    assert_eq!(kept(&store), 0, "turned off");
 }
 
 #[test]

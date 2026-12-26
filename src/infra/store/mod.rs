@@ -6,6 +6,7 @@ mod filter;
 mod outbox;
 mod reads;
 mod repositories;
+mod session_accounts;
 
 use super::private_fs;
 use crate::contract::{Iso, Source};
@@ -79,6 +80,9 @@ impl From<serde_json::Error> for Error {
         Error::Json(e)
     }
 }
+
+/// The `meta` key of the local Claude account as last seen.
+const CLAUDE_ACCOUNT: &str = "claude_account";
 
 /// How long to wait for another process that holds the database.
 const BUSY_WAIT: Duration = Duration::from_secs(5);
@@ -160,6 +164,11 @@ const MIGRATIONS: &[&str] = &[
     -- The folder the repository and the branch of a buffered item are of, when it is not the one
     -- the item was made in: leaving it out takes both from the item. It stays on this machine.
     ALTER TABLE spool ADD COLUMN begun_in TEXT;
+",
+    "
+    -- The account a session was seen running under (NULL: more than one), by a hash of its id.
+    CREATE TABLE session_account(session_hash INTEGER PRIMARY KEY, account TEXT,
+        subscription INTEGER NOT NULL, seen_ms INTEGER NOT NULL);
 ",
 ];
 

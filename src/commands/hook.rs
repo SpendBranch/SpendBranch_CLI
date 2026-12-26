@@ -1,6 +1,6 @@
 //! `hook claude-code` / `hook codex <Event>`: what the agents run. Never writes a word, never
 //! fails: whatever goes wrong here must not reach the agent. It reads nothing but the event,
-//! the session id and the folder, and starts a `sync` that outlives it.
+//! the session id, the folder and the account logged in, and starts a `sync` that outlives it.
 use super::{
     Ctx, Result,
     account::{self, now},
@@ -9,10 +9,12 @@ use crate::contract::{Iso, Source};
 use crate::env::user_home;
 use crate::hooks;
 use crate::infra::{hook_log, store::Store};
-use crate::readers::{folder_on_disk, git::RepoResolver};
+use crate::readers::{
+    account::read_local_account, claude_code::Config, folder_on_disk, git::RepoResolver,
+};
 use std::time::Duration;
 
-/// How long [`remember`] waits for a busy database, and for git. Both together leave room in the
+/// How long to wait for a busy database, and for git. Both together leave room in the
 /// three seconds the agent gives the end of a session; what is missed here, a sync still sees.
 const DATABASE_WAIT: Duration = Duration::from_millis(250);
 const GIT_WAIT: Duration = Duration::from_secs(1);
@@ -30,29 +32,62 @@ pub(super) fn run(ctx: &mut Ctx, agent: Option<&str>, event: Option<&str>) -> Re
     let input = (source == Source::ClaudeCode)
         .then(|| ctx.system.stdin_brief())
         .flatten();
+    let cwd = input.as_deref().and_then(hooks::folder);
+    let mut known = cwd
+        .as_deref()
+        .and_then(|cwd| collecting(ctx, source, cwd, at).ok().flatten());
+    // Before the sync, which would lay the session on the account of its own environment.
+    if let (Some((store, filter)), Some(input)) = (&mut known, input.as_deref()) {
+        let _ = remember_account(ctx, store, *filter, input, at);
+    }
     let _ = fire(ctx, source, event, input.as_deref(), at);
     // Last: the agent gives the end of a session three seconds, and the sync matters more.
-    if let Some(cwd) = input.as_deref().and_then(hooks::folder) {
-        let _ = remember(ctx, source, &cwd, at);
+    if let (Some((store, filter)), Some(cwd)) = (&mut known, &cwd) {
+        let _ = remember_repository(ctx, source, store, *filter, cwd, at);
     }
     Ok(0)
 }
 
-/// Keeps the repository of the folder while it is there: a worktree may be removed before the
-/// next `sync` reads the session.
-fn remember(ctx: &Ctx, source: Source, cwd: &str, at: Iso) -> Result<()> {
+/// The database and the version of its folder filter, when what is done in `cwd` is collected.
+fn collecting(ctx: &Ctx, source: Source, cwd: &str, at: Iso) -> Result<Option<(Store, i64)>> {
     let dir = account::data_dir(ctx)?;
     if !Store::exists(&dir) {
-        return Ok(());
+        return Ok(None);
     }
-    let mut store = Store::open_waiting(&dir, DATABASE_WAIT)?;
+    let store = Store::open_waiting(&dir, DATABASE_WAIT)?;
     let filter = store.folder_filter()?;
-    if !store.is_connected()?
-        || !store.source_enabled(source)?
-        || !filter.takes(Some(&folder_on_disk(cwd)), at.millis())
-    {
-        return Ok(());
+    let collects = store.is_connected()?
+        && store.source_enabled(source)?
+        && filter.takes(Some(&folder_on_disk(cwd)), at.millis());
+    Ok(collects.then(|| (store, filter.version())))
+}
+
+/// Keeps the account the session runs under: the hook runs in the environment of the session,
+/// and a later `sync` may not.
+fn remember_account(
+    ctx: &Ctx,
+    store: &mut Store,
+    filter_version: i64,
+    input: &[u8],
+    at: Iso,
+) -> Result<()> {
+    let account = Config::from_env(ctx.env).and_then(|c| read_local_account(&c.account_file));
+    if let (Some(session), Some(account)) = (hooks::parse_input(input).1, account) {
+        store.remember_session_account(filter_version, &session, &account, at)?;
     }
+    Ok(())
+}
+
+/// Keeps the repository of the folder while it is there: a worktree may be removed before the
+/// next `sync` reads the session.
+fn remember_repository(
+    ctx: &Ctx,
+    source: Source,
+    store: &mut Store,
+    filter_version: i64,
+    cwd: &str,
+    at: Iso,
+) -> Result<()> {
     let mut git = RepoResolver::with_program("git".into(), user_home(ctx.env), GIT_WAIT);
     // Asked every time: another project may have taken the folder. Only news is written.
     git.resolve(cwd);
@@ -62,7 +97,7 @@ fn remember(ctx: &Ctx, source: Source, cwd: &str, at: Iso) -> Result<()> {
         .iter()
         .any(|(hash, now)| known.get(hash) != now.as_ref())
     {
-        store.remember_repositories(source, filter.version(), &git.found, at)?;
+        store.remember_repositories(source, filter_version, &git.found, at)?;
     }
     Ok(())
 }

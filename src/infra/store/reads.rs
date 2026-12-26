@@ -1,13 +1,10 @@
 //! What readers leave behind: the buffer, pending coverage, seen keys and cursors, all
 //! committed together.
-use super::{Result, Store, account::paused, filter, repositories};
+use super::{Result, Store, account::paused, filter, repositories, session_accounts};
 use crate::contract::{CoverageReport, Iso, Source};
 use crate::sources::folders::Folder;
-use crate::sources::outcome::{ReadOutcome, ReaderState, SeenAccount};
+use crate::sources::outcome::{ReadOutcome, ReaderState};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
-
-/// The `meta` key of the local Claude account as last seen.
-const CLAUDE_ACCOUNT: &str = "claude_account";
 
 /// How long an event key is remembered.
 pub use crate::sources::outcome::SEEN_KEEP_MS;
@@ -93,9 +90,8 @@ impl Store {
         state.filter = self.folder_filter()?;
         state.repositories = self.repositories()?;
         if source == Source::ClaudeCode {
-            state.account = self
-                .meta_get(CLAUDE_ACCOUNT)?
-                .and_then(|j| serde_json::from_str::<SeenAccount>(&j).ok());
+            state.account = session_accounts::last_seen(&self.conn)?;
+            state.session_accounts = self.session_accounts()?;
         }
         Ok(state)
     }
@@ -118,7 +114,11 @@ impl Store {
     /// is harmless, as the same events are read again and judged against it.
     pub fn commit_read(&mut self, outcome: &ReadOutcome, limits: SpoolLimits) -> Result<Commit> {
         if let Some(account) = &outcome.account {
-            self.meta_set(CLAUDE_ACCOUNT, &serde_json::to_string(account)?)?;
+            let tx = self
+                .conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            session_accounts::notice(&tx, &account.account, outcome.read_at)?;
+            tx.commit()?;
         }
         // An event more than a day ahead of this clock cannot be right: it never enters the buffer.
         let latest = outcome.read_at.millis() + crate::sync::CLOCK_SKEW_CAP_MS;
