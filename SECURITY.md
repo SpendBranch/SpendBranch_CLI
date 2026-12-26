@@ -17,10 +17,11 @@ acknowledge your report and keep you informed while we fix it.
 These are the properties worth trying to break:
 
 - **Only metadata leaves the machine.** IDs, model, token counts, the speed tier and inference
-  region of an answer, a normalized repository (`host/owner/name`), a branch and, when the
-  provider reports it, the identifier of the provider account that pays (a value that looks like
-  an e-mail address is refused). Never prompts, responses, code, local paths, e-mail addresses or
-  people's names. The set of fields is fixed in the code and in `schema/ingest-v1.json`, and
+  region of an answer, a normalized repository (`host/owner/name`), a branch and, when it is
+  known, the identifier of the provider account that pays (a value that looks like an e-mail
+  address is refused). For GitHub Copilot that identifier is the GitHub username of the account
+  signed in, which may point to a person. Never prompts, responses, code, local paths, e-mail
+  addresses or, other than that username, people's names. The set of fields is fixed in the code and in `schema/ingest-v1.json`, and
   [What leaves your machine](https://spendbranch.com/docs/what-leaves) explains each one.
 - **What you leave out stays out.** A folder left out (`spendbranch projects`) and a paused agent
   (`spendbranch disable`) are applied on the device, before anything is buffered or reported as
@@ -28,6 +29,9 @@ These are the properties worth trying to break:
 - **The repository of a folder is remembered without its name.** A git worktree may be removed
   before its sessions are read, so the local database keeps a hash of each folder with its
   repository for 45 days. Nothing is kept of a folder left out or of an agent that is off.
+- **A Claude Code session is never charged to another account.** The hook keeps the account each
+  session runs under, next to a hash of the session's id, for 45 days. Once a computer has used
+  more than one account, a session whose account was not seen is sent without one.
   Turning an agent off, changing the list of folders and logging out forget all of them.
 - **Nothing is trusted from the transcripts.** They are read as untrusted text: every field
   is validated against the contract before it is kept, and everything else is skipped without
