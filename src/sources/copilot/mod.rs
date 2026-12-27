@@ -1,5 +1,5 @@
-//! `copilot/v1`: VS Code Copilot Chat (`chatSessions/*.jsonl`) and Copilot CLI (`session-store.db`)
-//! metadata to usage observations. Pure and deterministic.
+//! `copilot/v2`: VS Code Copilot Chat (`chatSessions/*.jsonl`) metadata to usage observations.
+//! Pure and deterministic.
 use crate::contract::{
     AccountRef, AgentRole, Count, CounterOrigin, ExternalId, Iso, Model, ParserVersion,
     PayerEvidence, Source, UsageCounters, UsageObservation,
@@ -7,11 +7,10 @@ use crate::contract::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const PARSER: &str = "copilot/v1";
+pub const PARSER: &str = "copilot/v2";
 
-pub const FIELDS: [&str; 21] = [
+pub const FIELDS: [&str; 14] = [
     "sessionId",
-    "creationDate",
     "requests[].requestId",
     "requests[].responseId",
     "requests[].timestamp",
@@ -25,12 +24,6 @@ pub const FIELDS: [&str; 21] = [
     "requests[].result.metadata.toolCallRounds[].thinking.tokens",
     "inputState.selectedModel.metadata.auth.accountLabel",
     "local:workspace.json folder (only on the device, becomes the repository key)",
-    "sessions.id",
-    "sessions.repository (becomes host/owner/name, without credentials)",
-    "sessions.branch",
-    "sessions.created_at",
-    "sessions.updated_at",
-    "local:sessions.cwd (only on the device, decides which folders are collected)",
 ];
 
 /// One line of the log a chat is kept as: the chat as it is (`k` missing), or a change to what

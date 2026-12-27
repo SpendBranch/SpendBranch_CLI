@@ -122,8 +122,8 @@ fn allowlists_are_byte_identical_to_the_authorized_lists() {
 fn parser_versions_match_the_contract() {
     assert_eq!(claude_code::PARSER, "claude-code/v3");
     assert_eq!(codex::PARSER, "codex/v3");
-    assert_eq!(cursor::PARSER, "cursor/v1");
-    assert_eq!(copilot::PARSER, "copilot/v1");
+    assert_eq!(cursor::PARSER, "cursor/v2");
+    assert_eq!(copilot::PARSER, "copilot/v2");
 }
 
 #[test]

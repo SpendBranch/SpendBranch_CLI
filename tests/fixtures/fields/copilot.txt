@@ -1,5 +1,4 @@
 sessionId
-creationDate
 requests[].requestId
 requests[].responseId
 requests[].timestamp
@@ -13,9 +12,3 @@ requests[].completionTokens
 requests[].result.metadata.toolCallRounds[].thinking.tokens
 inputState.selectedModel.metadata.auth.accountLabel
 local:workspace.json folder (only on the device, becomes the repository key)
-sessions.id
-sessions.repository (becomes host/owner/name, without credentials)
-sessions.branch
-sessions.created_at
-sessions.updated_at
-local:sessions.cwd (only on the device, decides which folders are collected)

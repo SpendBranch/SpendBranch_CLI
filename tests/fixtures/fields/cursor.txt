@@ -1,6 +1,4 @@
 composerData.composerId
-composerData.createdAt
-composerData.lastUpdatedAt
 bubbleId.bubbleId
 bubbleId.createdAt
 bubbleId.modelInfo.modelName

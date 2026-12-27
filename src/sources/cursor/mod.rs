@@ -1,4 +1,4 @@
-//! `cursor/v1`: Cursor Composer (`state.vscdb`) and `cursor-agent` metadata to usage observations.
+//! `cursor/v2`: Cursor Composer (`state.vscdb`) and `cursor-agent` metadata to usage observations.
 //! Pure and deterministic: only allowlisted metadata fields are deserialized.
 use crate::contract::{
     AgentRole, Count, CounterOrigin, ExternalId, Iso, Model, ParserVersion, Source, UsageCounters,
@@ -6,12 +6,10 @@ use crate::contract::{
 };
 use serde::Deserialize;
 
-pub const PARSER: &str = "cursor/v1";
+pub const PARSER: &str = "cursor/v2";
 
-pub const FIELDS: [&str; 20] = [
+pub const FIELDS: [&str; 18] = [
     "composerData.composerId",
-    "composerData.createdAt",
-    "composerData.lastUpdatedAt",
     "bubbleId.bubbleId",
     "bubbleId.createdAt",
     "bubbleId.modelInfo.modelName",
