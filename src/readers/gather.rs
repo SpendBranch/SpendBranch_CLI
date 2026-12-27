@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 pub(super) struct Gather<'a> {
     state: &'a ReaderState<'a>,
-    now: Iso,
+    pub now: Iso,
     out: ReadOutcome,
     resolver: RepoResolver,
     folders: Folders,

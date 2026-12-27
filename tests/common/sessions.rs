@@ -97,8 +97,6 @@ pub fn sync(rig: &Rig) {
     assert_eq!(out.code, 0, "{}", out.text);
 }
 
-// --- disable is a real pause -------------------------------------------------------------
-
 pub const WORK: &str = "/synthetic/work";
 
 pub const PERSONAL: &str = "/synthetic/personal";

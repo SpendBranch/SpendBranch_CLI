@@ -66,16 +66,16 @@ struct CopilotCursor {
     chat: copilot::Chat,
 }
 
-fn read_chat_dir(found: &mut Gather, now: Iso, chat_dir: &Path, folder_path: Option<&str>) {
+fn read_chat_dir(found: &mut Gather, chat_dir: &Path, folder_path: Option<&str>) {
     let mut paths = Vec::new();
     walk(chat_dir, 0, &is_jsonl, &mut paths);
     paths.sort();
     for path in paths {
-        read_chat(found, now, &path, folder_path);
+        read_chat(found, &path, folder_path);
     }
 }
 
-fn read_chat(found: &mut Gather, now: Iso, path: &Path, folder_path: Option<&str>) {
+fn read_chat(found: &mut Gather, path: &Path, folder_path: Option<&str>) {
     let key = path.to_string_lossy().into_owned();
     let (known, mut chat) = match found.known::<CopilotCursor>(&key) {
         Some(CopilotCursor { file, chat }) => (Some(file), chat),
@@ -104,7 +104,7 @@ fn read_chat(found: &mut Gather, now: Iso, path: &Path, folder_path: Option<&str
         found.unreadable(&key, folder_path, GapReason::UnsupportedFormat);
     }
     // A time ahead of the clock says nothing of the age: such a file counts as settled.
-    let settled = !(0..OPEN_MESSAGE_MS).contains(&(now.millis() - file.mtime_ms));
+    let settled = !(0..OPEN_MESSAGE_MS).contains(&(found.now.millis() - file.mtime_ms));
     let events = if settled { chat.take_new() } else { Vec::new() };
     found.advance(&key, &CopilotCursor { file, chat });
     for event in events {
@@ -128,12 +128,12 @@ pub fn read(cfg: &Config, state: &ReaderState, now: Iso) -> ReadOutcome {
             let chat_dir = ws_dir.join("chatSessions");
             if is_real_dir(&chat_dir) {
                 let folder_path = read_workspace_folder(&ws_dir);
-                read_chat_dir(&mut found, now, &chat_dir, folder_path.as_deref());
+                read_chat_dir(&mut found, &chat_dir, folder_path.as_deref());
             }
         }
     }
     for empty_dir in cfg.empty_window_roots.iter().filter(|dir| is_real_dir(dir)) {
-        read_chat_dir(&mut found, now, empty_dir, None);
+        read_chat_dir(&mut found, empty_dir, None);
     }
     found.finish()
 }

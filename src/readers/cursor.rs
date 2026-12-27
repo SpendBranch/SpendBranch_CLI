@@ -96,7 +96,7 @@ pub fn read(
 ) -> ReadOutcome {
     let mut found = Gather::new(Source::Cursor, cfg.home.clone(), state, now);
     if let Some(db) = &cfg.state_db {
-        read_db(&mut found, now, db, load);
+        read_db(&mut found, db, load);
     }
     let mut files = Vec::new();
     for folder in ["projects", "chats"].map(|name| cfg.root.join(name)) {
@@ -111,7 +111,7 @@ pub fn read(
     found.finish()
 }
 
-fn read_db(found: &mut Gather, now: Iso, db: &Path, load: impl FnOnce(&Path) -> Option<Rows>) {
+fn read_db(found: &mut Gather, db: &Path, load: impl FnOnce(&Path) -> Option<Rows>) {
     let key = db.to_string_lossy().into_owned();
     // Before the rows: what is written while they are read is still new to the next read.
     let current = current_db_cursor(db);
@@ -141,7 +141,7 @@ fn read_db(found: &mut Gather, now: Iso, db: &Path, load: impl FnOnce(&Path) -> 
             continue;
         };
         // Seen keys are retained for SEEN_KEEP_MS; skip older SQLite rows so changed DBs do not re-upload them.
-        if event.occurred_at.millis() >= now.millis() - SEEN_KEEP_MS {
+        if event.occurred_at.millis() >= found.now.millis() - SEEN_KEEP_MS {
             found.accept(event, composer_dirs.get(composer).map(String::as_str));
         }
     }
