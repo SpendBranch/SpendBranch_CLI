@@ -94,7 +94,6 @@ function Install-SpendBranch {
         }
     }
 
-    # An animated mark while the task runs.
     # A progress bar of $done out of $total bytes, and the sizes: "####----  1.4 / 2.3 MB".
     function Format-Bar([long] $done, [long] $total) {
         $width = 24
