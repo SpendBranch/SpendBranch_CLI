@@ -162,6 +162,10 @@ fn read_transcript(found: &mut Gather, path: &Path) {
         Ok(Some(next)) => {
             found.advance(&key, &next);
             if too_many_unsupported(too_long, lines) {
+                if found.was_unreadable(&key) {
+                    // What was added is not read either, and nothing else would say so.
+                    found.gap(None, GapReason::UnsupportedFormat);
+                }
                 found.unreadable(&key, None, GapReason::UnsupportedFormat);
             }
         }

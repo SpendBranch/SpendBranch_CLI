@@ -618,6 +618,12 @@ fn a_line_too_long_to_read_is_a_gap_and_the_changes_after_it_touch_no_other_requ
     let grown = rig.collect();
     assert!(outputs(&grown).is_empty());
     assert_eq!(gaps(&grown), [GapReason::UnsupportedFormat]);
+    // A line still being written adds nothing yet, however often it is looked at.
+    let mut file = fs::OpenOptions::new().append(true).open(&chat).unwrap();
+    write!(file, "{{").unwrap();
+    for _ in 0..2 {
+        assert!(gaps(&rig.collect()).is_empty());
+    }
 }
 
 #[cfg(unix)]

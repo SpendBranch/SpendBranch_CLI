@@ -81,8 +81,9 @@ fn read_chat(found: &mut Gather, path: &Path, folder_path: Option<&str>) {
         Some(CopilotCursor { file, chat }) => (Some(file), chat),
         None => (None, copilot::Chat::default()),
     };
-    let mut started_over = false;
+    let (mut started_over, mut grew) = (false, false);
     let read = read_jsonl_incremental(path, known.as_ref(), MAX_CHAT_LINE, |start, line| {
+        grew = true;
         if start == 0 && !started_over {
             // From the top (a new or rewritten file): what was known is not of it.
             (chat, started_over) = (copilot::Chat::default(), true);
@@ -92,7 +93,6 @@ fn read_chat(found: &mut Gather, path: &Path, folder_path: Option<&str>) {
             None => chat.lose_track(),
         }
     });
-    let grew = matches!(read, Ok(Some(_)));
     let file = match read {
         Ok(new) => new.or(known),
         Err(_) => {

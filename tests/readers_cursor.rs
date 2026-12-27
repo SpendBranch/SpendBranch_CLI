@@ -426,4 +426,16 @@ fn a_transcript_line_too_long_to_read_is_a_gap_told_once() {
     let again = rig.collect();
     assert!(again.coverage.is_empty(), "told once");
     assert_eq!(again.unsupported_files.len(), 1, "but still counted");
+    // Another answer that is not read is usage lost once more.
+    rig.write_agent_jsonl(
+        "projects/a/session.jsonl",
+        &[
+            event("e1", String::new()),
+            event("e2", "x".repeat(5 << 20)),
+            event("e3", String::new()),
+            event("e4", "x".repeat(5 << 20)),
+        ],
+    );
+    let grown = rig.collect();
+    assert!(grown.coverage.iter().any(|c| c.state() == gap));
 }
