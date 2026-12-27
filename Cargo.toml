@@ -29,6 +29,10 @@ name = "memory"
 path = "tests/memory.rs"
 
 [[test]]
+name = "memory_copilot"
+path = "tests/memory_copilot.rs"
+
+[[test]]
 name = "memory_readers"
 path = "tests/memory_readers.rs"
 
@@ -61,7 +65,7 @@ lexopt = "0.3.2"
 rusqlite = { version = "0.44.0", features = ["backup", "bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
 # preserve_order: the user's settings.json keeps its key order when we edit it.
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 uuid = { version = "1.29.2", features = ["v4"] }
 # Codex archives (`.zst`): a pure-Rust decoder, no C to build.
 ruzstd = "0.9"

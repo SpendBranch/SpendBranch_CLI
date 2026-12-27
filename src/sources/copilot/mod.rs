@@ -1,11 +1,14 @@
 //! `copilot/v2`: VS Code Copilot Chat (`chatSessions/*.jsonl`) metadata to usage observations.
 //! Pure and deterministic.
+use std::borrow::Cow;
+
 use crate::contract::{
     AccountRef, AgentRole, Count, CounterOrigin, ExternalId, Iso, Model, ParserVersion,
     PayerEvidence, Source, UsageCounters, UsageObservation,
 };
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Value, value::RawValue};
 
 pub const PARSER: &str = "copilot/v2";
 
@@ -29,11 +32,13 @@ pub const FIELDS: [&str; 14] = [
 /// One line of the log a chat is kept as: the chat as it is (`k` missing), or a change to what
 /// `k` names.
 #[derive(Deserialize)]
-struct ChatLine {
+struct ChatLine<'a> {
     #[serde(default)]
     kind: u8,
     k: Option<Vec<Value>>,
-    v: Option<Value>,
+    /// Not taken in yet: it can be megabytes of text.
+    #[serde(borrow)]
+    v: Option<&'a RawValue>,
     /// Where the new elements go: the ones from there on are gone.
     i: Option<usize>,
 }
@@ -51,6 +56,93 @@ const REQUEST_KEYS: [&str; 8] = [
     "completionTokens",
     "result",
 ];
+
+/// Every name on the way to a field that is read.
+const KEPT_KEYS: [&str; 20] = [
+    "sessionId",
+    "requests",
+    "requestId",
+    "responseId",
+    "timestamp",
+    "responseTimestamp",
+    "modelId",
+    "promptTokens",
+    "completionTokens",
+    "result",
+    "metadata",
+    "resolvedModel",
+    "outputTokens",
+    "toolCallRounds",
+    "thinking",
+    "tokens",
+    "inputState",
+    "selectedModel",
+    "auth",
+    "accountLabel",
+];
+
+/// A value without what is not read: the texts of a chat are passed over, never kept.
+struct Kept(Value);
+
+impl<'de> Deserialize<'de> for Kept {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        from.deserialize_any(KeptVisitor)
+    }
+}
+
+struct KeptVisitor;
+
+impl<'de> Visitor<'de> for KeptVisitor {
+    type Value = Kept;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("any JSON value")
+    }
+
+    fn visit_unit<E>(self) -> Result<Kept, E> {
+        Ok(Kept(Value::Null))
+    }
+
+    fn visit_bool<E>(self, value: bool) -> Result<Kept, E> {
+        Ok(Kept(value.into()))
+    }
+
+    fn visit_u64<E>(self, value: u64) -> Result<Kept, E> {
+        Ok(Kept(value.into()))
+    }
+
+    fn visit_i64<E>(self, value: i64) -> Result<Kept, E> {
+        Ok(Kept(value.into()))
+    }
+
+    fn visit_f64<E>(self, value: f64) -> Result<Kept, E> {
+        Ok(Kept(value.into()))
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<Kept, E> {
+        Ok(Kept(value.into()))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut list: A) -> Result<Kept, A::Error> {
+        let mut kept = Vec::new();
+        while let Some(Kept(value)) = list.next_element()? {
+            kept.push(value);
+        }
+        Ok(Kept(Value::Array(kept)))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Kept, A::Error> {
+        let mut kept = serde_json::Map::new();
+        while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+            if KEPT_KEYS.contains(&&*key) {
+                kept.insert(key.into_owned(), map.next_value::<Kept>()?.0);
+            } else {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(Kept(Value::Object(kept)))
+    }
+}
 
 /// A count as the file tells it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,8 +289,15 @@ impl Chat {
             return;
         };
         let path = k.unwrap_or_default();
+        let read = |key: &Value| key.as_str().is_none_or(|key| KEPT_KEYS.contains(&key));
+        if !path.iter().all(read) {
+            return;
+        }
         let v = match v {
-            Some(v) => v,
+            Some(v) => match serde_json::from_str::<Kept>(v.get()) {
+                Ok(Kept(v)) => v,
+                Err(_) => return,
+            },
             // A list that was only cut: the change says where, and adds nothing.
             None if i.is_some() => Value::Null,
             None => return,
@@ -334,6 +433,15 @@ fn build_obs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_name_of_an_authorized_field_is_kept_when_a_line_is_read() {
+        let of_the_chat = FIELDS.iter().filter(|field| !field.starts_with("local:"));
+        for name in of_the_chat.flat_map(|field| field.split('.')) {
+            let name = name.trim_end_matches("[]");
+            assert!(KEPT_KEYS.contains(&name), "{name}");
+        }
+    }
 
     #[test]
     fn parses_vscode_chat_jsonl_request() {
