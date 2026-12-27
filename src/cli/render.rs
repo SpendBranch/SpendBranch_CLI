@@ -1,6 +1,6 @@
 //! The text of `status`: pure functions from facts to lines.
 use super::messages as m;
-use super::screen::{DIVIDER, Style, WIDTH, boxed, fit, fit_end, section, width, wrap};
+use super::screen::{DIVIDER, Style, WIDTH, boxed, fit, fit_end, pad, section, width, wrap};
 use crate::api::{SourceState, StatusView, UsageSum, UsageView};
 use crate::contract::{Iso, Source};
 use crate::sources::{folders::Rule, outcome::SourceFacts};
@@ -77,10 +77,6 @@ const COLUMN: usize = 14;
 
 fn row(label: &str, value: &str) -> String {
     format!(" {}{value}", pad(label, LABEL))
-}
-
-fn pad(s: &str, w: usize) -> String {
-    format!("{s}{}", " ".repeat(w.saturating_sub(width(s))))
 }
 
 /// `status`: the device, one block per agent, the upload, then every warning with what to do.

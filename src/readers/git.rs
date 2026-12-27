@@ -1,6 +1,6 @@
 //! Turns a project folder into `host/owner/name` by asking git for its `origin`.
 //! No shell, a short timeout, and the folder itself never leaves this module.
-use super::fnv;
+use crate::sources::key_hash;
 use crate::sources::repository::repository_key_of;
 use std::{
     collections::HashMap,
@@ -34,7 +34,7 @@ enum Answer {
 
 /// What stands for a folder where its repository is remembered: its name is not kept.
 pub fn folder_hash(cwd: &str) -> u64 {
-    fnv(cwd.as_bytes())
+    key_hash(cwd)
 }
 
 impl RepoResolver {

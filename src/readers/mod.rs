@@ -12,7 +12,7 @@ pub mod git;
 pub mod hold;
 pub mod lines;
 
-use crate::sources::folders::Folder;
+use crate::sources::{fnv, folders::Folder};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -58,13 +58,6 @@ impl Folders {
             .or_insert_with(|| Arc::new(folder_on_disk(cwd)));
         Some(found.clone())
     }
-}
-
-/// FNV-1a over bytes. Stable on purpose: it is stored in the cursors.
-pub(crate) fn fnv(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    })
 }
 
 /// (device, file id): tells a replaced file from the same file grown. Windows has no stable

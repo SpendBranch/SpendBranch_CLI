@@ -3,7 +3,7 @@
 //! whether something is left.
 use super::account::{self, Disconnected, Revoked};
 use super::hooks::{self, Removal};
-use super::{Ctx, Result, confirm, repair, spinning};
+use super::{Ctx, Mark, Result, confirm, repair, spinning};
 use crate::cli::{messages as m, render, screen};
 use crate::infra::{
     agent_files, paths, scheduler,
@@ -15,15 +15,6 @@ use crate::uninstall as rules;
 
 /// One step: how it ended and its line of detail.
 type Step = fn(&mut Ctx) -> Result<(Mark, String)>;
-
-/// How a step ended.
-#[derive(Clone, Copy, PartialEq)]
-enum Mark {
-    Ok,
-    /// Done, but something is left for the person to do.
-    Warn,
-    Bad,
-}
 
 pub(super) fn run(ctx: &mut Ctx, yes: bool) -> Result<i32> {
     if !yes && !ctx.interactive {
@@ -59,12 +50,11 @@ pub(super) fn run(ctx: &mut Ctx, yes: bool) -> Result<i32> {
         left |= mark != Mark::Ok;
         hooks_left |= label == "Hooks" && mark == Mark::Bad;
         let st = ctx.style;
-        let mark = match mark {
-            Mark::Ok => st.ok(),
-            Mark::Warn => st.warn(),
-            Mark::Bad => st.bad(),
-        };
-        writeln!(ctx.out, "{}", screen::step(st, &mark, label, &detail))?;
+        writeln!(
+            ctx.out,
+            "{}",
+            screen::step(st, &mark.glyph(st), label, &detail)
+        )?;
         if i + 1 < steps.len()
             && let Some(joint) = screen::joint(st)
         {

@@ -1,8 +1,12 @@
 //! Reads Cursor local usage from `state.vscdb` (`cursorDiskKV`: `bubbleId:*`, `composerData:*`)
 //! and `cursor-agent` JSONL transcripts.
 use super::{
-    OffsetCursor, gather::Gather, is_real_dir, is_real_file, lines::MAX_LINE, mtime_ms,
-    read_jsonl_incremental, uri_to_folder,
+    OffsetCursor,
+    discover::{is_jsonl, walk},
+    gather::Gather,
+    is_real_dir, is_real_file,
+    lines::MAX_LINE,
+    mtime_ms, read_jsonl_incremental, uri_to_folder,
 };
 use crate::contract::{GapReason, Iso, Source};
 use crate::env::{Env, agent_dir, user_home};
@@ -95,8 +99,11 @@ pub fn read(
         read_db(&mut found, now, db, load);
     }
     let mut files = Vec::new();
-    collect_agent_jsonl(&cfg.root.join("projects"), 0, &mut files);
-    collect_agent_jsonl(&cfg.root.join("chats"), 0, &mut files);
+    for folder in ["projects", "chats"].map(|name| cfg.root.join(name)) {
+        if is_real_dir(&folder) {
+            walk(&folder, 4, &is_jsonl, &mut files);
+        }
+    }
     files.sort();
     for path in files {
         read_transcript(&mut found, &path);
@@ -172,28 +179,5 @@ fn read_transcript(found: &mut Gather, path: &Path) {
     for (event, cwd) in events {
         let folder_path = cwd.as_deref().and_then(uri_to_folder);
         found.accept(event, folder_path.as_deref());
-    }
-}
-
-fn collect_agent_jsonl(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-    if depth > 4 || !is_real_dir(dir) {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_symlink() {
-            continue;
-        }
-        let path = entry.path();
-        if kind.is_dir() {
-            collect_agent_jsonl(&path, depth + 1, out);
-        } else if kind.is_file() && path.extension().and_then(|e| e.to_str()) == Some("jsonl") {
-            out.push(path);
-        }
     }
 }

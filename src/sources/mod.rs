@@ -74,7 +74,12 @@ pub enum Format {
 
 /// Stable 64-bit FNV-1a of an event key. It is stored in `state.db`, so it must never change.
 pub fn key_hash(key: &str) -> u64 {
-    key.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+    fnv(key.as_bytes())
+}
+
+/// FNV-1a over bytes. Stable on purpose: it is also stored in the cursors.
+pub(crate) fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
         (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
     })
 }

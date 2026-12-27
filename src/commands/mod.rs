@@ -195,6 +195,7 @@ pub(super) fn wipe(out: &mut dyn Write, shown: &mut usize) -> Result<()> {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Mark {
     Ok,
+    /// Done, but something is left for the person to do.
     Warn,
     Bad,
 }

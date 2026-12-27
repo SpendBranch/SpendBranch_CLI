@@ -1,6 +1,9 @@
 //! Reads GitHub Copilot local usage from VS Code `chatSessions/*.jsonl` (+ `workspace.json`).
 use super::{
-    OffsetCursor, gather::Gather, is_real_dir, is_real_file, read_jsonl_incremental, uri_to_folder,
+    OffsetCursor,
+    discover::{is_jsonl, walk},
+    gather::Gather,
+    is_real_dir, is_real_file, read_jsonl_incremental, uri_to_folder,
 };
 use crate::contract::{GapReason, Iso, Source};
 use crate::env::{Env, agent_dir, user_home};
@@ -64,15 +67,8 @@ struct CopilotCursor {
 }
 
 fn read_chat_dir(found: &mut Gather, now: Iso, chat_dir: &Path, folder_path: Option<&str>) {
-    let Ok(files) = fs::read_dir(chat_dir) else {
-        return;
-    };
-    let mut paths: Vec<PathBuf> = files
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|k| k.is_file()))
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
-        .collect();
+    let mut paths = Vec::new();
+    walk(chat_dir, 0, &is_jsonl, &mut paths);
     paths.sort();
     for path in paths {
         read_chat(found, now, &path, folder_path);
