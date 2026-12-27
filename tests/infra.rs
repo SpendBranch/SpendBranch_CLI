@@ -947,3 +947,15 @@ fn what_sqlite_says_becomes_what_the_person_can_do() {
     assert!(said(rusqlite::ffi::SQLITE_READONLY).contains("permissions"));
     assert!(said(rusqlite::ffi::SQLITE_CORRUPT).contains("damaged"));
 }
+
+#[test]
+fn a_damaged_state_says_that_the_program_goes_and_the_device_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("state.db"), "not a database".repeat(400)).unwrap();
+    let said = match spendbranch::infra::store::Store::open(dir.path()) {
+        Err(error) => error.to_string(),
+        Ok(_) => panic!("opened"),
+    };
+    assert!(said.contains("My devices"), "{said}");
+    assert!(said.contains("install again"), "{said}");
+}

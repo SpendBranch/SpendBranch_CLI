@@ -17,7 +17,7 @@ pub const FIELDS: [&str; 18] = [
     "bubbleId.tokenCount.outputTokens",
     "bubbleId.tokenCount.cacheReadTokens",
     "bubbleId.tokenCount.cacheWriteTokens",
-    "local:composerData.workspace (only on the device, decides which folders are collected)",
+    "local:composerData.workspace, workspaceFolder, folder or cwd (only on the device, becomes the repository key)",
     "cursor_agent.session_id",
     "cursor_agent.event_id",
     "cursor_agent.timestamp",
@@ -26,11 +26,10 @@ pub const FIELDS: [&str; 18] = [
     "cursor_agent.usage.output_tokens",
     "cursor_agent.usage.cache_read_tokens",
     "cursor_agent.usage.cache_creation_tokens",
-    "local:cursor_agent.cwd (only on the device, decides which folders are collected)",
+    "local:cursor_agent.cwd (only on the device, becomes the repository key)",
 ];
 
 /// What `state.vscdb` holds of the conversations, as key and value.
-#[derive(Default)]
 pub struct Rows {
     pub bubbles: Vec<(String, String)>,
     pub composers: Vec<(String, String)>,

@@ -15,7 +15,8 @@ const STDIN_WAIT: Duration = Duration::from_millis(100);
 /// How long a system tool may take. Unpacking an update is the longest of them.
 const TOOL_WAIT: Duration = Duration::from_secs(60);
 
-/// How long an ended tool's output may still take to arrive.
+/// The least an ended tool's output is waited for, even with no time left.
+/// A child that still holds the output can use up the rest of the limit.
 const LAST_WORDS: Duration = Duration::from_millis(500);
 
 /// The operating system family: what the hook lines, the schedule and the `otel` file depend on.

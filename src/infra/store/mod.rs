@@ -52,7 +52,7 @@ impl fmt::Display for Error {
                     f.write_str("the local state cannot be opened or changed: check the permissions of the data folder")
                 }
                 Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => f.write_str(
-                    "the local state is damaged. Run `spendbranch uninstall` and set up again",
+                    "the local state is damaged. Run `spendbranch uninstall`, revoke the device in \"My devices\" on the web, then install again",
                 ),
                 _ => write!(f, "{e}"),
             },

@@ -65,13 +65,19 @@ impl<'a> Gather<'a> {
 
     /// A file that was not read, or not in full, is a gap, told once.
     pub fn unreadable(&mut self, key: &str, folder_path: Option<&str>, reason: GapReason) {
+        if !self.was_unreadable(key) {
+            self.gap(folder_path, reason);
+        }
+        self.out.unsupported_files.push(key.to_owned());
+    }
+
+    pub fn gap(&mut self, folder_path: Option<&str>, reason: GapReason) {
         let folder = self.folders.of(folder_path);
-        if !self.was_unreadable(key) && self.state.collects(folder.as_deref(), self.now) {
+        if self.state.collects(folder.as_deref(), self.now) {
             self.out
                 .coverage
                 .push(failure_now(self.out.source, self.now, reason));
         }
-        self.out.unsupported_files.push(key.to_owned());
     }
 
     /// Takes in an event made in `folder_path`, unless it is known or its folder is left out.

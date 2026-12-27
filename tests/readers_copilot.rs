@@ -610,6 +610,14 @@ fn a_line_too_long_to_read_is_a_gap_and_the_changes_after_it_touch_no_other_requ
     let again = rig.collect();
     assert!(gaps(&again).is_empty(), "told once");
     assert_eq!(again.unsupported_files.len(), 1, "but still counted");
+    // What is asked later is not read either, and says so.
+    let mut later = lines;
+    later.push(asked("r4"));
+    later.push(answered(2, "p4", 9));
+    rig.write_chat(&chat, &later);
+    let grown = rig.collect();
+    assert!(outputs(&grown).is_empty());
+    assert_eq!(gaps(&grown), [GapReason::UnsupportedFormat]);
 }
 
 #[cfg(unix)]

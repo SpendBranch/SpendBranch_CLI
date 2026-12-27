@@ -92,6 +92,7 @@ fn read_chat(found: &mut Gather, path: &Path, folder_path: Option<&str>) {
             None => chat.lose_track(),
         }
     });
+    let grew = matches!(read, Ok(Some(_)));
     let file = match read {
         Ok(new) => new.or(known),
         Err(_) => {
@@ -101,6 +102,10 @@ fn read_chat(found: &mut Gather, path: &Path, folder_path: Option<&str>) {
     };
     let Some(file) = file else { return };
     if chat.is_lost() {
+        if grew && found.was_unreadable(&key) {
+            // What was added is not read either, and nothing else would say so.
+            found.gap(folder_path, GapReason::UnsupportedFormat);
+        }
         found.unreadable(&key, folder_path, GapReason::UnsupportedFormat);
     }
     // A time ahead of the clock says nothing of the age: such a file counts as settled.
