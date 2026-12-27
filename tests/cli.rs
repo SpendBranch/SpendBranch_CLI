@@ -313,10 +313,14 @@ fn what_a_command_does_not_take_is_refused_before_it_runs() {
 
 #[test]
 fn no_text_sends_a_person_to_login() {
-    let texts = include_str!("../src/cli/messages.rs").to_owned()
-        + include_str!("../src/cli/render.rs")
-        + include_str!("../src/infra/keys.rs")
-        + include_str!("../src/commands/account/mod.rs");
+    fn texts(path: &std::path::Path) -> String {
+        if path.is_dir() {
+            let inside = std::fs::read_dir(path).unwrap();
+            return inside.map(|e| texts(&e.unwrap().path())).collect();
+        }
+        std::fs::read_to_string(path).unwrap()
+    }
+    let texts = texts(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
     assert!(!texts.contains("`spendbranch login`"));
 }
 

@@ -5,6 +5,10 @@
 mod fake_server;
 #[path = "common/rig.rs"]
 mod rig;
+#[path = "common/sessions.rs"]
+mod sessions;
+#[path = "common/uploads.rs"]
+mod uploads;
 
 #[path = "account.rs"]
 mod account;
@@ -18,10 +22,18 @@ mod auth;
 mod cli;
 #[path = "contract.rs"]
 mod contract;
+#[path = "dry_run.rs"]
+mod dry_run;
 #[path = "filter.rs"]
 mod filter;
+#[path = "filter_authorization.rs"]
+mod filter_authorization;
+#[path = "filter_choice.rs"]
+mod filter_choice;
 #[path = "fixtures.rs"]
 mod fixtures;
+#[path = "folder_repositories.rs"]
+mod folder_repositories;
 #[path = "four_agents.rs"]
 mod four_agents;
 #[path = "hooks.rs"]
@@ -66,10 +78,14 @@ mod scheduler;
 mod setup;
 #[path = "sync.rs"]
 mod sync;
+#[path = "sync_authorization.rs"]
+mod sync_authorization;
 #[path = "sync_path.rs"]
 mod sync_path;
 #[path = "sync_rules.rs"]
 mod sync_rules;
+#[path = "sync_trouble.rs"]
+mod sync_trouble;
 #[path = "tls.rs"]
 mod tls;
 #[path = "transport.rs"]

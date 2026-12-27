@@ -43,11 +43,6 @@ impl Store {
         Ok(())
     }
 
-    /// Whether the person turned this source off, and has not turned it on since.
-    pub fn is_paused(&self, source: Source) -> Result<bool> {
-        paused(&self.conn, source.name())
-    }
-
     /// Every source goes off as if paused: turned on again, each starts from that moment.
     pub fn disable_all_sources(&self) -> Result<()> {
         self.conn
