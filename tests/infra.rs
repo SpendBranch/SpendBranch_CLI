@@ -907,3 +907,43 @@ fn what_is_kept_on_this_computer_has_these_limits() {
     assert_eq!((spool.items, spool.bytes), (100_000, 50 * 1024 * 1024));
     assert_eq!(hook_log::MAX_BYTES, 1024 * 1024);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_system_tool_that_hangs_is_stopped_and_a_talkative_one_is_heard_in_full() {
+    use spendbranch::infra::system::run_within;
+    use std::time::{Duration, Instant};
+    let began = Instant::now();
+    // The tool leaves a child behind that keeps its output open.
+    let hung = run_within(
+        Duration::from_millis(200),
+        "sh",
+        &["-c", "sleep 30 & sleep 30"],
+        None,
+    );
+    assert_eq!(hung.err().unwrap().kind(), std::io::ErrorKind::TimedOut);
+    assert!(began.elapsed() < Duration::from_secs(5));
+    let text = "x".repeat(300_000);
+    let ran = run_within(
+        Duration::from_secs(30),
+        "sh",
+        &["-c", "tee /dev/stderr; exit 3"],
+        Some(&text),
+    )
+    .unwrap();
+    assert_eq!((ran.code, ran.stdout.len()), (3, 300_000));
+    assert_eq!(ran.stderr.len(), 300_000);
+}
+
+#[test]
+fn what_sqlite_says_becomes_what_the_person_can_do() {
+    use spendbranch::infra::store::Error;
+    let said = |code: i32| {
+        let code = rusqlite::ffi::Error::new(code);
+        Error::Sqlite(rusqlite::Error::SqliteFailure(code, None)).to_string()
+    };
+    assert!(said(rusqlite::ffi::SQLITE_BUSY).contains("try again in a moment"));
+    assert!(said(rusqlite::ffi::SQLITE_FULL).contains("disk is full"));
+    assert!(said(rusqlite::ffi::SQLITE_READONLY).contains("permissions"));
+    assert!(said(rusqlite::ffi::SQLITE_CORRUPT).contains("damaged"));
+}

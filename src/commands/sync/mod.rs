@@ -136,6 +136,10 @@ fn read_and_send(ctx: &mut Ctx, opened: &mut Opened, tally: &mut Tally) -> Resul
     let store = &mut opened.account.store;
     let known = known(ctx, store, &opened.connection)?;
     collect(ctx, store, tally, known.answer.as_ref())?;
+    // Before the upload, which may end the run.
+    for line in not_read(tally) {
+        writeln!(ctx.out, "{line}")?;
+    }
     let code = upload(ctx, store, &opened.connection, tally, known)?;
     if code.is_none() {
         sent(opened)?;
@@ -184,8 +188,7 @@ pub(super) fn first(ctx: &mut Ctx) -> (Mark, String, String) {
     let (mark, detail, mut said, done) = match ran {
         Ok((code, said)) => {
             let (mark, detail, more) = upload_step(&tally, code);
-            let more = not_read(&tally).into_iter().chain(more);
-            let said = more.fold(said, |all, l| all + &l + "\n");
+            let said = more.into_iter().fold(said, |all, l| all + &l + "\n");
             (mark, detail, said, code.is_none())
         }
         Err(e) => (Mark::Warn, String::new(), format!("{e}\n"), false),

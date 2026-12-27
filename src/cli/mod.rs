@@ -7,7 +7,7 @@ pub mod screen;
 
 use crate::commands::{self, Ctx};
 use crate::env::Env;
-use crate::infra::system::System;
+use crate::infra::{store, system::System};
 use args::Parsed;
 use screen::{Colors, Style};
 use std::{
@@ -64,7 +64,11 @@ pub fn run_with(args: &[String], env: Env, io: &mut Io) -> i32 {
                 return 1;
             }
             // `eprintln!` panics when stderr cannot be written; a failed message is no reason to crash.
-            let _ = writeln!(std::io::stderr(), "unexpected error: {e}");
+            let what = match e.downcast_ref::<store::Error>() {
+                Some(store::Error::Sqlite(_)) => "Could not use the local state",
+                _ => "unexpected error",
+            };
+            let _ = writeln!(std::io::stderr(), "{what}: {e}");
             1
         }
     }

@@ -105,7 +105,12 @@ fn stop(ctx: &mut Ctx, store: &Store, f: &ApiFailure) -> Result<Option<i32>> {
     if crate::api::is_plain_code(&f.code) {
         store.sync_set("lastError", &f.code)?;
     }
-    say(ctx, &m::failure_text(f, ms()), 1).map(Some)
+    let mut text = m::failure_text(f, ms());
+    let (waiting, _) = store.pending_counts()?;
+    if waiting > 0 {
+        text = format!("{text} {}.", m::remain_buffered(waiting));
+    }
+    say(ctx, &text, 1).map(Some)
 }
 
 /// What the company authorizes now: which sources are on, and from when each one counts.

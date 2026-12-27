@@ -120,12 +120,19 @@ pub(super) fn load_from(store: &Store, keys: &dyn KeyStore) -> Result<Loaded> {
             }
         }
     }
+    let elsewhere = || {
+        let saved_in = store.meta_get(KEY_IN)?;
+        Result::Ok(
+            saved_in.as_deref() == Some(IN_KEYCHAIN) && keys.backend() == keys::Backend::File,
+        )
+    };
     Ok(match keys.load(Slot::Active) {
         Ok(Some(key)) => Loaded::Ready(Box::new(Connection {
             server,
             device,
             key,
         })),
+        Ok(None) if elsewhere()? => Loaded::Broken(m::KEYCHAIN_CLOSED.into()),
         Ok(None) | Err(keys::Error::Corrupt) => Loaded::Broken(m::KEY_MISSING.into()),
         Err(e) => Loaded::Broken(e.to_string()),
     })

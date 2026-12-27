@@ -1198,6 +1198,21 @@ fn a_login_without_the_keychain_does_not_forget_the_key_left_in_it() {
 }
 
 #[test]
+fn a_keychain_that_does_not_open_is_not_taken_for_a_missing_key() {
+    let rig = Rig::new();
+    rig.run(&["login"]);
+    KeyFiles::new(rig.dir.path()).delete(Slot::Active).unwrap();
+    rig.store().meta_set("key_in", "keychain").unwrap();
+    let out = rig.run(&["status"]);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.text.starts_with(messages::KEYCHAIN_CLOSED),
+        "{}",
+        out.text
+    );
+}
+
+#[test]
 fn a_key_in_a_keychain_that_cannot_be_opened_is_not_said_to_be_deleted() {
     let rig = Rig::new();
     rig.run(&["login"]);

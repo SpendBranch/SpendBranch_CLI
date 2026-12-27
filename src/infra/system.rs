@@ -6,11 +6,17 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How long the hook waits for the agent's stdin.
 const STDIN_WAIT: Duration = Duration::from_millis(100);
+
+/// How long a system tool may take. Unpacking an update is the longest of them.
+const TOOL_WAIT: Duration = Duration::from_secs(60);
+
+/// How long an ended tool's output may still take to arrive.
+const LAST_WORDS: Duration = Duration::from_millis(500);
 
 /// The operating system family: what the hook lines, the schedule and the `otel` file depend on.
 /// It comes from the `System`, so a test can be any of them on any machine.
@@ -49,7 +55,7 @@ pub trait System {
     fn stdin_brief(&self) -> Option<Vec<u8>>;
     /// Starts `exe args` and does not wait: it outlives us, its output goes to `log`.
     fn spawn_detached(&self, exe: &Path, args: &[&str], log: &Path) -> io::Result<()>;
-    /// Runs a tool to the end.
+    /// Runs a tool to the end; one that hangs is stopped, or it would hold the `sync` lock for ever.
     fn run(&self, program: &str, args: &[&str], stdin: Option<&str>) -> io::Result<Ran>;
     /// Deletes this program's file (`uninstall`). On Windows a running .exe cannot be deleted:
     /// a hidden PowerShell waits for this process to end, then deletes it and its folder if
@@ -61,6 +67,62 @@ pub trait System {
 }
 
 pub struct Real;
+
+/// Runs a tool to the end, or stops it once `limit` has passed (`TimedOut`).
+pub fn run_within(
+    limit: Duration,
+    program: &str,
+    args: &[&str],
+    stdin: Option<&str>,
+) -> io::Result<Ran> {
+    let deadline = Instant::now() + limit;
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(stdin.map_or_else(Stdio::null, |_| Stdio::piped()))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if let (Some(text), Some(mut pipe)) = (stdin.map(str::to_owned), child.stdin.take()) {
+        // A tool that does not read its input says why when it ends.
+        std::thread::spawn(move || pipe.write_all(text.as_bytes()));
+    }
+    // On threads of their own: a full pipe stops the tool, and one that a child of the tool
+    // still holds never ends.
+    let (stdout, stderr) = (heard(child.stdout.take()), heard(child.stderr.take()));
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let status = loop {
+        match child.try_wait()? {
+            Some(status) => break status,
+            None if left().is_zero() => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            None => std::thread::sleep(Duration::from_millis(10)),
+        }
+    };
+    let text = |said: mpsc::Receiver<Vec<u8>>| {
+        let bytes = said.recv_timeout(left().max(LAST_WORDS));
+        bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    };
+    Ok(Ran {
+        code: status.code().unwrap_or(-1),
+        stdout: text(stdout).map_err(|_| io::ErrorKind::TimedOut)?,
+        stderr: text(stderr).unwrap_or_default(),
+    })
+}
+
+fn heard(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut all = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut all);
+        }
+        let _ = tx.send(all);
+    });
+    rx
+}
 
 impl System for Real {
     fn platform(&self) -> Platform {
@@ -111,25 +173,7 @@ impl System for Real {
     }
 
     fn run(&self, program: &str, args: &[&str], stdin: Option<&str>) -> io::Result<Ran> {
-        let mut child = Command::new(program)
-            .args(args)
-            .stdin(if stdin.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
-            pipe.write_all(text.as_bytes())?; // dropped here: the tool sees the end of input
-        }
-        let out = child.wait_with_output()?;
-        Ok(Ran {
-            code: out.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-        })
+        run_within(TOOL_WAIT, program, args, stdin)
     }
 
     #[cfg(not(windows))]

@@ -41,7 +41,21 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Io(e) => write!(f, "{e}"),
-            Error::Sqlite(e) => write!(f, "{e}"),
+            Error::Sqlite(e) => match e.sqlite_error_code() {
+                Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => f.write_str(
+                    "another `spendbranch` command is using the local state. Nothing was lost: try again in a moment",
+                ),
+                Some(ErrorCode::DiskFull) => f.write_str(
+                    "the disk is full. Nothing was lost: free some space and try again",
+                ),
+                Some(ErrorCode::ReadOnly | ErrorCode::CannotOpen | ErrorCode::PermissionDenied) => {
+                    f.write_str("the local state cannot be opened or changed: check the permissions of the data folder")
+                }
+                Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => f.write_str(
+                    "the local state is damaged. Run `spendbranch uninstall` and set up again",
+                ),
+                _ => write!(f, "{e}"),
+            },
             Error::Json(e) => write!(f, "{e}"),
             Error::NewerSchema { found, known } => write!(
                 f,

@@ -21,7 +21,7 @@ pub(super) fn dropped_item(ctx: &mut Ctx, store: &Store) -> Result<()> {
 }
 
 pub(super) fn summary(ctx: &mut Ctx, tally: &Tally) -> Result<()> {
-    for line in not_read(tally).into_iter().chain(warnings(tally)) {
+    for line in warnings(tally) {
         writeln!(ctx.out, "{line}")?;
     }
     let line = if tally.accepted > 0 {

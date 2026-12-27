@@ -95,6 +95,21 @@ fn a_sync_says_how_many_files_it_could_not_read() {
 }
 
 #[test]
+fn a_file_that_could_not_be_read_is_told_even_when_the_upload_waits() {
+    let rig = Rig::ready();
+    rig.buffer(now_ms(), events(1));
+    let dir = rig.dir.path().join(".codex/sessions/2026");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("rollout-odd.jsonl"), "not json\n".repeat(50)).unwrap();
+    let later = Iso::from_millis(now_ms() + HOUR).unwrap().to_string();
+    rig.store().sync_set("nextAttemptAt", &later).unwrap();
+    let out = rig.run(&["sync"]);
+    let not_read = "Codex: 1 file could not be read; its usage is missing, not zero.";
+    assert_eq!(out.text.matches(not_read).count(), 1, "{}", out.text);
+    assert!(out.text.contains("Upload deferred until"), "{}", out.text);
+}
+
+#[test]
 fn a_large_buffer_goes_in_batches_of_500() {
     let rig = Rig::ready();
     rig.buffer(now_ms(), events(1200));
@@ -431,6 +446,7 @@ fn errors_that_need_the_person_stop_the_run_and_keep_the_buffer() {
         assert_eq!(out.code, 1, "{code}: {}", out.text);
         assert!(out.text.contains(&text), "{code}: {}", out.text);
         assert_eq!(rig.buffered(), 2, "{code}: the buffer stays");
+        assert!(out.text.contains("2 items remain buffered."), "{}", out.text);
         assert_eq!(rig.sync_state("lastError").as_deref(), Some(code));
         assert_eq!(
             rig.sync_state("nextAttemptAt"),
