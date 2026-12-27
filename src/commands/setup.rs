@@ -319,6 +319,8 @@ fn connect(ctx: &mut Ctx, server: Option<String>, relogin: bool) -> Result<i32> 
                     }
                 }
             }
+            // The key is still there: a new approval would leave it behind.
+            Loaded::Broken(text) if text == m::KEYCHAIN_CLOSED => return say(ctx, &text, 1),
             Loaded::Broken(text) => {
                 say(ctx, &text, 0)?;
             }

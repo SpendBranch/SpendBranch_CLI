@@ -4,6 +4,7 @@ use crate::rig;
 use rig::{FakeSystem, Rig, authorize};
 use serde_json::Value;
 use spendbranch::cli::messages as m;
+use spendbranch::infra::keys::{KeyFiles, KeyStore, Slot};
 use spendbranch::infra::scheduler::Platform;
 use std::{fs, path::Path};
 
@@ -213,6 +214,33 @@ fn setup_will_not_silently_switch_to_another_server() {
         "{}",
         out.text
     );
+}
+
+#[test]
+fn setup_with_the_keychain_closed_stops_and_asks_no_new_approval() {
+    let rig = Rig::new();
+    authorize(&rig);
+    agents(&rig, true, false);
+    assert_eq!(rig.run(&["login"]).code, 0);
+    // The key of this device is in a keychain, and this run finds none.
+    KeyFiles::new(rig.dir.path()).delete(Slot::Active).unwrap();
+    rig.store().meta_set("key_in", "keychain").unwrap();
+    let pairings = |rig: &Rig| {
+        let asked = |p: &String| p.contains("device-codes");
+        rig.paths_seen().iter().filter(|p| asked(p)).count()
+    };
+    let before = pairings(&rig);
+    assert!(before > 0);
+
+    let out = rig.run(&["setup"]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(out.text.contains(m::KEYCHAIN_CLOSED), "{}", out.text);
+    assert_eq!(pairings(&rig), before, "{}", out.text);
+    assert!(!rig.key_file(Slot::Active), "no key goes to a file");
+
+    let out = rig.run(&["setup", "--relogin"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(pairings(&rig) > before);
 }
 
 #[test]
