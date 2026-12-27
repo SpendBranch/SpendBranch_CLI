@@ -22,6 +22,7 @@ pub mod outcome;
 pub mod repository;
 pub mod version;
 
+use crate::contract::ParserVersion;
 pub use crate::contract::Source;
 
 impl Source {
@@ -40,6 +41,18 @@ impl Source {
     pub fn is_authorized_by(self, parser_version: &str, fields: &[String]) -> bool {
         let (parser, read) = self.reader();
         parser_version == parser && fields.iter().map(String::as_str).eq(read.iter().copied())
+    }
+
+    /// The version of today for what an older one read and left in the buffer, when all that
+    /// changed is that fewer fields are authorized. What it wrote is what is written now, the
+    /// server takes only the version of today, and the file is not read twice.
+    pub fn renamed(self, read_by: &ParserVersion) -> Option<ParserVersion> {
+        match (self, read_by.as_str()) {
+            (Source::Cursor, "cursor/v1") | (Source::Copilot, "copilot/v1") => {
+                ParserVersion::new(self.reader().0)
+            }
+            _ => None,
+        }
     }
 
     /// The spelling the agents' hook lines and our own messages use, such as `claude-code`.

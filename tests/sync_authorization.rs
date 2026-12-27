@@ -5,6 +5,7 @@ use crate::uploads::{at_now, coverage, events, log_out};
 use rig::{Rig, authorize, now_ms, observation};
 use serde_json::json;
 use spendbranch::cli::messages;
+use spendbranch::contract::Source;
 
 #[test]
 fn a_source_whose_authorization_is_not_active_is_not_sent() {
@@ -436,4 +437,50 @@ fn a_logout_while_the_authorization_is_asked_again_sends_nothing() {
     for key in grants {
         assert_eq!(rig.sync_state(key), None, "{key}");
     }
+}
+
+/// What a version before this one read and left in the buffer.
+fn read_by_v1(source: &str, event: &str) -> spendbranch::contract::UsageObservation {
+    let mut old = serde_json::to_value(observation(source, "s1", event, &at_now())).unwrap();
+    old["parserVersion"] = json!(format!("{source}/v1"));
+    serde_json::from_value(old).unwrap()
+}
+
+#[test]
+fn what_v1_of_cursor_and_copilot_left_in_the_buffer_goes_as_the_version_authorized_now() {
+    let rig = Rig::ready();
+    rig.server.configure(|s| {
+        for source in [Source::Cursor, Source::Copilot] {
+            let (parser, fields) = source.reader();
+            s.sources.push(json!({
+                "source": source.name(), "state": "active", "parserVersion": parser,
+                "fields": fields, "windowStart": "2026-11-01T00:00:00Z"
+            }));
+        }
+    });
+    for source in ["cursor", "copilot"] {
+        assert_eq!(rig.run(&["enable", source]).code, 0);
+    }
+    rig.buffer(
+        now_ms(),
+        vec![read_by_v1("cursor", "c1"), read_by_v1("copilot", "p1")],
+    );
+    let out = rig.run(&["sync"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert_eq!(rig.buffered(), 0);
+    let sent: Vec<_> = rig.server.state.lock().unwrap().stored.clone();
+    let sent: Vec<_> = sent
+        .iter()
+        .map(|o| o["parserVersion"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(sent, ["cursor/v2", "copilot/v2"]);
+}
+
+#[test]
+fn an_older_version_that_read_other_things_is_not_renamed() {
+    let rig = Rig::ready();
+    rig.buffer(now_ms(), vec![read_by_v1("codex", "x1")]);
+    assert_eq!(rig.run(&["sync"]).code, 0);
+    let stored = rig.server.state.lock().unwrap().stored.clone();
+    assert_eq!(stored[0]["parserVersion"], json!("codex/v1"));
 }

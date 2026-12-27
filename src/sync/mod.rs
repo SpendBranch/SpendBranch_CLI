@@ -59,7 +59,12 @@ pub fn parse_items(rows: impl IntoIterator<Item = (i64, String, i64)>) -> (Vec<I
     let (mut items, mut invalid) = (Vec::new(), Vec::new());
     for (id, payload, queued_at) in rows {
         match serde_json::from_str::<UsageObservation>(&payload) {
-            Ok(observation) => items.push(Item::new(id, queued_at, payload, observation)),
+            Ok(mut observation) => {
+                if let Some(now) = observation.source.renamed(&observation.parser_version) {
+                    observation.parser_version = now;
+                }
+                items.push(Item::new(id, queued_at, payload, observation));
+            }
             Err(_) => invalid.push(id),
         }
     }
