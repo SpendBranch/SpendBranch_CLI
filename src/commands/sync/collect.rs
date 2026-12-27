@@ -6,6 +6,7 @@ use super::authorization::Answer;
 use super::{Import, Read, Tally};
 use crate::cli::{messages as m, render};
 use crate::contract::{Iso, Source};
+use crate::infra::cursor_db;
 use crate::infra::store::{Commit, SpoolLimits, Store};
 use crate::readers::{claude_code, codex, copilot, cursor};
 use crate::sync::{self as rules};
@@ -51,18 +52,8 @@ pub(super) fn collect(
                 Source::Codex => {
                     codex::Config::from_env(ctx.env).map(|c| codex::read(&c, &state, at))
                 }
-                Source::Cursor => cursor::Config::from_env(ctx.env).map(|c| {
-                    let (db, db_err) = match c.state_db.as_deref() {
-                        Some(p) if !cursor::db_cursor_unchanged(&c, &state) => {
-                            match crate::infra::cursor_db::try_read_state_db(p) {
-                                Ok(data) => (data, false),
-                                Err(_) => (Default::default(), true),
-                            }
-                        }
-                        _ => (Default::default(), false),
-                    };
-                    cursor::read_all_checked(&c, &state, at, &db.bubbles, &db.composers, db_err)
-                }),
+                Source::Cursor => cursor::Config::from_env(ctx.env)
+                    .map(|c| cursor::read(&c, &state, at, |db| cursor_db::read_state_db(db).ok())),
                 Source::Copilot => {
                     copilot::Config::from_env(ctx.env).map(|c| copilot::read(&c, &state, at))
                 }

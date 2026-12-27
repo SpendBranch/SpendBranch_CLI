@@ -31,6 +31,13 @@ pub const FIELDS: [&str; 20] = [
     "local:cursor_agent.cwd (only on the device, decides which folders are collected)",
 ];
 
+/// What `state.vscdb` holds of the conversations, as key and value.
+#[derive(Default)]
+pub struct Rows {
+    pub bubbles: Vec<(String, String)>,
+    pub composers: Vec<(String, String)>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BubbleRecord {
@@ -158,14 +165,6 @@ struct AgentUsage {
     cache_creation_tokens: Option<serde_json::Value>,
 }
 
-/// Parses `cursor-agent` JSONL output lines into usage observations.
-pub fn parse_agent_jsonl(content: &str) -> Vec<UsageObservation> {
-    parse_agent_jsonl_with_cwds(content)
-        .into_iter()
-        .map(|(obs, _)| obs)
-        .collect()
-}
-
 /// Parses a single `cursor-agent` JSONL line into `(observation, local_cwd)` if valid.
 pub fn parse_agent_line(line: &str) -> Option<(UsageObservation, Option<String>)> {
     let rec = serde_json::from_str::<AgentLine>(line).ok()?;
@@ -215,11 +214,6 @@ pub fn parse_agent_line(line: &str) -> Option<(UsageObservation, Option<String>)
     ))
 }
 
-/// Parses `cursor-agent` JSONL output lines into `(observation, local_cwd)` pairs.
-pub fn parse_agent_jsonl_with_cwds(content: &str) -> Vec<(UsageObservation, Option<String>)> {
-    content.lines().filter_map(parse_agent_line).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,11 +241,13 @@ mod tests {
     #[test]
     fn parses_cursor_agent_jsonl() {
         let jsonl = r#"{"session_id":"ag-1","event_id":"ev-1","timestamp":"2026-12-16T11:00:00Z","model":"gpt-4o","usage":{"input_tokens":80,"output_tokens":20,"cache_read_tokens":5}}"#;
-        let obs = parse_agent_jsonl(jsonl);
-        assert_eq!(obs.len(), 1);
-        assert_eq!(obs[0].source, Source::Cursor);
-        assert_eq!(obs[0].external_session_id.as_str(), "ag-1");
-        assert_eq!(obs[0].counters.input_tokens.get(), Some(80));
-        assert_eq!(obs[0].counters.output_tokens.get(), Some(20));
+        let obs = parse_agent_line(jsonl).map(|(obs, _)| obs);
+        assert!(obs.is_some());
+        if let Some(obs) = obs {
+            assert_eq!(obs.source, Source::Cursor);
+            assert_eq!(obs.external_session_id.as_str(), "ag-1");
+            assert_eq!(obs.counters.input_tokens.get(), Some(80));
+            assert_eq!(obs.counters.output_tokens.get(), Some(20));
+        }
     }
 }

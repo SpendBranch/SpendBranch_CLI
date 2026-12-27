@@ -7,6 +7,7 @@ pub mod codex;
 pub mod copilot;
 pub mod cursor;
 pub mod discover;
+mod gather;
 pub mod git;
 pub mod hold;
 pub mod lines;
@@ -133,17 +134,18 @@ pub(crate) struct OffsetCursor {
     pub tail: u64,
 }
 
-/// Reads complete lines added after the previous [`OffsetCursor`] with bounded line length (`MAX_LINE`).
-/// `on_line` is told where the read started, and the line. Returns `Ok(None)` if unchanged or vanished; refuses symlinks via `Err`.
+/// Reads complete lines added after the previous [`OffsetCursor`]. `on_line` is told where the read
+/// started, and the line: `None` for one longer than `max_line`, which is never loaded. Returns `Ok(None)` if unchanged or vanished; refuses symlinks via `Err`.
 pub(crate) fn read_jsonl_incremental<F>(
     path: &std::path::Path,
     known: Option<&OffsetCursor>,
+    max_line: usize,
     mut on_line: F,
 ) -> std::io::Result<Option<OffsetCursor>>
 where
-    F: FnMut(u64, &str),
+    F: FnMut(u64, Option<&str>),
 {
-    use lines::{Lines, MAX_LINE, Next};
+    use lines::{Lines, Next};
     use std::io::{BufReader, Seek, SeekFrom};
 
     let Ok(sym) = std::fs::symlink_metadata(path) else {
@@ -189,13 +191,11 @@ where
         }));
     }
     file.seek(SeekFrom::Start(start))?;
-    let mut reader = Lines::new(BufReader::with_capacity(64 * 1024, file), start, MAX_LINE);
+    let mut reader = Lines::new(BufReader::with_capacity(64 * 1024, file), start, max_line);
     let mut buf = Vec::new();
     while let Next::Line { too_long } = reader.next(&mut buf)? {
-        if !too_long {
-            let line = String::from_utf8_lossy(&buf);
-            on_line(start, &line);
-        }
+        let line = String::from_utf8_lossy(&buf);
+        on_line(start, (!too_long).then_some(&line));
     }
     let end = reader.complete_end;
     let mut file = reader.into_inner().into_inner();

@@ -343,6 +343,9 @@ impl<'a> Scan<'a> {
                         GapReason::AdapterError,
                     ));
                 }
+                if let Some(saved) = self.state.cursors.get(&key) {
+                    self.cursors.insert(key.clone(), saved.clone());
+                }
                 self.unsupported.push(key);
                 return;
             }

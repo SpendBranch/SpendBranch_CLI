@@ -1,6 +1,6 @@
 //! GitHub Copilot reader against temporary VS Code session directories only.
 use serde_json::json;
-use spendbranch::contract::{CoverageState, Iso, Source};
+use spendbranch::contract::{CoverageState, GapReason, Iso, Source};
 use spendbranch::infra::store::{Commit, SpoolLimits, Store};
 use spendbranch::readers::copilot::{Config, read};
 use spendbranch::readers::named_folder;
@@ -565,4 +565,69 @@ fn a_request_asked_again_takes_the_place_of_the_ones_after_it() {
         &log(&[asked("r1"), asked("r2"), again, answered(1, "p3", 9)]),
     );
     assert_eq!(outputs(&rig.collect()), [("r3", Some(9))]);
+}
+
+fn gaps(outcome: &ReadOutcome) -> Vec<GapReason> {
+    let reason = |c: &spendbranch::contract::CoverageReport| match c.state() {
+        CoverageState::Unavailable { reason } => Some(reason),
+        CoverageState::Observed => None,
+    };
+    outcome.coverage.iter().filter_map(reason).collect()
+}
+
+fn with_text(mut line: serde_json::Value, mebibytes: usize) -> serde_json::Value {
+    line["v"]["text"] = json!("x".repeat(mebibytes << 20));
+    line
+}
+
+#[test]
+fn a_chat_that_begins_with_a_long_line_is_read() {
+    let mut rig = Rig::new();
+    let mut lines = log(&[asked("r1"), answered(0, "p1", 30)]);
+    lines[0] = with_text(lines[0].take(), 5);
+    rig.write_chat(&rig.empty_root().join("c.jsonl"), &lines);
+    let read = rig.collect();
+    assert_eq!(outputs(&read), [("r1", Some(30))]);
+    assert!(gaps(&read).is_empty());
+}
+
+#[test]
+fn a_line_too_long_to_read_is_a_gap_and_the_changes_after_it_touch_no_other_request() {
+    let mut rig = Rig::new();
+    let chat = rig.empty_root().join("c.jsonl");
+    let lines = log(&[
+        asked("r1"),
+        answered(0, "p1", 30),
+        with_text(answered(0, "p1", 30), 17),
+        asked("r3"),
+        answered(1, "p2", 7),
+    ]);
+    rig.write_chat(&chat, &lines);
+    let read = rig.collect();
+    // Which request the last answer is of cannot be told any more.
+    assert_eq!(outputs(&read), [("r1", Some(30))]);
+    assert_eq!(gaps(&read), [GapReason::UnsupportedFormat]);
+    let again = rig.collect();
+    assert!(gaps(&again).is_empty(), "told once");
+    assert_eq!(again.unsupported_files.len(), 1, "but still counted");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_chat_that_fails_to_open_goes_on_from_where_it_was() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut rig = Rig::new();
+    let chat = rig.empty_root().join("c.jsonl");
+    rig.write_chat(&chat, &log(&[asked("r1"), answered(0, "p1", 30)]));
+    rig.collect();
+    let before = rig.store.reader_state(Source::Copilot).unwrap().cursors;
+    let mut file = fs::OpenOptions::new().append(true).open(&chat).unwrap();
+    writeln!(file, "{}", asked("r2")).unwrap();
+    fs::set_permissions(&chat, fs::Permissions::from_mode(0o000)).unwrap();
+    if File::open(&chat).is_ok() {
+        return; // running as root: permissions do not apply
+    }
+    assert_eq!(gaps(&rig.collect()), [GapReason::AdapterError]);
+    let after = rig.store.reader_state(Source::Copilot).unwrap().cursors;
+    assert_eq!(before, after);
 }

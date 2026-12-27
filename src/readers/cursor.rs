@@ -1,18 +1,18 @@
 //! Reads Cursor local usage from `state.vscdb` (`cursorDiskKV`: `bubbleId:*`, `composerData:*`)
 //! and `cursor-agent` JSONL transcripts.
 use super::{
-    Folders, OffsetCursor, cursor_json, git::RepoResolver, is_real_dir, is_real_file, mtime_ms,
-    read_jsonl_incremental, settle, uri_to_folder,
+    OffsetCursor, gather::Gather, is_real_dir, is_real_file, lines::MAX_LINE, mtime_ms,
+    read_jsonl_incremental, uri_to_folder,
 };
-use crate::contract::{GapReason, Iso, Repository, Source};
+use crate::contract::{GapReason, Iso, Source};
 use crate::env::{Env, agent_dir, user_home};
 use crate::sources::{
-    coverage::failure_now,
-    cursor, key_hash,
+    coverage::too_many_unsupported,
+    cursor::{self, Rows},
     outcome::{ReadOutcome, ReaderState, SEEN_KEEP_MS},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -82,184 +82,97 @@ fn current_db_cursor(db: &Path) -> Option<DbCursor> {
     })
 }
 
-/// True when `state.vscdb` (and its WAL, if present) matches the saved cursor and can be skipped.
-pub fn db_cursor_unchanged(cfg: &Config, state: &ReaderState) -> bool {
-    let Some(db) = &cfg.state_db else {
-        return true;
-    };
-    let Some(cur) = current_db_cursor(db) else {
-        return false;
-    };
-    let key = db.to_string_lossy().into_owned();
-    state
-        .cursors
-        .get(&key)
-        .and_then(|s| serde_json::from_str::<DbCursor>(s).ok())
-        .is_some_and(|prev| prev == cur)
-}
-
+/// Everything new since `state`. `load` reads the rows of `state.vscdb`; it is only asked when that
+/// file changed, and answers `None` when it could not be read.
 pub fn read(
     cfg: &Config,
     state: &ReaderState,
     now: Iso,
-    bubbles: &[(String, String)],
+    load: impl FnOnce(&Path) -> Option<Rows>,
 ) -> ReadOutcome {
-    read_all(cfg, state, now, bubbles, &[])
+    let mut found = Gather::new(Source::Cursor, cfg.home.clone(), state, now);
+    if let Some(db) = &cfg.state_db {
+        read_db(&mut found, now, db, load);
+    }
+    let mut files = Vec::new();
+    collect_agent_jsonl(&cfg.root.join("projects"), 0, &mut files);
+    collect_agent_jsonl(&cfg.root.join("chats"), 0, &mut files);
+    files.sort();
+    for path in files {
+        read_transcript(&mut found, &path);
+    }
+    found.finish()
 }
 
-pub fn read_all(
-    cfg: &Config,
-    state: &ReaderState,
-    now: Iso,
-    bubbles: &[(String, String)],
-    composers: &[(String, String)],
-) -> ReadOutcome {
-    read_all_checked(cfg, state, now, bubbles, composers, false)
-}
-
-pub fn read_all_checked(
-    cfg: &Config,
-    state: &ReaderState,
-    now: Iso,
-    bubbles: &[(String, String)],
-    composers: &[(String, String)],
-    db_error: bool,
-) -> ReadOutcome {
-    let mut out = ReadOutcome {
-        filter_version: state.filter.version(),
-        ..ReadOutcome::empty(Source::Cursor, now)
+fn read_db(found: &mut Gather, now: Iso, db: &Path, load: impl FnOnce(&Path) -> Option<Rows>) {
+    let key = db.to_string_lossy().into_owned();
+    // Before the rows: what is written while they are read is still new to the next read.
+    let current = current_db_cursor(db);
+    if current.is_some() && current == found.known(&key) {
+        return found.stay(&key);
+    }
+    let (Some(current), Some(rows)) = (current, load(db)) else {
+        found.stay(&key);
+        return found.unreadable(&key, None, GapReason::AdapterError);
     };
-    let mut resolver = RepoResolver::new(cfg.home.clone()).knowing(state.repositories.clone());
-    let mut folders = Folders::default();
-    let mut fresh = HashSet::new();
-    let mut cursors = HashMap::new();
-    let seen_cutoff_ms = now.millis() - SEEN_KEEP_MS;
-
-    let composer_dirs: HashMap<&str, String> = composers
+    found.advance(&key, &current);
+    let composer_dirs: HashMap<&str, String> = rows
+        .composers
         .iter()
         .filter_map(|(key, val)| {
             let cid = key.strip_prefix("composerData:")?;
             let raw = cursor::parse_composer_workspace(val)?;
-            let dir = uri_to_folder(&raw)?;
-            Some((cid, dir))
+            Some((cid, uri_to_folder(&raw)?))
         })
         .collect();
-
-    for (key, val) in bubbles {
-        let parts: Vec<&str> = key.splitn(3, ':').collect();
-        if parts.len() < 3 {
+    for (key, val) in &rows.bubbles {
+        let mut parts = key.splitn(3, ':').skip(1);
+        let (Some(composer), Some(bubble)) = (parts.next(), parts.next()) else {
             continue;
-        }
-        let composer_id = parts[1];
-        let Some(mut obs) = cursor::parse_bubble(composer_id, parts[2], val) else {
+        };
+        let Some(event) = cursor::parse_bubble(composer, bubble, val) else {
             continue;
         };
         // Seen keys are retained for SEEN_KEEP_MS; skip older SQLite rows so changed DBs do not re-upload them.
-        if obs.occurred_at.millis() < seen_cutoff_ms {
-            continue;
-        }
-        let hash = key_hash(&format!(
-            "{}:{}",
-            obs.external_session_id.as_str(),
-            obs.external_event_id.as_str()
-        ));
-        if fresh.contains(&hash) || state.is_seen(hash) {
-            continue;
-        }
-        fresh.insert(hash);
-        out.seen.push((hash, obs.occurred_at));
-        let folder_path = composer_dirs.get(composer_id).map(String::as_str);
-        let folder = folders.of(folder_path);
-        if !state.collects(folder.as_deref(), obs.occurred_at) {
-            continue;
-        }
-        if obs.repository.is_none()
-            && let Some(path) = folder_path
-            && let Some(repo) = resolver.resolve(path).and_then(|r| Repository::new(&r))
-        {
-            obs.repository = Some(repo);
-        }
-        out.observations.push(obs);
-        out.folders.push(folder);
-    }
-
-    if let Some(db) = &cfg.state_db {
-        let db_key = db.to_string_lossy().into_owned();
-        if db_error {
-            if !state.unsupported_files.contains(&db_key) && state.collects(None, now) {
-                out.coverage
-                    .push(failure_now(Source::Cursor, now, GapReason::AdapterError));
-            }
-            out.unsupported_files.push(db_key);
-        } else if let Some(cur) = current_db_cursor(db) {
-            cursors.insert(db_key, cursor_json(&cur));
+        if event.occurred_at.millis() >= now.millis() - SEEN_KEEP_MS {
+            found.accept(event, composer_dirs.get(composer).map(String::as_str));
         }
     }
+}
 
-    let mut agent_files = Vec::new();
-    collect_agent_jsonl(&cfg.root.join("projects"), 0, &mut agent_files);
-    collect_agent_jsonl(&cfg.root.join("chats"), 0, &mut agent_files);
-    agent_files.sort();
-    for path in agent_files {
-        let key = path.to_string_lossy().into_owned();
-        let prev = state
-            .cursors
-            .get(&key)
-            .and_then(|s| serde_json::from_str::<OffsetCursor>(s).ok());
-        let mut parsed = Vec::new();
-        match read_jsonl_incremental(&path, prev.as_ref(), |_, line| {
-            if let Some(item) = cursor::parse_agent_line(line) {
-                parsed.push(item);
-            }
-        }) {
-            Ok(Some(next_cursor)) => {
-                cursors.insert(key, cursor_json(&next_cursor));
-            }
-            Ok(None) => {
-                if let Some(raw_prev) = state.cursors.get(&key) {
-                    cursors.insert(key, raw_prev.clone());
-                }
-                continue;
-            }
-            Err(_) => {
-                if !state.unsupported_files.contains(&key) && state.collects(None, now) {
-                    out.coverage
-                        .push(failure_now(Source::Cursor, now, GapReason::AdapterError));
-                }
-                out.unsupported_files.push(key);
-                continue;
+fn read_transcript(found: &mut Gather, path: &Path) {
+    let key = path.to_string_lossy().into_owned();
+    let known = found.known::<OffsetCursor>(&key);
+    let (mut events, mut lines, mut too_long) = (Vec::new(), 0, 0);
+    let read = read_jsonl_incremental(path, known.as_ref(), MAX_LINE, |_, line| {
+        lines += 1;
+        match line {
+            Some(line) => events.extend(cursor::parse_agent_line(line)),
+            None => too_long += 1,
+        }
+    });
+    match read {
+        Ok(Some(next)) => {
+            found.advance(&key, &next);
+            if too_many_unsupported(too_long, lines) {
+                found.unreadable(&key, None, GapReason::UnsupportedFormat);
             }
         }
-        for (mut obs, cwd) in parsed {
-            let hash = key_hash(&format!(
-                "{}:{}",
-                obs.external_session_id.as_str(),
-                obs.external_event_id.as_str()
-            ));
-            if fresh.contains(&hash) || state.is_seen(hash) {
-                continue;
+        Ok(None) => {
+            found.stay(&key);
+            if known.is_some() && found.was_unreadable(&key) {
+                found.unreadable(&key, None, GapReason::UnsupportedFormat);
             }
-            fresh.insert(hash);
-            out.seen.push((hash, obs.occurred_at));
-            let folder_path = cwd.as_deref().and_then(uri_to_folder);
-            let folder = folders.of(folder_path.as_deref());
-            if !state.collects(folder.as_deref(), obs.occurred_at) {
-                continue;
-            }
-            if obs.repository.is_none()
-                && let Some(p) = folder_path.as_deref()
-                && let Some(repo) = resolver.resolve(p).and_then(|r| Repository::new(&r))
-            {
-                obs.repository = Some(repo);
-            }
-            out.observations.push(obs);
-            out.folders.push(folder);
+        }
+        Err(_) => {
+            found.stay(&key);
+            found.unreadable(&key, None, GapReason::AdapterError);
         }
     }
-
-    out.repositories = resolver.found;
-    settle(&mut out, &state.cursors, cursors);
-    out
+    for (event, cwd) in events {
+        let folder_path = cwd.as_deref().and_then(uri_to_folder);
+        found.accept(event, folder_path.as_deref());
+    }
 }
 
 fn collect_agent_jsonl(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {

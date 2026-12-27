@@ -433,6 +433,25 @@ fn an_unreadable_rollout_is_one_gap_and_is_read_once_it_opens_again() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_rollout_that_fails_to_open_goes_on_from_where_it_was() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut rig = Rig::new();
+    let file = rig.session("rollout-a.jsonl");
+    write(&file, &rollout(THREAD, 2, 2));
+    rig.collect();
+    let before = rig.store.reader_state(Source::Codex).unwrap().cursors;
+    append(&file, "{}\n");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    if File::open(&file).is_ok() {
+        return; // running as root
+    }
+    rig.collect();
+    let after = rig.store.reader_state(Source::Codex).unwrap().cursors;
+    assert_eq!(before, after);
+}
+
 #[test]
 fn only_rollout_files_are_ever_opened() {
     let mut rig = Rig::new();

@@ -382,6 +382,27 @@ fn an_unreadable_file_is_one_gap_not_a_gap_every_time_and_is_read_once_fixed() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_file_that_fails_to_open_goes_on_from_where_it_was() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut rig = Rig::new();
+    let file = rig.path("p/s1.jsonl");
+    write(&file, &[line("s1", "r1", "2026-06-01T10:00:00Z", 5)]);
+    rig.collect();
+    let before = rig.store.reader_state(Source::ClaudeCode).unwrap().cursors;
+    append(&file, &[line("s1", "r2", "2026-06-01T10:01:00Z", 5)]);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    if File::open(&file).is_ok() {
+        return; // running as root: permissions do not apply
+    }
+    rig.collect();
+    let after = rig.store.reader_state(Source::ClaudeCode).unwrap().cursors;
+    assert_eq!(before, after);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(ids(&rig.collect()), ["r2"]);
+}
+
 #[test]
 fn a_forked_session_does_not_send_the_copied_history_twice() {
     let mut rig = Rig::new();

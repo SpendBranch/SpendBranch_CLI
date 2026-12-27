@@ -391,11 +391,13 @@ impl<'a> Scan<'a> {
                 GapReason::AdapterError,
             ));
         }
-        // A plain rollout is tried again next time (the failure may be passing). An archive
+        // A plain rollout is tried again next time, from where it was (the failure may be passing). An archive
         // that cannot be decompressed stays as it is: trying again would repeat expensive work
         // for the same result.
         if archived {
             self.cursors.insert(key, cursor_json(&blank(stat)));
+        } else if let Some(saved) = self.state.cursors.get(&key) {
+            self.cursors.insert(key, saved.clone());
         }
         self.unsupported.push(path);
     }

@@ -1,10 +1,10 @@
 //! Cursor reader against temporary SQLite/JSONL folders only (never the real Cursor data).
 use rusqlite::Connection;
 use serde_json::json;
-use spendbranch::contract::{CoverageState, Iso, Source};
+use spendbranch::contract::{CoverageState, GapReason, Iso, Source};
 use spendbranch::infra::cursor_db::read_state_db;
 use spendbranch::infra::store::{Commit, SpoolLimits, Store};
-use spendbranch::readers::cursor::{Config, read_all};
+use spendbranch::readers::cursor::{Config, read};
 use spendbranch::readers::named_folder;
 use spendbranch::sources::folders::{Mode, Rule};
 use spendbranch::sources::outcome::ReadOutcome;
@@ -90,18 +90,11 @@ impl Rig {
     }
 
     fn collect(&mut self) -> ReadOutcome {
-        let data = self
-            .config()
-            .state_db
-            .as_deref()
-            .map(read_state_db)
-            .unwrap_or_default();
-        let outcome = read_all(
+        let outcome = read(
             &self.config(),
             &self.store.reader_state(Source::Cursor).unwrap(),
             now(),
-            &data.bubbles,
-            &data.composers,
+            |db| read_state_db(db).ok(),
         );
         assert_eq!(
             self.store
@@ -266,8 +259,6 @@ fn applies_folder_filter_to_composer_workspace_and_agent_cwd() {
 
 #[test]
 fn skips_old_db_rows_rejects_out_of_range_counters_and_reports_db_errors() {
-    use spendbranch::contract::{CoverageState, GapReason};
-    use spendbranch::readers::cursor::{db_cursor_unchanged, read_all_checked};
     use spendbranch::sources::cursor::{parse_agent_line, parse_bubble};
 
     assert!(
@@ -297,18 +288,11 @@ fn skips_old_db_rows_rejects_out_of_range_counters_and_reports_db_errors() {
         .to_string(),
     )]);
 
-    assert!(!db_cursor_unchanged(
-        &rig.config(),
-        &rig.store.reader_state(Source::Cursor).unwrap()
-    ));
-
-    let err_out = read_all_checked(
+    let err_out = read(
         &rig.config(),
         &rig.store.reader_state(Source::Cursor).unwrap(),
         now(),
-        &[],
-        &[],
-        true,
+        |_| None,
     );
     assert!(err_out.coverage.iter().any(|c| c.state()
         == CoverageState::Unavailable {
@@ -318,10 +302,13 @@ fn skips_old_db_rows_rejects_out_of_range_counters_and_reports_db_errors() {
 
     let collected = rig.collect();
     assert!(collected.observations.is_empty());
-    assert!(db_cursor_unchanged(
+    let quiet = read(
         &rig.config(),
-        &rig.store.reader_state(Source::Cursor).unwrap()
-    ));
+        &rig.store.reader_state(Source::Cursor).unwrap(),
+        now(),
+        |_| panic!("a database that did not change is not read again"),
+    );
+    assert!(quiet.unsupported_files.is_empty() && quiet.cursor_remove.is_empty());
 }
 
 #[test]
@@ -358,7 +345,7 @@ fn the_text_of_a_conversation_is_never_loaded() {
         ),
         ("bubbleId:c1:b2", "not json SECRET".into()),
     ]);
-    let data = read_state_db(&rig.db_path());
+    let data = read_state_db(&rig.db_path()).unwrap();
     assert_eq!((data.bubbles.len(), data.composers.len()), (1, 1));
     assert!(!format!("{:?}{:?}", data.bubbles, data.composers).contains("SECRET"));
 }
@@ -377,5 +364,66 @@ fn values_kept_as_bytes_are_read() {
     )
     .unwrap();
     drop(conn);
-    assert_eq!(read_state_db(&rig.db_path()).bubbles.len(), 1);
+    assert_eq!(read_state_db(&rig.db_path()).unwrap().bubbles.len(), 1);
+}
+
+fn bubble(id: &str) -> String {
+    json!({"bubbleId": id, "createdAt": "2026-06-01T11:00:00Z",
+        "modelInfo": {"modelName": "gpt-4o"}, "tokenCount": {"inputTokens": 8, "outputTokens": 2}})
+    .to_string()
+}
+
+fn ids(outcome: &ReadOutcome) -> Vec<&str> {
+    outcome
+        .observations
+        .iter()
+        .map(|o| o.external_event_id.as_str())
+        .collect()
+}
+
+#[test]
+fn what_cursor_writes_while_it_is_being_read_is_found_by_the_next_read() {
+    let mut rig = Rig::new();
+    rig.write_db(&[("bubbleId:c1:b1", bubble("b1"))]);
+    let first = read(
+        &rig.config(),
+        &rig.store.reader_state(Source::Cursor).unwrap(),
+        now(),
+        |db| {
+            let rows = read_state_db(db).ok();
+            rig.write_db(&[("bubbleId:c1:b2", bubble("b2") + &" ".repeat(64 * 1024))]);
+            rows
+        },
+    );
+    assert_eq!(ids(&first), ["b1"]);
+    rig.store
+        .commit_read(&first, SpoolLimits::default())
+        .unwrap();
+    assert_eq!(ids(&rig.collect()), ["b2"]);
+}
+
+#[test]
+fn a_transcript_line_too_long_to_read_is_a_gap_told_once() {
+    let mut rig = Rig::new();
+    let event = |id: &str, text: String| {
+        json!({"session_id": "s", "event_id": id, "timestamp": "2026-06-01T11:00:00Z",
+            "model": "gpt-4o", "text": text, "usage": {"input_tokens": 8, "output_tokens": 2}})
+    };
+    rig.write_agent_jsonl(
+        "projects/a/session.jsonl",
+        &[
+            event("e1", String::new()),
+            event("e2", "x".repeat(5 << 20)),
+            event("e3", String::new()),
+        ],
+    );
+    let read = rig.collect();
+    assert_eq!(ids(&read), ["e1", "e3"]);
+    let gap = CoverageState::Unavailable {
+        reason: GapReason::UnsupportedFormat,
+    };
+    assert!(read.coverage.iter().any(|c| c.state() == gap));
+    let again = rig.collect();
+    assert!(again.coverage.is_empty(), "told once");
+    assert_eq!(again.unsupported_files.len(), 1, "but still counted");
 }

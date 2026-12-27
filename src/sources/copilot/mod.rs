@@ -181,10 +181,25 @@ pub struct Chat {
     session_id: Option<String>,
     account_label: Option<String>,
     requests: Vec<Request>,
+    /// A change was not read: which request the later ones are of cannot be told any more.
+    #[serde(default)]
+    lost: bool,
 }
 
 impl Chat {
+    /// A line could not be read. What was known stays, and the lines after it are not used.
+    pub fn lose_track(&mut self) {
+        self.lost = true;
+    }
+
+    pub fn is_lost(&self) -> bool {
+        self.lost
+    }
+
     pub fn push_line(&mut self, line: &str) {
+        if self.lost {
+            return;
+        }
         let Ok(ChatLine { kind, k, v, i }) = serde_json::from_str::<ChatLine>(line) else {
             return;
         };
