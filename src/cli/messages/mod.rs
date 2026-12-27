@@ -133,7 +133,7 @@ pub fn files_not_read(agent: &str, n: u64) -> String {
 
 pub const NO_SOURCE_ON: &str =
     "No agent is turned on. Run `spendbranch setup`, or `spendbranch enable <agent>`.";
-pub const BAD_INSTALLATION_ID: &str = "The installation id in the local state is not valid, so nothing can be sent. The buffer was kept. Run `spendbranch uninstall` and set up again, or report it.";
+pub const BAD_INSTALLATION_ID: &str = "The installation id in the local state is not valid, so nothing can be sent. The buffer was kept. Run `spendbranch uninstall`, revoke the device in \"My devices\" on the web, then install again, or report it.";
 pub const SESSION_OWNED_STOP: &str = "A session in the buffer belongs to another member, so it was discarded and the upload stopped. Run `spendbranch status` to check that this device is still connected.";
 
 /// `1 event`, `2 events`.
