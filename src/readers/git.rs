@@ -1,14 +1,17 @@
 //! Turns a project folder into `host/owner/name` by asking git for its `origin`.
 //! No shell, a short timeout, and the folder itself never leaves this module.
 use super::ssh::{Found, SshHosts};
+use crate::contract::Repository;
 use crate::sources::key_hash;
+use crate::sources::outcome::ReadOutcome;
 use crate::sources::repository::{SshRemote, repository_key_of};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::OsString,
     io::Read,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::atomic::{AtomicUsize, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -20,6 +23,8 @@ pub struct RepoResolver {
     ssh: SshHosts,
     cache: HashMap<String, Option<String>>,
     known: HashMap<u64, String>,
+    /// What git printed for folders asked about together, until each is looked at.
+    origins: HashMap<String, Result<String, NoAnswer>>,
     /// How many more times a folder git took too long on is asked again.
     second_tries: u8,
     /// What git answered now, by [`folder_hash`]: the repository to remember, or `None` for a
@@ -30,6 +35,10 @@ pub struct RepoResolver {
 /// A busy disk answers the second time, and a session sent without its repository stays without
 /// it. A disk that is gone would cost its time on every folder: only this many in each agent's reading.
 const SECOND_TRIES: u8 = 3;
+
+/// How many folders are asked about at the same time: starting git takes tens of milliseconds on
+/// Windows, and the first sync may meet hundreds of folders.
+const AT_ONCE: usize = 8;
 
 /// What asking git came to.
 enum Answer {
@@ -60,6 +69,7 @@ impl RepoResolver {
             ssh: SshHosts::new("ssh".into()),
             cache: HashMap::new(),
             known: HashMap::new(),
+            origins: HashMap::new(),
             second_tries: 0,
             found: Vec::new(),
         }
@@ -97,12 +107,66 @@ impl RepoResolver {
         found
     }
 
+    /// Asks about many folders, several at the same time: [`Self::resolve`] then answers at once,
+    /// the same as if each had been asked about in its turn.
+    pub fn resolve_all<'a>(&mut self, cwds: impl IntoIterator<Item = &'a str>) {
+        let mut met = HashSet::new();
+        let folders: Vec<&str> = cwds
+            .into_iter()
+            .filter(|cwd| met.insert(*cwd) && !self.cache.contains_key(*cwd))
+            .collect();
+        let asked: Vec<&str> = folders
+            .iter()
+            .copied()
+            .filter(|cwd| self.is_project_folder(cwd))
+            .collect();
+        let next = AtomicUsize::new(0);
+        let this = &*self;
+        let origins: HashMap<String, Result<String, NoAnswer>> = thread::scope(|scope| {
+            let askers: Vec<_> = (0..AT_ONCE.min(asked.len()))
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut origins = Vec::new();
+                        while let Some(cwd) = asked.get(next.fetch_add(1, Ordering::Relaxed)) {
+                            origins.push(((*cwd).to_owned(), this.origin(cwd)));
+                        }
+                        origins
+                    })
+                })
+                .collect();
+            // What a thread that ended badly did not answer is asked in its turn.
+            askers
+                .into_iter()
+                .flat_map(|asker| asker.join().unwrap_or_default())
+                .collect()
+        });
+        self.origins = origins;
+        for cwd in folders {
+            self.resolve(cwd);
+        }
+    }
+
+    /// Puts in each event the repository of its folder. Only what is collected is in `out`: git is
+    /// not asked about a folder that is left out.
+    pub(super) fn fill(&mut self, out: &mut ReadOutcome) {
+        self.resolve_all(out.folders.iter().flatten().map(|f| f.path.as_str()));
+        for (event, folder) in out.observations.iter_mut().zip(&out.folders) {
+            event.repository = folder
+                .as_ref()
+                .and_then(|f| self.resolve(&f.path))
+                .and_then(|found| Repository::new(&found));
+        }
+        out.repositories = std::mem::take(&mut self.found);
+    }
+
     fn ask(&mut self, cwd: &str) -> Option<String> {
         let hash = folder_hash(cwd);
-        let mut answer = self.run_git(cwd);
+        let origin = self.origins.remove(cwd);
+        let origin = origin.unwrap_or_else(|| self.origin(cwd));
+        let mut answer = self.understand(origin);
         if matches!(answer, Answer::Unknown) && self.second_tries > 0 {
             self.second_tries -= 1;
-            answer = self.run_git(cwd);
+            answer = self.understand(self.origin(cwd));
         }
         if let Answer::Repository(repository) = answer {
             self.found.push((hash, Some(repository.clone())));
@@ -156,8 +220,13 @@ impl RepoResolver {
         command
     }
 
-    fn run_git(&mut self, cwd: &str) -> Answer {
-        let Ok(url) = answer(self.build_command(cwd), self.timeout) else {
+    /// What git printed for the folder.
+    fn origin(&self, cwd: &str) -> Result<String, NoAnswer> {
+        answer(self.build_command(cwd), self.timeout)
+    }
+
+    fn understand(&mut self, origin: Result<String, NoAnswer>) -> Answer {
+        let Ok(url) = origin else {
             return Answer::Unknown;
         };
         let Some(remote) = SshRemote::of(&url) else {

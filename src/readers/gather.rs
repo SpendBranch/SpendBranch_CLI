@@ -1,7 +1,7 @@
 //! What the readers of Cursor and Copilot share: the saved position of each file, the gap a
 //! file leaves when it cannot be read, and which of the events found are taken.
 use super::{Folders, cursor_json, discover::hold, git::RepoResolver, settle};
-use crate::contract::{GapReason, Iso, Repository, Source, UsageObservation};
+use crate::contract::{GapReason, Iso, Source, UsageObservation};
 use crate::sources::{
     coverage::failure_now,
     key_hash,
@@ -100,7 +100,7 @@ impl<'a> Gather<'a> {
     }
 
     /// Takes in an event made in `folder_path`, unless it is known or its folder is left out.
-    pub fn accept(&mut self, mut event: UsageObservation, folder_path: Option<&str>) {
+    pub fn accept(&mut self, event: UsageObservation, folder_path: Option<&str>) {
         let hash = key_hash(&format!(
             "{}:{}",
             event.external_session_id.as_str(),
@@ -114,16 +114,12 @@ impl<'a> Gather<'a> {
         if !self.state.collects(folder.as_deref(), event.occurred_at) {
             return;
         }
-        // Only here: git is not asked about a folder that is left out.
-        event.repository = folder_path
-            .and_then(|path| self.resolver.resolve(path))
-            .and_then(|found| Repository::new(&found));
         self.out.observations.push(event);
         self.out.folders.push(folder);
     }
 
     pub fn finish(mut self) -> ReadOutcome {
-        self.out.repositories = self.resolver.found;
+        self.resolver.fill(&mut self.out);
         settle(&mut self.out, &self.state.cursors, self.cursors);
         self.out
     }

@@ -206,6 +206,53 @@ fn a_git_that_hangs_is_stopped_after_the_timeout() {
     );
 }
 
+/// Starting a program takes tens of milliseconds on Windows: one folder after the other, the
+/// first sync of someone with hundreds of projects would wait half a minute for git.
+#[cfg(unix)]
+#[test]
+fn many_folders_are_asked_about_at_the_same_time_and_each_keeps_its_answer() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let asked = tmp.path().join("asked");
+    fs::create_dir_all(&asked).unwrap();
+    let git = tmp.path().join("git");
+    // It only answers while another folder is being asked about too.
+    fs::write(
+        &git,
+        format!(
+            "#!/bin/sh\nname=$(basename \"$2\")\n: > '{dir}'/$name\n\
+             while [ $(ls '{dir}' | wc -l) -lt 2 ]; do sleep 0.01; done\n\
+             [ $name = p3 ] && exit 2\necho https://github.com/acme/$name.git\n",
+            dir = asked.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    let folders: Vec<String> = (0..20)
+        .map(|n| {
+            let dir = tmp.path().join(format!("work/p{n}"));
+            fs::create_dir_all(&dir).unwrap();
+            dir.to_string_lossy().into_owned()
+        })
+        .collect();
+    let mut r = RepoResolver::with_program(git.into(), None, Duration::from_secs(5));
+    r.resolve_all(folders.iter().chain(&folders).map(String::as_str));
+    fs::remove_file(tmp.path().join("git")).unwrap();
+    for (n, folder) in folders.iter().enumerate() {
+        let expected = (n != 3).then(|| format!("github.com/acme/p{n}"));
+        assert_eq!(r.resolve(folder), expected, "p{n}");
+    }
+    let found: Vec<_> = r.found.iter().map(|(hash, _)| *hash).collect();
+    let in_order: Vec<_> = folders
+        .iter()
+        .map(|f| spendbranch::readers::git::folder_hash(f))
+        .collect();
+    assert_eq!(
+        found, in_order,
+        "each folder once, in the order they were met"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_git_that_was_slow_once_is_asked_again_a_few_times_in_a_run() {

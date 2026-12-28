@@ -9,7 +9,7 @@ use super::{
 };
 use crate::contract::{
     AccountRef, AgentRole, BillingMode, CoverageReport, CoverageState, GapReason, Iso,
-    PayerEvidence, Repository, Source, UsageObservation,
+    PayerEvidence, Source, UsageObservation,
 };
 use crate::env::{Env, agent_dir, user_home};
 use crate::sources::{
@@ -384,10 +384,6 @@ impl<'a> Scan<'a> {
             }
         }
         for (mut observation, folder) in found {
-            observation.repository = folder
-                .as_ref()
-                .and_then(|f| self.repos.resolve(&f.path))
-                .and_then(|r| Repository::new(&r));
             self.with_account(&mut observation);
             self.out.observations.push(observation);
             self.out.folders.push(folder);
@@ -469,10 +465,10 @@ impl<'a> Scan<'a> {
                 self.unsupported.push(path.clone());
             }
         }
+        self.repos.fill(&mut self.out);
         settle(&mut self.out, &self.state.cursors, self.cursors);
         self.out.unsupported_files = self.unsupported;
         self.out.untested_version = self.untested;
-        self.out.repositories = self.repos.found;
         self.out
     }
 }
