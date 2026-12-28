@@ -370,6 +370,7 @@ fn local(codex_hook: State, scheduled: bool, problems: bool) -> Local {
         last_error: problems.then(|| "UNAVAILABLE".into()),
         next_attempt: problems.then(|| "2026-11-30T12:15:00Z".into()),
         next_why: None,
+        git: true,
         stuck: None,
         sources: vec![
             LocalSource {

@@ -114,6 +114,33 @@ fn a_git_that_hangs_is_stopped_after_the_timeout() {
 
 #[cfg(unix)]
 #[test]
+fn a_git_that_was_slow_once_is_asked_again_a_few_times_in_a_run() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = tmp.path().join("busy-git");
+    let asked = tmp.path().join("asked");
+    let script = format!(
+        "#!/bin/sh\necho x >> '{}'\nif [ -e \"$2/busy\" ]; then rm \"$2/busy\"; exec sleep 10; fi\necho https://github.com/acme/portal\n",
+        asked.display()
+    );
+    fs::write(&fake, script).unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut r = RepoResolver::with_program(fake.into(), None, Duration::from_millis(400));
+    let answers: Vec<_> = (0..4)
+        .map(|n| {
+            let dir = tmp.path().join(format!("p{n}"));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("busy"), "").unwrap();
+            r.resolve(&dir.to_string_lossy())
+        })
+        .collect();
+    let found = Some("github.com/acme/portal".to_owned());
+    assert_eq!(answers, [found.clone(), found.clone(), found, None]);
+    assert_eq!(fs::read_to_string(asked).unwrap().lines().count(), 7);
+}
+
+#[cfg(unix)]
+#[test]
 fn the_folder_name_is_never_interpreted_by_a_shell() {
     if !git_exists() {
         return;

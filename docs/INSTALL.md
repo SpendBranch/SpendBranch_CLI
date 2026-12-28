@@ -220,6 +220,16 @@ taken for Codex, any other `.jsonl` for Claude Code. What was already sent is no
   `spendbranch hooks uninstall <agent>` or `spendbranch logout`, or turned off with
   `spendbranch disable <agent>`, stays out. A schedule you turned off with the system's own tools
   (Task Scheduler, `systemctl --user disable`, a commented crontab line, `launchctl disable`) stays off.
+- When the buffer had no room for everything, the same run reads once more after sending.
+- After a failed upload the next try waits longer each time, and `status` says why. On a terminal,
+  `spendbranch sync` tries at once, unless the server asked for a pause.
+- The schedule has an environment of its own. `setup` tells it the agents' folders that are set in
+  your terminal (`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the like), except on Windows, where a task
+  reads only your user variables. A proxy (`HTTPS_PROXY`) is never written down, because it may
+  carry a password: if this computer only reaches the internet through it, set it for your whole
+  session, not only in the terminal.
+- Without git on the computer, sessions are sent without their repository. `setup` and `status`
+  say so.
 - During a sync, what the company authorized is asked at most every 10 minutes, or on every sync
   while it keeps an agent from being read; `spendbranch status` always asks the server.
 - A batch the server refuses as out of contract, or as too large, is split until the item at

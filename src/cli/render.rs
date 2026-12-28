@@ -75,6 +75,8 @@ pub struct Local {
     pub sources: Vec<LocalSource>,
     /// The system runs `sync` on a schedule.
     pub scheduled: bool,
+    /// Git is on this machine: without it no session has its repository.
+    pub git: bool,
     /// Which folders are collected: shown here, never sent.
     pub folders: Rule,
 }
@@ -113,6 +115,9 @@ pub fn status(st: Style, remote: Option<&Remote>, local: &Local, now: Iso) -> St
             now,
             &mut warnings,
         ));
+    }
+    if !local.git {
+        warnings.push(m::NO_GIT.into());
     }
     lines.extend(folder_lines(st, &local.folders));
     lines.push(DIVIDER.into());

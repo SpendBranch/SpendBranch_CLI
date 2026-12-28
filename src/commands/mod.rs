@@ -333,6 +333,11 @@ fn ask_yes_no(ctx: &mut Ctx, text: &str, enter_is_no: bool) -> Result<bool> {
     Ok(false)
 }
 
+/// Whether git starts at all. Any answer but "there is no such program" counts as being there.
+pub(super) fn has_git(ctx: &Ctx) -> bool {
+    !matches!(ctx.system.run("git", &["--version"], None), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
 pub(super) fn say(ctx: &mut Ctx, text: &str, code: i32) -> Result<i32> {
     writeln!(ctx.out, "{text}")?;
     Ok(code)

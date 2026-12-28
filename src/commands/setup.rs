@@ -5,7 +5,7 @@
 use super::{
     Ctx, Mark, Result,
     account::{self, Enabled, Loaded},
-    captured as quiet, hooks, projects, repair, say, show_step, sync,
+    captured as quiet, has_git, hooks, projects, repair, say, show_step, sync,
 };
 use crate::api::ServerUrl;
 use crate::cli::{messages as m, render, screen};
@@ -113,6 +113,11 @@ pub(super) fn run(
         _ if failed => Mark::Warn,
         _ => Mark::Ok,
     };
+    let said = if has_git(ctx) {
+        said
+    } else {
+        format!("{said}{}\n", m::NO_GIT)
+    };
     // With no agent on there is nothing to hook, schedule or send.
     show_step(
         ctx,
@@ -159,7 +164,11 @@ pub(super) fn run(
             Mark::Ok,
             "Schedule",
             &m::schedule_every(method.describe()),
-            "",
+            if behind_proxy(ctx) {
+                m::PROXY_NOT_CARRIED
+            } else {
+                ""
+            },
         )?,
         Err(why) => step(
             ctx,
@@ -175,6 +184,21 @@ pub(super) fn run(
         ctx,
         !failed && hooked.len() == hook_targets.len() && scheduled.is_ok(),
     )
+}
+
+/// This terminal reaches the server through a proxy. Its address is neither shown nor saved: it
+/// may carry a password.
+fn behind_proxy(ctx: &Ctx) -> bool {
+    [
+        "ALL_PROXY",
+        "all_proxy",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+    ]
+    .iter()
+    .any(|var| (ctx.env)(var).is_some_and(|v| !v.is_empty()))
 }
 
 /// The last line: ready, or what to look at.

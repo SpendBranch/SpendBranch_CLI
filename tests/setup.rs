@@ -71,6 +71,23 @@ fn setup_connects_turns_collection_on_installs_both_hooks_and_the_schedule() {
 }
 
 #[test]
+fn setup_says_what_the_schedule_will_miss_and_never_the_address_of_the_proxy() {
+    let rig = Rig::new();
+    authorize(&rig);
+    agents(&rig, true, false);
+    let out = rig.run(&["setup"]);
+    assert!(!out.text.contains("a proxy is set"), "{}", out.text);
+    assert!(!out.text.contains("Git was not found"), "{}", out.text);
+    rig.system.missing.borrow_mut().insert("git".into());
+    let proxy = [("HTTPS_PROXY", "http://me:secret@proxy.example:3128")];
+    let out = rig.run_with(&["setup"], "y\n", false, &proxy);
+    assert!(out.text.contains("a proxy is set"), "{}", out.text);
+    assert!(out.text.contains("Git was not found"), "{}", out.text);
+    assert!(!out.text.contains("secret"), "{}", out.text);
+    assert!(rig.run(&["status"]).text.contains("Git was not found"));
+}
+
+#[test]
 fn running_setup_again_changes_nothing() {
     let rig = Rig::new();
     authorize(&rig);

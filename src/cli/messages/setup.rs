@@ -6,6 +6,9 @@ pub const SETUP_NO_AGENT: &str = "No supported agent was found (Claude Code, Cod
 pub const SETUP_RECONNECT: &str = "This device was revoked, expired, or lost access; reconnecting.";
 pub const SCHEDULER_REMOVED: &str = "Scheduled sync removed.";
 
+pub const NO_GIT: &str = "Git was not found on this computer. Sessions are sent without their repository, and what is sent that way stays that way: install git.";
+pub const PROXY_NOT_CARRIED: &str = "Note: a proxy is set in this terminal, but the schedule and the agents start the sync with their own environment. If this computer only reaches the internet through the proxy, set it there too.";
+
 pub fn hook_file_problem(file: &str, layout: bool) -> String {
     if layout {
         format!(

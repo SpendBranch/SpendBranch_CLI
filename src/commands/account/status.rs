@@ -44,6 +44,7 @@ pub(super) fn local_status(ctx: &Ctx, store: &Store) -> Result<render::Local> {
         stuck: crate::sync::stuck_summary(store.sync_get("stuckItems")?.as_deref()),
         sources,
         scheduled: scheduler::installed(ctx.system, ctx.env, ctx.system.platform()),
+        git: super::super::has_git(ctx),
         folders: store
             .folder_filter()?
             .current()

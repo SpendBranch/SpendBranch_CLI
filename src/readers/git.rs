@@ -18,10 +18,16 @@ pub struct RepoResolver {
     timeout: Duration,
     cache: HashMap<String, Option<String>>,
     known: HashMap<u64, String>,
+    /// How many more times a folder git took too long on is asked again.
+    second_tries: u8,
     /// What git answered now, by [`folder_hash`]: the repository to remember, or `None` for a
     /// folder that is there without one, whose old repository must be forgotten.
     pub found: Vec<(u64, Option<String>)>,
 }
+
+/// A busy disk answers the second time, and a session sent without its repository stays without
+/// it. A disk that is gone would cost its time on every folder: only this many in a run.
+const SECOND_TRIES: u8 = 3;
 
 /// What asking git came to.
 enum Answer {
@@ -49,6 +55,7 @@ impl RepoResolver {
             timeout,
             cache: HashMap::new(),
             known: HashMap::new(),
+            second_tries: SECOND_TRIES,
             found: Vec::new(),
         }
     }
@@ -74,7 +81,11 @@ impl RepoResolver {
 
     fn ask(&mut self, cwd: &str) -> Option<String> {
         let hash = folder_hash(cwd);
-        let answer = self.run_git(cwd);
+        let mut answer = self.run_git(cwd);
+        if matches!(answer, Answer::Unknown) && self.second_tries > 0 {
+            self.second_tries -= 1;
+            answer = self.run_git(cwd);
+        }
         if let Answer::Repository(repository) = answer {
             self.found.push((hash, Some(repository.clone())));
             return Some(repository);
