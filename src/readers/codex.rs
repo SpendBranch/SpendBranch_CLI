@@ -31,8 +31,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// A `.zst` that decompresses to more than this is refused (it could be a zip bomb).
-pub const MAX_ARCHIVE_OUTPUT: u64 = 64 * 1024 * 1024;
+/// A `.zst` that decompresses to more than this is refused (it could be a zip bomb). It is read as
+/// a stream, so this bounds the time, not the memory: a long session passes 100 MiB.
+pub const MAX_ARCHIVE_OUTPUT: u64 = 1024 * 1024 * 1024;
 
 pub struct Config {
     pub root: PathBuf,

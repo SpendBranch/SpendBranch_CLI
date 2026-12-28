@@ -394,6 +394,24 @@ fn an_archive_that_expands_too_much_is_a_gap_not_a_crash() {
 }
 
 #[test]
+fn a_long_session_that_was_archived_is_read() {
+    let mut rig = Rig::new();
+    rig.max_archive_output = spendbranch::readers::codex::MAX_ARCHIVE_OUTPUT;
+    fs::create_dir_all(rig.archived("x").parent().unwrap()).unwrap();
+    let output = json!({"timestamp": "2026-06-01T10:00:00Z", "type": "response_item", "ordinal": 99,
+        "payload": {"type": "function_call_output", "output": "x".repeat(1_000_000)}});
+    let text = format!(
+        "{}{}",
+        rollout(THREAD, 2, 2),
+        format!("{output}\n").repeat(70)
+    );
+    fs::write(rig.archived("rollout-b.jsonl.zst"), zst(&text)).unwrap();
+    let out = rig.collect();
+    assert_eq!(ids(&out).len(), 2);
+    assert!(gaps(&out).is_empty(), "{:?}", gaps(&out));
+}
+
+#[test]
 fn a_rollout_rewritten_shorter_starts_over() {
     let mut rig = Rig::new();
     let file = rig.session("rollout-a.jsonl");
