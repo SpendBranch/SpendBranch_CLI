@@ -16,9 +16,20 @@ pub fn repository_key_of(url: &str) -> Option<String> {
     };
     let path = path.trim_start_matches('/').trim_end_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
+    let host = plain_host(&host);
     let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
     let key = format!("{}/{}", host, parts.join("/")).to_lowercase();
     (parts.len() >= 2 && key.len() <= 200 && key_shape_ok(&key)).then_some(key)
+}
+
+/// The host a provider documents for SSH over port 443 serves the same repositories.
+fn plain_host(host: &str) -> &str {
+    match host.to_ascii_lowercase().as_str() {
+        "ssh.github.com" => "github.com",
+        "altssh.gitlab.com" => "gitlab.com",
+        "altssh.bitbucket.org" => "bitbucket.org",
+        _ => host,
+    }
 }
 
 /// `^[^@\s]+@([^:\s]+):(.+)$`

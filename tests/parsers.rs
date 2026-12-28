@@ -299,6 +299,35 @@ fn a_saved_resume_state_stays_small_however_long_the_session() {
     assert!(serde_json::to_string(&resume).unwrap().len() < 8 * 1024);
 }
 
+/// The hosts each provider documents for SSH over port 443, for networks that block port 22.
+#[test]
+fn the_ssh_over_https_host_is_the_repository_of_the_provider() {
+    for (remote, key) in [
+        (
+            "ssh://git@ssh.github.com:443/Acme/portal.git",
+            "github.com/acme/portal",
+        ),
+        (
+            "git@ssh.github.com:acme/portal.git",
+            "github.com/acme/portal",
+        ),
+        (
+            "ssh://git@altssh.gitlab.com:443/acme/portal.git",
+            "gitlab.com/acme/portal",
+        ),
+        (
+            "ssh://git@altssh.bitbucket.org:443/acme/portal.git",
+            "bitbucket.org/acme/portal",
+        ),
+        (
+            "git@ssh.example.com:acme/portal.git",
+            "ssh.example.com/acme/portal",
+        ),
+    ] {
+        assert_eq!(repository_key_of(remote).as_deref(), Some(key), "{remote}");
+    }
+}
+
 #[test]
 fn a_password_with_an_at_sign_never_reaches_the_repository_key() {
     assert_eq!(
