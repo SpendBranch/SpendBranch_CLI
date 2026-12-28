@@ -142,7 +142,7 @@ impl<'a> Parser<'a> {
             branch: line
                 .git_branch
                 .str()
-                .filter(|b| Branch::new(b).is_some())
+                .filter(|b| Branch::checked_out(b).is_some())
                 .map(str::to_owned),
             // An answer that names none was made where the session last was.
             folder: self.folders.last().cloned(),

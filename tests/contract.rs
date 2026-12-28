@@ -119,13 +119,20 @@ fn branch_rejects_whitespace_control_and_invisible_characters() {
         "bom\u{FEFF}",
         "soft\u{AD}hyphen",
         "nbsp\u{A0}x",
-        "HEAD",
         "\u{2028}",
         &"a".repeat(256),
         &"🚀".repeat(256),
     ] {
         assert!(Branch::new(bad).is_none(), "{bad:?}");
+        assert!(Branch::checked_out(bad).is_none(), "{bad:?}");
     }
+}
+
+#[test]
+fn a_detached_head_is_not_a_branch_for_the_readers_but_an_old_row_that_says_it_is_still_sent() {
+    assert!(Branch::checked_out("HEAD").is_none());
+    assert_eq!(Branch::checked_out("main"), Branch::new("main"));
+    assert!(serde_json::from_str::<Branch>("\"HEAD\"").is_ok());
 }
 
 #[test]

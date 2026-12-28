@@ -80,6 +80,6 @@ pub(super) fn observation_of(
         speed: m.fast.then_some(Speed::Fast),
         inference_region: m.us.then_some(InferenceRegion::Us),
         repository: None,
-        branch: m.branch.as_deref().and_then(Branch::new),
+        branch: m.branch.as_deref().and_then(Branch::checked_out),
     })
 }

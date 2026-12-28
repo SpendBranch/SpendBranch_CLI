@@ -23,7 +23,7 @@ pub(super) fn meta_of(p: &Payload) -> Option<Meta> {
             .and_then(|g| g.repository_url.str())
             .and_then(repository_key_of),
         branch: git
-            .and_then(|g| text(&g.branch, |b| Branch::new(b).is_some()))
+            .and_then(|g| text(&g.branch, |b| Branch::checked_out(b).is_some()))
             .map(str::to_owned),
         folder: text(&p.cwd, is_folder).map(str::to_owned),
         thread_id,
@@ -70,6 +70,6 @@ pub(super) fn observation_of(
             Some(r) => Some(Repository::new(r)?),
             None => None,
         },
-        branch: meta.branch.as_deref().and_then(Branch::new),
+        branch: meta.branch.as_deref().and_then(Branch::checked_out),
     })
 }
