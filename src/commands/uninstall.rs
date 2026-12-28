@@ -104,7 +104,24 @@ fn disconnect(ctx: &mut Ctx) -> Result<(Mark, String)> {
     })?;
     let (Disconnected::Done { kept, .. } | Disconnected::NotConnected { kept }) = &done;
     if let Some(why) = kept.first() {
-        return Ok((Mark::Warn, m::uninstall_key_kept(why)));
+        let left = why == m::KEY_LEFT_IN_KEYCHAIN;
+        let said = m::uninstall_key_kept(if left { m::KEY_LEFT_FOR_GOOD } else { why });
+        let known = matches!(
+            done,
+            Disconnected::NotConnected { .. }
+                | Disconnected::Done {
+                    revoked: Revoked::Yes | Revoked::Already,
+                    ..
+                }
+        );
+        return Ok((
+            Mark::Warn,
+            if known {
+                said
+            } else {
+                format!("{said}; {}", m::UNINSTALL_NOT_REVOKED)
+            },
+        ));
     }
     let Disconnected::Done { revoked, .. } = done else {
         return Ok((Mark::Ok, m::UNINSTALL_NOT_CONNECTED.into()));

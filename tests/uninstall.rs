@@ -5,7 +5,11 @@ use crate::rig;
 
 use rig::{EXE, Rig, authorize};
 use spendbranch::cli::messages as m;
-use spendbranch::infra::scheduler::Platform;
+use spendbranch::infra::{
+    keys::{KeyFiles, KeyStore, Slot},
+    scheduler::Platform,
+    store::Store,
+};
 use spendbranch::uninstall::{
     PATH_MARK, folder_is_ours, installed_by_homebrew, powershell_encoded, tilde,
     windows_path_script, without_path_lines as without_path_bytes,
@@ -454,6 +458,23 @@ fn on_windows_uninstall_with_a_key_outside_the_profile_skips_the_revoke_and_remo
         "the data folder, key file included, is gone"
     );
     assert_eq!(rig.system.removed.borrow().as_slice(), [PathBuf::from(EXE)]);
+}
+
+#[test]
+fn a_key_left_in_a_closed_keychain_sends_the_person_to_the_web_not_to_a_removed_command() {
+    let rig = Rig::new();
+    authorize(&rig);
+    let (data, _) = home(&rig);
+    assert_eq!(run(&rig, &["login"], "y\n", false).code, 0);
+    KeyFiles::new(&data).delete(Slot::Active).unwrap();
+    Store::open(&data)
+        .unwrap()
+        .meta_set("key_in", "keychain")
+        .unwrap();
+    let out = run(&rig, &["uninstall", "--yes"], "", false);
+    assert!(out.text.contains(m::UNINSTALL_NOT_REVOKED), "{}", out.text);
+    assert!(out.text.contains("system keychain"), "{}", out.text);
+    assert!(!out.text.contains("spendbranch logout"), "{}", out.text);
 }
 
 /// The program, the one the schedule ran and what an update moved aside all go, and the folder

@@ -1250,6 +1250,15 @@ fn a_key_in_a_keychain_that_cannot_be_opened_is_not_said_to_be_deleted() {
     }
 }
 
+/// The owner can only authorize what the server reads now: an old program is the usual reason.
+#[test]
+fn another_field_list_sends_the_person_to_update_first() {
+    let said = messages::different_fields("Codex");
+    let (update, owner) = (said.find("spendbranch update"), said.find("owner"));
+    assert!(update.is_some() && update < owner, "{said}");
+    assert!(messages::failure_message("FIELDS_NOT_AUTHORIZED").contains("spendbranch update"));
+}
+
 #[test]
 fn a_server_the_person_said_no_to_is_not_the_next_default() {
     let rig = Rig::new();

@@ -43,7 +43,7 @@ pub fn failure_message(code: &str) -> String {
         "PROXY" => "The proxy did not open a connection to the server. Check the proxy settings (HTTPS_PROXY).".into(),
         "UNAUTHENTICATED" => "This device was revoked, expired, or lost access. Run `spendbranch setup`.".into(),
         "COLLECTION_NOT_AUTHORIZED" => "The company has not authorized collection. Ask the organization owner.".into(),
-        "FIELDS_NOT_AUTHORIZED" => "The company authorized a different field list for this source. Ask the owner to renew authorization.".into(),
+        "FIELDS_NOT_AUTHORIZED" => "The company authorized a different field list for this source. Run `spendbranch update`; if this stays, ask the owner to renew authorization.".into(),
         "PLAN_REQUIRED" => "The organization has no active plan. Ask the organization owner to choose one.".into(),
         "PLAN_USER_PAUSED" => "Your access to this organization is paused. Ask the organization owner to restore it. Usage not sent yet stays on this computer.".into(),
         "FORBIDDEN" => "Your role does not allow collection. Ask an organization admin for the developer role.".into(),
@@ -97,6 +97,8 @@ pub const LOGOUT_NOT_REVOKED: &str =
     "The device could not be revoked on the server. Revoke it in \"My devices\" on the web.";
 pub const LOGOUT_LOCAL_DELETED: &str = "Local credentials deleted.";
 pub const KEY_LEFT_IN_KEYCHAIN: &str = "the key is in the system keychain, which is not available now. Run `spendbranch logout` again when it is";
+/// For `uninstall`, which removes the program that would run `logout` again.
+pub const KEY_LEFT_FOR_GOOD: &str = "it is in the system keychain, which is not available now";
 pub const DISABLED: &str = "Collection turned off. What was waiting to upload was discarded; turning it on again starts from that moment.";
 pub const RELAY_FILTERED: &str =
     "a folder filter is set and OpenTelemetry does not say the folder (`spendbranch projects`)";
@@ -130,7 +132,7 @@ pub fn not_authorized(agent: &str) -> String {
 
 pub fn different_fields(agent: &str) -> String {
     format!(
-        "The company authorized a different {agent} field list. Ask the owner to renew authorization."
+        "The company authorized a different {agent} field list. Run `spendbranch update`; if this stays, ask the owner to renew authorization."
     )
 }
 
