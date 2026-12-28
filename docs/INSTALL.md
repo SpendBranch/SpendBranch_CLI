@@ -186,7 +186,10 @@ choice of folders: `spendbranch sync --path <file>`. A `rollout-*.jsonl` (or `.j
 taken for Codex, any other `.jsonl` for Claude Code. What was already sent is not sent again.
 
 - The folder is the one the agent was working in, and a folder covers everything inside it. Usage
-  of no known folder is left out by `only` and collected otherwise.
+  of no known folder is left out by `only` and collected otherwise. That is the case of a folder
+  opened in VS Code over SSH, WSL or a container, and of a Copilot chat in a window with several
+  folders open: the chat does not say which one it is about. Such a chat is left out whenever any of
+  those folders is.
 - The choice is applied on your computer, before anything is kept for upload, and your organization
   is not told that there is one. `setup` asks once, on a terminal; without one, every folder is
   collected.

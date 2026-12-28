@@ -93,6 +93,12 @@ impl<'a> Gather<'a> {
         }
     }
 
+    /// Whether what was done in `folder_path` at `at` is collected.
+    pub fn collects(&mut self, folder_path: &str, at: Iso) -> bool {
+        let folder = self.folders.of(Some(folder_path));
+        self.state.collects(folder.as_deref(), at)
+    }
+
     /// Takes in an event made in `folder_path`, unless it is known or its folder is left out.
     pub fn accept(&mut self, mut event: UsageObservation, folder_path: Option<&str>) {
         let hash = key_hash(&format!(

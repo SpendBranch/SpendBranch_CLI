@@ -3,6 +3,7 @@ use super::{
     OffsetCursor,
     discover::{Walked, is_jsonl, list, walk},
     gather::Gather,
+    git::is_network_path,
     is_real_dir, is_real_file, read_jsonl_incremental, uri_to_folder,
 };
 use crate::contract::{GapReason, Iso, Source};
@@ -13,7 +14,7 @@ use crate::sources::{
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 const OPEN_MESSAGE_MS: i64 = 30_000;
 
@@ -58,6 +59,40 @@ impl Config {
 #[derive(Deserialize)]
 struct WorkspaceJson {
     folder: Option<String>,
+    /// The `.code-workspace` file, when several folders are open together.
+    workspace: Option<String>,
+}
+
+/// A `.code-workspace` file. A relative path is from the folder the file is in.
+#[derive(Deserialize)]
+struct CodeWorkspace {
+    folders: Vec<OpenFolder>,
+}
+
+#[derive(Deserialize)]
+struct OpenFolder {
+    path: Option<String>,
+    uri: Option<String>,
+}
+
+/// Where the chats of a window were made.
+enum Place {
+    Folder(Option<String>),
+    /// Which one a chat is about is not said: it is left out when any of them is, and is of no
+    /// known folder otherwise.
+    Several(Vec<String>),
+}
+
+impl Place {
+    fn at(&self, found: &mut Gather, at: Iso) -> Option<&str> {
+        match self {
+            Self::Folder(folder) => folder.as_deref(),
+            Self::Several(folders) => folders
+                .iter()
+                .find(|folder| !found.collects(folder, at))
+                .map(String::as_str),
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -66,18 +101,19 @@ struct CopilotCursor {
     chat: copilot::Chat,
 }
 
-fn read_chat_dir(found: &mut Gather, chat_dir: &Path, folder_path: Option<&str>) {
+fn read_chat_dir(found: &mut Gather, chat_dir: &Path, place: &Place) {
     let mut listed = Walked::default();
     walk(chat_dir, 0, &is_jsonl, &mut listed);
     listed.files.sort();
     for path in listed.files {
-        read_chat(found, &path, folder_path);
+        read_chat(found, &path, place);
     }
     found.unlisted(&listed.unlisted);
 }
 
-fn read_chat(found: &mut Gather, path: &Path, folder_path: Option<&str>) {
+fn read_chat(found: &mut Gather, path: &Path, place: &Place) {
     let key = path.to_string_lossy().into_owned();
+    let now = place.at(found, found.now);
     let (known, mut chat) = match found.known::<CopilotCursor>(&key) {
         Some(CopilotCursor { file, chat }) => (Some(file), chat),
         None => (None, copilot::Chat::default()),
@@ -98,23 +134,24 @@ fn read_chat(found: &mut Gather, path: &Path, folder_path: Option<&str>) {
         Ok(new) => new.or(known),
         Err(_) => {
             found.stay(&key);
-            return found.unreadable(&key, folder_path, GapReason::AdapterError);
+            return found.unreadable(&key, now, GapReason::AdapterError);
         }
     };
     let Some(file) = file else { return };
     if chat.is_lost() {
         if grew && found.was_unreadable(&key) {
             // What was added is not read either, and nothing else would say so.
-            found.gap(folder_path, GapReason::UnsupportedFormat);
+            found.gap(now, GapReason::UnsupportedFormat);
         }
-        found.unreadable(&key, folder_path, GapReason::UnsupportedFormat);
+        found.unreadable(&key, now, GapReason::UnsupportedFormat);
     }
     // A time ahead of the clock says nothing of the age: such a file counts as settled.
     let settled = !(0..OPEN_MESSAGE_MS).contains(&(found.now.millis() - file.mtime_ms));
     let events = if settled { chat.take_new() } else { Vec::new() };
     found.advance(&key, &CopilotCursor { file, chat });
     for event in events {
-        found.accept(event, folder_path);
+        let folder = place.at(found, event.occurred_at);
+        found.accept(event, folder);
     }
 }
 
@@ -135,23 +172,61 @@ pub fn read(cfg: &Config, state: &ReaderState, now: Iso) -> ReadOutcome {
         for ws_dir in dirs {
             let chat_dir = ws_dir.join("chatSessions");
             if is_real_dir(&chat_dir) {
-                let folder_path = read_workspace_folder(&ws_dir);
-                read_chat_dir(&mut found, &chat_dir, folder_path.as_deref());
+                read_chat_dir(&mut found, &chat_dir, &read_workspace_place(&ws_dir));
             }
         }
     }
     for empty_dir in cfg.empty_window_roots.iter().filter(|dir| is_real_dir(dir)) {
-        read_chat_dir(&mut found, empty_dir, None);
+        read_chat_dir(&mut found, empty_dir, &Place::Folder(None));
     }
     found.finish()
 }
 
-fn read_workspace_folder(ws_dir: &Path) -> Option<String> {
-    let path = ws_dir.join("workspace.json");
-    if !is_real_file(&path) {
+fn read_workspace_place(ws_dir: &Path) -> Place {
+    let read = || -> Option<Place> {
+        let ws: WorkspaceJson = json_of(&ws_dir.join("workspace.json"))?;
+        if let Some(folder) = ws.folder {
+            return Some(Place::Folder(uri_to_folder(&folder)));
+        }
+        let file = PathBuf::from(uri_to_folder(&ws.workspace?)?);
+        let beside = file.parent()?;
+        // A file on another machine is not opened: it would contact that machine.
+        let list = (!is_network_path(&file.to_string_lossy()))
+            .then(|| json_of::<CodeWorkspace>(&file))
+            .flatten();
+        let Some(list) = list else {
+            // Not read, gone or not understood: the folder the file is in is all that is known.
+            return Some(Place::Several(vec![beside.to_str()?.to_owned()]));
+        };
+        let folders = list.folders.into_iter().filter_map(|open| match open {
+            OpenFolder {
+                path: Some(path), ..
+            } => plain(&beside.join(path)),
+            OpenFolder { uri, .. } => uri_to_folder(&uri?),
+        });
+        Some(Place::Several(folders.collect()))
+    };
+    read().unwrap_or(Place::Folder(None))
+}
+
+/// The path without its `.` and `..`, which a folder that is gone would keep.
+fn plain(path: &Path) -> Option<String> {
+    let mut plain = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => {
+                plain.pop();
+            }
+            Component::CurDir => {}
+            part => plain.push(part),
+        }
+    }
+    plain.to_str().map(str::to_owned)
+}
+
+fn json_of<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    if !is_real_file(path) {
         return None;
     }
-    let content = fs::read_to_string(path).ok()?;
-    let ws: WorkspaceJson = serde_json::from_str(&content).ok()?;
-    uri_to_folder(&ws.folder?)
+    serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
 }

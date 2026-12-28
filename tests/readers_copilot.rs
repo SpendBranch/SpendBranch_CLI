@@ -677,3 +677,96 @@ fn a_folder_of_chats_that_cannot_be_listed_is_one_gap_and_its_chats_keep_their_p
         rig.collect();
     }
 }
+
+/// What is sent of two windows, each with the folders its workspace file names.
+fn sent_of_windows(
+    mode: Mode,
+    chosen: &str,
+    windows: [(&str, Option<serde_json::Value>); 2],
+) -> Vec<String> {
+    let mut rig = Rig::new();
+    let home = rig.root.path().join("home");
+    for dir in ["work", "personal", "other", "files"] {
+        fs::create_dir_all(home.join(dir)).unwrap();
+    }
+    let (folder, _) = named_folder(&home.join(chosen).to_string_lossy(), None);
+    let rule = Rule {
+        mode,
+        folders: vec![folder],
+    };
+    rig.store.set_folder_rule(&rule, 0).unwrap();
+    for (name, folders) in windows {
+        let file = home.join("files").join(format!("{name}.code-workspace"));
+        if let Some(folders) = folders {
+            fs::write(&file, json!({ "folders": folders }).to_string()).unwrap();
+        }
+        let ws_dir = rig.ws_root().join(name);
+        fs::create_dir_all(&ws_dir).unwrap();
+        fs::write(
+            ws_dir.join("workspace.json"),
+            json!({ "workspace": path_to_uri(&file) }).to_string(),
+        )
+        .unwrap();
+        rig.write_chat(
+            &ws_dir.join("chatSessions/s.jsonl"),
+            &[
+                json!({ "kind": 0, "v": { "sessionId": name } }),
+                json!({ "kind": 2, "v": [{ "requestId": name, "responseId": name,
+                    "timestamp": 1780310000000_i64, "modelId": "gpt-4o", "promptTokens": 10,
+                    "completionTokens": 5 }] }),
+            ],
+        );
+    }
+    let sent = rig.collect().observations;
+    assert!(sent.iter().all(|one| one.repository.is_none()));
+    sent.iter()
+        .map(|one| one.external_session_id.as_str().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_window_of_several_folders_is_left_out_when_any_of_them_is() {
+    let windows = [
+        (
+            "mixed",
+            Some(json!([{ "path": "../work" }, { "path": "../personal" }])),
+        ),
+        (
+            "fine",
+            Some(json!([{ "path": "../work" }, { "path": "../other" }])),
+        ),
+    ];
+    assert_eq!(sent_of_windows(Mode::Except, "personal", windows), ["fine"]);
+}
+
+#[test]
+fn a_folder_left_out_and_since_removed_still_leaves_its_window_out() {
+    let gone = json!([{ "path": "../work" }, { "path": "./../gone" }]);
+    let windows = [
+        ("mixed", Some(gone)),
+        ("fine", Some(json!([{ "path": "../work" }]))),
+    ];
+    assert_eq!(sent_of_windows(Mode::Except, "gone", windows), ["fine"]);
+}
+
+#[test]
+fn a_window_of_several_folders_is_not_taken_by_only() {
+    let windows = [
+        (
+            "mixed",
+            Some(json!([{ "path": "../work" }, { "path": "../personal" }])),
+        ),
+        ("fine", Some(json!([{ "path": "../work" }]))),
+    ];
+    assert!(sent_of_windows(Mode::Only, "work", windows).is_empty());
+}
+
+#[test]
+fn a_workspace_file_that_is_gone_goes_by_the_folder_it_was_in() {
+    let gone = [("one", None), ("two", None)];
+    assert!(sent_of_windows(Mode::Except, "files", gone.clone()).is_empty());
+    assert_eq!(
+        sent_of_windows(Mode::Except, "personal", gone),
+        ["one", "two"]
+    );
+}

@@ -28,12 +28,16 @@ These are the properties worth trying to break:
   coverage. The choice and the folder names stay in the local database, and the server is not told.
 - **The repository of a folder is remembered without its name.** A git worktree may be removed
   before its sessions are read, so the local database keeps a hash of each folder with its
-  repository for 45 days. Nothing is kept of a folder left out or of an agent that is off.
+  repository for 45 days. That record keeps nothing of a folder left out or of an agent that is off.
   Turning an agent off, changing the list of folders and logging out forget all of them.
 - **A Claude Code session is charged to the account it ran under.** The hook keeps the account each
   session runs under, next to a hash of the session's id, for 45 days. Once a computer has used
   more than one account, a session whose account was not seen is sent without one.
   The accounts are forgotten at the same moments as the repositories.
+- **Where a transcript was left is kept on the device.** To go on from the last line it read of a
+  Codex session, the local database keeps the folder, the repository and the branch the session
+  began in, even of a folder left out: that is how the next lines are left out too. None of it is
+  sent for a folder left out.
 - **Nothing is trusted from the transcripts.** They are read as untrusted text: every field
   is validated against the contract before it is kept, and everything else is skipped without
   being stored.
