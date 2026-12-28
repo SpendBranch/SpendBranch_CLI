@@ -702,7 +702,7 @@ fn a_state_that_cannot_be_read_leaves_the_batch_with_the_agent_and_an_uninstall_
     let rig = Rig::ready();
     let (_, token) = agent_endpoint(&rig);
     let port = free_port();
-    let _child = start_program(&rig, port);
+    let child = start_program(&rig, port);
     let state = rig.dir.path().join("state.db");
     let set_version = |version: i64| {
         let conn = rusqlite::Connection::open(&state).unwrap();
@@ -717,9 +717,17 @@ fn a_state_that_cannot_be_read_leaves_the_batch_with_the_agent_and_an_uninstall_
     set_version(version);
     assert_eq!(post_to(port, &token, &sample()).0, 200);
 
+    // A file held open cannot be removed on Windows, and an uninstall removes this one.
+    #[cfg(target_os = "linux")]
+    {
+        let open = fs::read_dir(format!("/proc/{}/fd", child.0.id())).unwrap();
+        let held = open.filter_map(|fd| fs::read_link(fd.unwrap().path()).ok());
+        assert_eq!(held.filter(|file| *file == state).count(), 0);
+    }
     fs::remove_file(&state).unwrap();
     assert_eq!(post_to(port, &token, &sample()).0, 502);
     assert!(!state.exists(), "the relay does not bring it back");
+    drop(child);
 }
 
 #[test]

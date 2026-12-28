@@ -69,6 +69,12 @@ pub(super) fn run(ctx: &mut Ctx, port: Option<u16>) -> Result<i32> {
 
     let server = connection.server.clone();
     let organization = store.meta_get("org_id")?;
+    // Each batch opens the state again. Held open here, Windows would not let an uninstall
+    // remove it while the relay runs.
+    let account::Account {
+        dir, keys, store, ..
+    } = account;
+    drop(store);
     let using = Mutex::new(Using {
         connection: Arc::from(connection),
         organization,
@@ -76,7 +82,7 @@ pub(super) fn run(ctx: &mut Ctx, port: Option<u16>) -> Result<i32> {
         read_at: 0,
     });
     let (events, seen) = mpsc::channel();
-    let (dir, keys, held) = (&account.dir, &*account.keys, events.clone());
+    let (dir, keys, held) = (&dir, &*keys, events.clone());
     // One client for every batch, so the connection to the server is reused; each batch is
     // still signed afresh, over the gzipped bytes that go on the wire.
     let client = Client::with_timeout(server, VERSION, FORWARD_WAIT);
