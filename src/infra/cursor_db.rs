@@ -22,22 +22,24 @@ pub fn read_state_db(path: &Path) -> Result<Rows, rusqlite::Error> {
     Ok(Rows {
         bubbles: query_prefix(
             &conn,
-            "bubbleId:%",
+            "bubbleId",
             &["bubbleId", "createdAt", "modelInfo.modelName", "tokenCount"],
         )?,
         composers: query_prefix(
             &conn,
-            "composerData:%",
+            "composerData",
             &["workspace", "workspaceFolder", "folder", "cwd"],
         )?,
     })
 }
 
-/// The rows under `pattern`, each cut down by SQLite to `fields`: the text of a conversation is
-/// never loaded. A field inside another (`a.b`) comes back inside it, one level deep.
+/// The rows whose key starts with `prefix:`, each cut down by SQLite to `fields`: the text of a conversation is
+/// never loaded. A field inside another (`a.b`) comes back inside it, one level deep. The keys
+/// are asked as a range (`;` comes right after `:`), which uses the index: a `LIKE` goes through the
+/// whole table, and most of it is the text of the conversations.
 fn query_prefix(
     conn: &Connection,
-    pattern: &str,
+    prefix: &str,
     fields: &[&str],
 ) -> Result<Vec<(String, String)>, rusqlite::Error> {
     let parts: Vec<String> = fields
@@ -53,11 +55,12 @@ fn query_prefix(
     let mut stmt = conn.prepare(&format!(
         "SELECT key, json_object({}) FROM (
              SELECT key, CAST(value AS TEXT) AS v FROM cursorDiskKV
-             WHERE key LIKE ?1 AND typeof(value) IN ('text', 'blob') AND length(value) <= ?2
+             WHERE key >= ?1 || ':' AND key < ?1 || ';'
+                 AND typeof(value) IN ('text', 'blob') AND length(value) <= ?2
          ) WHERE CASE WHEN json_valid(v) THEN json_type(v) = 'object' ELSE 0 END",
         parts.join(", ")
     ))?;
-    let rows = stmt.query_map(rusqlite::params![pattern, MAX_KV_BYTES], |row| {
+    let rows = stmt.query_map(rusqlite::params![prefix, MAX_KV_BYTES], |row| {
         Ok((row.get(0)?, row.get(1)?))
     })?;
     rows.collect()

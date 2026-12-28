@@ -344,6 +344,8 @@ fn the_text_of_a_conversation_is_never_loaded() {
             json!({"cwd": "/work", "text": "SECRET"}).to_string(),
         ),
         ("bubbleId:c1:b2", "not json SECRET".into()),
+        ("bubbleIdOld:c1:b1", json!({"text": "SECRET"}).to_string()),
+        ("composerDataOld:c1", json!({"text": "SECRET"}).to_string()),
     ]);
     let data = read_state_db(&rig.db_path()).unwrap();
     assert_eq!((data.bubbles.len(), data.composers.len()), (1, 1));
