@@ -400,7 +400,7 @@ fn real_task_scheduler_takes_the_task_without_an_administrator() {
     let exe = r"C:\Windows\System32\whoami.exe";
     for _ in 0..2 {
         assert_eq!(
-            scheduler::install(&Real, &env, Platform::Windows, exe),
+            scheduler::install(&Real, &env, Platform::Windows, exe, &[]),
             Ok(Method::TaskScheduler)
         );
     }
