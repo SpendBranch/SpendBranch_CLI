@@ -264,8 +264,8 @@ fn rows_that_do_not_read_back_are_set_apart() {
 
 #[test]
 fn each_answer_is_applied_by_its_own_rule() {
-    let now = 100 * 86_400_000;
     let mut all = items(6);
+    let now = all[0].observation.occurred_at.millis() + 100 * 86_400_000;
     all[1].queued_at = now - 3_600_000; // young
     all[2].queued_at = now - 25 * 3_600_000; // past the cap
     let outcomes = [
@@ -301,16 +301,27 @@ fn each_answer_is_applied_by_its_own_rule() {
 fn the_cap_is_a_day_exactly() {
     let mut one = items(1);
     let skew = [ItemOutcome::Rejected("CLOCK_SKEW".into())];
-    one[0].queued_at = 0;
+    let queued = one[0].observation.occurred_at.millis();
+    one[0].queued_at = queued;
     assert_eq!(
-        sync::apply_results(&one, &skew, sync::CLOCK_SKEW_CAP_MS).requeue,
+        sync::apply_results(&one, &skew, queued + sync::CLOCK_SKEW_CAP_MS).requeue,
         [1],
         "a day old is still tried"
     );
     assert!(
-        sync::apply_results(&one, &skew, sync::CLOCK_SKEW_CAP_MS + 1)
+        sync::apply_results(&one, &skew, queued + sync::CLOCK_SKEW_CAP_MS + 1)
             .requeue
             .is_empty()
+    );
+    // Held for its date: the day counts from when it could first go, not from when it was read.
+    let day = sync::CLOCK_SKEW_CAP_MS;
+    let read = one[0].observation.occurred_at.millis() - 3 * day;
+    one[0].queued_at = read;
+    let first_try = read + 2 * day + 1;
+    assert_eq!(
+        sync::apply_results(&one, &skew, first_try).requeue,
+        [1],
+        "it just left the wait"
     );
 }
 

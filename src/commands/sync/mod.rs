@@ -263,6 +263,11 @@ pub fn dry_run(ctx: &mut Ctx, import: Option<&Import>) -> Result<i32> {
     };
     let last = saved(&copy, LAST_GRANTS)?;
     collect(ctx, &mut copy, &mut tally, last.as_ref())?;
+    let latest = crate::sync::latest_sent(now());
+    let dropped = copy.drop_ahead(latest, ms(), crate::sync::AHEAD_KEEP_MS)?;
+    if dropped > 0 {
+        tally.add("INVALID_LOCAL", dropped);
+    }
     let Some(preview) = preview(&mut copy, &mut tally)? else {
         return say(ctx, m::BAD_INSTALLATION_ID, 1);
     };
@@ -278,7 +283,7 @@ pub fn dry_run(ctx: &mut Ctx, import: Option<&Import>) -> Result<i32> {
             say(ctx, &m::dry_run_held(render::agent_name(source), *n), 0)?;
         }
     }
-    let ahead = copy.ahead_count(crate::sync::latest_sent(now()))?;
+    let ahead = copy.ahead_count(latest)?;
     if ahead > 0 {
         say(ctx, &m::events_ahead(ahead), 0)?;
     }

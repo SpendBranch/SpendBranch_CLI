@@ -1,6 +1,8 @@
 //! `repository_key_of`: a git remote URL to `host/owner/name`, without credentials or port, and
 //! which hosts of one may be a name of the person's own SSH configuration.
 
+use serde::{Deserialize, Serialize};
+
 /// Accepts SCP (`git@host:owner/name.git`), `ssh://`, `https://`, `http://` and `git://`.
 /// `None` for local paths, `file://`, other schemes and anything that is not `host/owner/name`.
 ///
@@ -15,30 +17,52 @@ pub fn repository_key_of(url: &str) -> Option<String> {
         let (host, path) = scp(url)?;
         (host.to_owned(), path.to_owned())
     };
+    key_of(&host, &path)
+}
+
+fn key_of(host: &str, path: &str) -> Option<String> {
     let path = path.trim_start_matches('/').trim_end_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
-    let host = plain_host(&host);
+    let host = plain_host(host);
     let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
     let key = format!("{}/{}", host, parts.join("/")).to_lowercase();
     (parts.len() >= 2 && key.len() <= 200 && key_shape_ok(&key)).then_some(key)
 }
 
-/// The host of a remote reached over SSH, the only kind the SSH configuration names. `None` for
-/// what is not a plain host name: it goes on a command line.
-pub fn ssh_host_of(url: &str) -> Option<String> {
-    let url = url.trim();
-    let host = match url.split_once("://") {
-        Some((scheme, _)) if scheme.eq_ignore_ascii_case("ssh") => standard(url)?.0,
-        Some(_) => return None,
-        None => scp(url)?.0.to_owned(),
-    };
-    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
-    let ok = !host.is_empty()
-        && host.len() <= 253
-        && !host.starts_with('-')
-        && host.chars().all(plain)
-        && !is_provider(&host);
-    ok.then_some(host)
+/// Where a remote reached over SSH is, the only kind the SSH configuration names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshRemote {
+    /// A plain host name: it goes on a command line.
+    pub host: String,
+    /// `owner/name`.
+    path: String,
+}
+
+impl SshRemote {
+    /// `None` when there is nothing to ask: not SSH, a provider, or not a plain host name.
+    pub fn of(url: &str) -> Option<Self> {
+        let url = url.trim();
+        let (host, path) = match url.split_once("://") {
+            Some((scheme, _)) if scheme.eq_ignore_ascii_case("ssh") => standard(url)?,
+            Some(_) => return None,
+            None => scp(url).map(|(h, p)| (h.to_owned(), p.to_owned()))?,
+        };
+        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
+        let ok = !host.is_empty()
+            && host.len() <= 253
+            && !host.starts_with('-')
+            && host.chars().all(plain)
+            && !is_provider(&host);
+        // Checked on a host that passes: the one here may be a name that would not.
+        let key = key_of("host", &path).filter(|_| ok)?;
+        let path = key.strip_prefix("host/")?.to_owned();
+        Some(Self { host, path })
+    }
+
+    /// The repository on this host.
+    pub fn on(&self, host: &str) -> Option<String> {
+        key_of(host, &self.path)
+    }
 }
 
 const PROVIDERS: [&str; 4] = [
@@ -55,20 +79,15 @@ fn is_provider(host: &str) -> bool {
 /// The host a repository is known by: what the SSH configuration says (`named`) in place of a
 /// name only this computer has, like `work` or `github.com-work`. A host that looks real is
 /// kept, or the same repository would have two names, unless it leads to a known provider. So
-/// is one that leads to an address.
-pub fn host_behind(host: &str, named: &str) -> Option<String> {
+/// is one that leads to an address, or to a port of its own: another name of the same host may
+/// be another server.
+pub fn host_behind(host: &str, named: &str, port: &str) -> Option<String> {
     let last = host.rsplit('.').next().unwrap_or(host);
     let own_name = last == host || last.contains(['-', '_']);
     let address = !named.contains(|c: char| c.is_ascii_alphabetic()) || named.contains(':');
     let real = named.contains('.') && !address;
-    (is_provider(named) || (own_name && real)).then(|| plain_host(named).to_ascii_lowercase())
-}
-
-/// The same repository, on this host.
-pub fn on_host(key: &str, host: &str) -> Option<String> {
-    let (_, path) = key.split_once('/')?;
-    let key = format!("{host}/{path}");
-    (key.len() <= 200 && key_shape_ok(&key)).then_some(key)
+    (is_provider(named) || (own_name && real && matches!(port, "22" | "443")))
+        .then(|| plain_host(named).to_ascii_lowercase())
 }
 
 /// The host a provider documents for SSH over port 443 serves the same repositories.

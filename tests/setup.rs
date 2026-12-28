@@ -141,7 +141,7 @@ fn setup_leaves_off_what_the_person_turned_off() {
 
     let out = rig.run(&["setup"]);
     assert_eq!(out.code, 0, "{}", out.text);
-    let said = "Codex stays off: you turned it off. To turn it on, run `spendbranch enable codex`.";
+    let said = "Codex stays off: you turned it off. To turn it on, run `spendbranch setup --source codex`.";
     assert!(out.text.contains(said), "{}", out.text);
     let on = |source| rig.store().source_enabled(source).unwrap();
     assert!(on(Source::ClaudeCode));

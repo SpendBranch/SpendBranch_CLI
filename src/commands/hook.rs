@@ -14,7 +14,8 @@ use crate::readers::{
 };
 use std::time::Duration;
 
-/// How long to wait for a busy database, and for git. Both together leave room in the
+/// How long to wait for a busy database, and for git (a remote on a name of the SSH
+/// configuration adds half a second). All together leave room in the
 /// three seconds the agent gives the end of a session; what is missed here, a sync still sees.
 const DATABASE_WAIT: Duration = Duration::from_millis(250);
 const GIT_WAIT: Duration = Duration::from_secs(1);

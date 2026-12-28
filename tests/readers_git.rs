@@ -71,6 +71,9 @@ fn a_name_of_the_ssh_configuration_becomes_the_server_it_stands_for() {
             "git@gitlab.example.com:acme/api.git",
             "gitlab.example.com/acme/api",
         ),
+        ("git@git_work:acme/api.git", "github.com/acme/api"),
+        // A port of its own: another name of the same host may be another server.
+        ("git@odd:acme/api.git", "odd/acme/api"),
         ("git@box:acme/api.git", "box/acme/api"),
         ("git@slow:acme/api.git", "slow/acme/api"),
         ("git@unknown:acme/api.git", "unknown/acme/api"),
@@ -97,12 +100,35 @@ fn a_name_of_the_ssh_configuration_becomes_the_server_it_stands_for() {
             "corp",
             "git.example.com",
             "gitlab.example.com",
+            "git_work",
+            "odd",
             "box",
             "slow",
             "unknown"
         ],
         "each host once"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_ssh_that_takes_too_long_never_replaces_the_repository_already_known() {
+    use spendbranch::readers::git::folder_hash;
+    if !git_exists() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let ssh = tmp.path().join("fake-ssh");
+    crate::uploads::fake_ssh(&ssh);
+    let project = tmp.path().join("p");
+    repo(&project, Some("git@slow:acme/api.git"));
+    let cwd = project.to_string_lossy().into_owned();
+    let known = [(folder_hash(&cwd), "github.com/acme/api".to_owned())];
+    let mut r = RepoResolver::new(None)
+        .knowing(known.into())
+        .with_ssh(ssh.into());
+    assert_eq!(r.resolve(&cwd).as_deref(), Some("github.com/acme/api"));
+    assert!(r.found.is_empty(), "the name is not remembered");
 }
 
 #[test]

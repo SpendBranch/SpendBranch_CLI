@@ -1,15 +1,36 @@
 //! Which server a name of the person's SSH configuration stands for: a remote written as
 //! `git@work:acme/portal.git` is on whatever host `work` is.
-use super::git::{answer, quiet};
-use crate::sources::repository::{host_behind, on_host};
+use super::git::{NoAnswer, answer, quiet};
+use crate::sources::repository::{SshRemote, host_behind};
 use std::{collections::HashMap, ffi::OsString, process::Command, time::Duration};
 
 /// The hook waits for this too, after git.
 const WAIT: Duration = Duration::from_millis(500);
+/// A configuration that takes too long would cost its time on every host: after this many, no
+/// more are asked about.
+const SLOW: u8 = 3;
 
 pub struct SshHosts {
     program: OsString,
-    cache: HashMap<String, Option<String>>,
+    cache: HashMap<String, Host>,
+    slow: u8,
+}
+
+#[derive(Clone)]
+enum Host {
+    /// The server it stands for.
+    Is(String),
+    /// Itself, as far as `ssh` knows.
+    Itself,
+    /// It took too long: nothing was learned.
+    Unknown,
+}
+
+/// The repository of a remote.
+pub struct Found {
+    pub key: Option<String>,
+    /// `false` when `ssh` took too long: the host in `key` may be only a name.
+    pub sure: bool,
 }
 
 impl SshHosts {
@@ -17,18 +38,29 @@ impl SshHosts {
         Self {
             program,
             cache: HashMap::new(),
+            slow: 0,
         }
     }
 
-    /// `key` with the real server in place of `host`. As it is when `ssh` is not installed, takes
-    /// too long or knows nothing better. Each host is asked once.
-    pub fn repository(&mut self, key: String, host: &str) -> String {
-        if !self.cache.contains_key(host) {
-            let found = self.ask(host);
-            self.cache.insert(host.to_owned(), found);
+    /// The repository on the real server, or on the name as it is when `ssh` is not installed,
+    /// takes too long or knows nothing better. Each host is asked once.
+    pub fn repository(&mut self, remote: &SshRemote) -> Found {
+        let host = match self.cache.get(&remote.host) {
+            Some(known) => known.clone(),
+            None => {
+                let asked = self.ask(&remote.host);
+                self.cache.insert(remote.host.clone(), asked.clone());
+                asked
+            }
+        };
+        let named = match &host {
+            Host::Is(real) => real,
+            Host::Itself | Host::Unknown => &remote.host,
+        };
+        Found {
+            key: remote.on(named),
+            sure: !matches!(host, Host::Unknown),
         }
-        let real = self.cache.get(host).and_then(Option::as_deref);
-        real.and_then(|real| on_host(&key, real)).unwrap_or(key)
     }
 
     /// The command that prints the configuration of `host`, without running it: `-G` connects to
@@ -40,9 +72,21 @@ impl SshHosts {
         command
     }
 
-    fn ask(&self, host: &str) -> Option<String> {
-        let said = answer(self.build_command(host), WAIT)?;
-        let named = said.lines().find_map(|l| l.strip_prefix("hostname "))?;
-        host_behind(host, named.trim())
+    fn ask(&mut self, host: &str) -> Host {
+        if self.slow >= SLOW {
+            return Host::Unknown;
+        }
+        let said = match answer(self.build_command(host), WAIT) {
+            Ok(said) => said,
+            Err(NoAnswer::NotStarted) => return Host::Itself,
+            Err(NoAnswer::TooSlow) => {
+                self.slow += 1;
+                return Host::Unknown;
+            }
+        };
+        let value = |name: &str| said.lines().find_map(|l| l.strip_prefix(name));
+        value("hostname ")
+            .and_then(|named| host_behind(host, named.trim(), value("port ")?.trim()))
+            .map_or(Host::Itself, Host::Is)
     }
 }

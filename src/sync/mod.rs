@@ -387,7 +387,9 @@ pub fn apply_results(items: &[Item], results: &[ItemOutcome], now_ms: i64) -> Ap
                 applied.delete.push(item.id);
             }
             ItemOutcome::Rejected(code) if code == "CLOCK_SKEW" => {
-                if now_ms - item.queued_at > CLOCK_SKEW_CAP_MS {
+                // One held for its date counts from when it could first go.
+                let could_go = item.observation.occurred_at.millis() - CLOCK_SKEW_CAP_MS;
+                if now_ms - item.queued_at.max(could_go) > CLOCK_SKEW_CAP_MS {
                     applied.delete.push(item.id);
                     *applied
                         .rejected

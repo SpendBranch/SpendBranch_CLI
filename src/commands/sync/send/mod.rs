@@ -176,7 +176,7 @@ pub(super) fn upload(
         return Ok(Some(0));
     }
     let latest = rules::latest_sent(now());
-    let dropped = store.drop_ahead(latest, ms() - rules::AHEAD_KEEP_MS)?;
+    let dropped = store.drop_ahead(latest, ms(), rules::AHEAD_KEEP_MS)?;
     tally.ahead = store.ahead_count(latest)?;
     if dropped > 0 {
         tally.add("INVALID_LOCAL", dropped);
@@ -213,7 +213,7 @@ pub(super) fn upload(
         },
         client: Client::new(c.server.clone(), VERSION),
         end: store.queue_end()?,
-        total: waiting + coverage,
+        total: (waiting + coverage).saturating_sub(tally.ahead),
     };
     let mut max_items = crate::contract::MAX_BATCH_OBSERVATIONS;
     // Every pass removes or sends something, so this is never reached; it is a stop for a
@@ -290,7 +290,7 @@ fn pass(
     let (left, coverage_left) = store.pending_counts()?;
     let bar = crate::cli::screen::bar(
         ctx.style,
-        run.total.saturating_sub(left + coverage_left),
+        (run.total + tally.ahead).saturating_sub(left + coverage_left),
         run.total,
         12,
     );

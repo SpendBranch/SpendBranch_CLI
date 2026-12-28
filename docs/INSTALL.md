@@ -208,7 +208,8 @@ taken for Codex, any other `.jsonl` for Claude Code. What was already sent is no
 - OpenTelemetry does not say the folder, so `spendbranch relay` discards everything while a folder
   is left out.
 - `spendbranch disable <agent>` pauses an agent: what was waiting is discarded, and what you do
-  while it is off is never read. `setup` leaves it off; `spendbranch enable <agent>` turns it on.
+  while it is off is never read. `setup` leaves it off; `spendbranch enable <agent>`
+  or `spendbranch setup --source <agent>` turns it on.
 - `logout` does not pause: back in the same organization, what the agents still on did meanwhile is
   sent too, and the login says so before asking you to confirm. To leave it out, run
   `spendbranch disable <agent>` before you log in again.

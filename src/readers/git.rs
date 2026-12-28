@@ -1,8 +1,8 @@
 //! Turns a project folder into `host/owner/name` by asking git for its `origin`.
 //! No shell, a short timeout, and the folder itself never leaves this module.
-use super::ssh::SshHosts;
+use super::ssh::{Found, SshHosts};
 use crate::sources::key_hash;
-use crate::sources::repository::{repository_key_of, ssh_host_of};
+use crate::sources::repository::{SshRemote, repository_key_of};
 use std::{
     collections::HashMap,
     ffi::OsString,
@@ -34,6 +34,8 @@ const SECOND_TRIES: u8 = 3;
 /// What asking git came to.
 enum Answer {
     Repository(String),
+    /// A repository on a host that may be only a name: `ssh` took too long to say.
+    Unsure(String),
     /// Git ended without naming one.
     NoRepository,
     /// Git did not start or took too long: nothing was learned.
@@ -106,6 +108,10 @@ impl RepoResolver {
             self.found.push((hash, Some(repository.clone())));
             return Some(repository);
         }
+        // What was learned of the folder before is better, and this is not kept over it.
+        if let Answer::Unsure(repository) = answer {
+            return Some(self.known.get(&hash).cloned().unwrap_or(repository));
+        }
         match std::fs::symlink_metadata(cwd) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.known.get(&hash).cloned(),
             // Another project took the folder: once it is gone too, its sessions must not go to
@@ -151,13 +157,19 @@ impl RepoResolver {
     }
 
     fn run_git(&mut self, cwd: &str) -> Answer {
-        let Some(url) = answer(self.build_command(cwd), self.timeout) else {
+        let Ok(url) = answer(self.build_command(cwd), self.timeout) else {
             return Answer::Unknown;
         };
-        match (repository_key_of(&url), ssh_host_of(&url)) {
-            (Some(key), Some(host)) => Answer::Repository(self.ssh.repository(key, &host)),
-            (Some(key), None) => Answer::Repository(key),
-            (None, _) => Answer::NoRepository,
+        let Some(remote) = SshRemote::of(&url) else {
+            return repository_key_of(&url).map_or(Answer::NoRepository, Answer::Repository);
+        };
+        match self.ssh.repository(&remote) {
+            Found { key: None, .. } => Answer::NoRepository,
+            Found {
+                key: Some(key),
+                sure: true,
+            } => Answer::Repository(key),
+            Found { key: Some(key), .. } => Answer::Unsure(key),
         }
     }
 }
@@ -175,20 +187,24 @@ pub(super) fn quiet(command: &mut Command) {
     }
 }
 
-/// What the program printed, empty when it ended with an error. `None` when it did not get to
-/// answer.
-pub(super) fn answer(mut command: Command, timeout: Duration) -> Option<String> {
-    let mut child = command.spawn().ok()?;
+pub(super) enum NoAnswer {
+    NotStarted,
+    TooSlow,
+}
+
+/// What the program printed, empty when it ended with an error.
+pub(super) fn answer(mut command: Command, timeout: Duration) -> Result<String, NoAnswer> {
+    let mut child = command.spawn().map_err(|_| NoAnswer::NotStarted)?;
     let deadline = Instant::now() + timeout;
     // An answer takes a few milliseconds: short looks first, longer ones when it is slow.
     let mut pause = Duration::from_millis(1);
     let status = loop {
-        match child.try_wait().ok()? {
+        match child.try_wait().map_err(|_| NoAnswer::TooSlow)? {
             Some(status) => break status,
             None if Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return None;
+                return Err(NoAnswer::TooSlow);
             }
             None => {
                 thread::sleep(pause);
@@ -197,13 +213,13 @@ pub(super) fn answer(mut command: Command, timeout: Duration) -> Option<String> 
         }
     };
     let mut out = String::new();
-    child
-        .stdout
-        .take()?
-        .take(16 * 1024)
-        .read_to_string(&mut out)
-        .ok()?;
-    Some(if status.success() { out } else { String::new() })
+    if let Some(stdout) = child.stdout.take() {
+        stdout
+            .take(16 * 1024)
+            .read_to_string(&mut out)
+            .map_err(|_| NoAnswer::TooSlow)?;
+    }
+    Ok(if status.success() { out } else { String::new() })
 }
 
 /// Anything that may make this machine contact another one: `\\host\share`, `//host/share`

@@ -56,7 +56,7 @@ These are the properties worth trying to break:
   uses SSH on a host other than the well-known providers, `ssh -G <host>`, with half a second and
   no shell, to learn which server a name in your SSH configuration stands for. `ssh -G` prints the
   configuration and connects to nothing; as with any use of `ssh`, a `Match exec` line of your own
-  configuration runs. Only a plain host name (letters, digits, `.`, `_` and `-`, not starting with
+  configuration runs, on a sync and on an agent's hook. Only a plain host name (letters, digits, `.`, `_` and `-`, not starting with
   `-`) is ever passed to it. Folder names that come from a transcript are never interpreted, and
   network paths are never contacted.
   On macOS, `spendbranch relay` runs `/usr/sbin/lsof` (full path, fixed arguments, no shell,

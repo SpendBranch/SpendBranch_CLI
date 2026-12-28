@@ -490,10 +490,10 @@ impl<'a> Scan<'a> {
                 // recognises.
                 let key = key_hash(observation.external_event_id.as_str());
                 self.out.seen.push((key, observation.occurred_at));
-                if let Some(host) = &result.ssh_host {
-                    observation.repository = observation.repository.and_then(|key| {
-                        Repository::new(&self.ssh.repository(key.as_str().to_owned(), host))
-                    });
+                if let Some(remote) = &result.ssh
+                    && let Some(key) = self.ssh.repository(remote).key
+                {
+                    observation.repository = Repository::new(&key);
                 }
                 if let Some(begun_in) = &begun_in {
                     if !self.state.collects(Some(begun_in), observation.occurred_at) {

@@ -125,16 +125,21 @@ impl Store {
         Ok(u64::try_from(n).unwrap_or(0))
     }
 
-    /// Drops, and counts, what is still after `latest` though it entered the buffer before
-    /// `queued_before` (unix ms): the date in it is wrong, not the clock.
-    pub fn drop_ahead(&mut self, latest: Iso, queued_before: i64) -> Result<u64> {
+    /// Drops, and counts, what is still after `latest` though it entered the buffer more than
+    /// `keep_ms` before `now_ms`: the date in it is wrong, not the clock. What entered under a
+    /// clock that ran ahead entered now, or it would never be old enough.
+    pub fn drop_ahead(&mut self, latest: Iso, now_ms: i64, keep_ms: i64) -> Result<u64> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "UPDATE spool SET queued_at = ?1 WHERE queued_at > ?1",
+            [now_ms],
+        )?;
         let dropped = tx.execute(
             "DELETE FROM spool
              WHERE queued_at < ?2 AND json_extract(payload, '$.occurredAt') > ?1",
-            params![latest.to_string(), queued_before],
+            params![latest.to_string(), now_ms - keep_ms],
         )? as u64;
         if dropped > 0 {
             tx.execute(

@@ -3,6 +3,7 @@
 //! the running total.
 use super::Format;
 use crate::contract::{Speed, UsageObservation};
+use crate::sources::repository::SshRemote;
 use serde::{Deserialize, Serialize};
 
 pub const PARSER: &str = "codex/v3";
@@ -81,10 +82,10 @@ pub struct ReadResult {
     /// serialized.
     #[serde(skip)]
     pub begun_in: Option<String>,
-    /// The host of the repository when it may be a name of the SSH configuration. Never
+    /// The remote of the session, when its host may be a name of the SSH configuration. Never
     /// serialized.
     #[serde(skip)]
-    pub ssh_host: Option<String>,
+    pub ssh: Option<SshRemote>,
     pub new_keys: Vec<String>,
     pub last_ordinal: i64,
     pub foreign_records: usize,
@@ -109,7 +110,7 @@ fn empty(format: Format, unsupported: Vec<UnsupportedLine>) -> ReadResult {
         folders: vec![],
         folder: None,
         begun_in: None,
-        ssh_host: None,
+        ssh: None,
         new_keys: vec![],
         last_ordinal: -1,
         foreign_records: 0,
@@ -140,9 +141,9 @@ pub struct Meta {
     pub cli_version: Option<String>,
     pub account: Option<String>,
     pub repository: Option<String>,
-    /// The host of `repository` when it may be a name of the SSH configuration.
+    /// The remote again, when its host may be a name of the SSH configuration.
     #[serde(default)]
-    pub ssh_host: Option<String>,
+    pub ssh: Option<SshRemote>,
     pub branch: Option<String>,
     /// Where the session started. Local only.
     #[serde(default)]

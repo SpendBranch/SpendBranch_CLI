@@ -188,6 +188,8 @@ const MIGRATIONS: &[&str] = &[
     -- The person turned this agent off with `disable`: `setup` leaves it off. `paused` alone
     -- does not say so, since another organization's login pauses every agent too.
     ALTER TABLE source ADD COLUMN turned_off INTEGER NOT NULL DEFAULT 0;
+    -- What was off before this says nothing of why: it stays off.
+    UPDATE source SET turned_off = paused;
 ",
 ];
 

@@ -181,7 +181,7 @@ fn an_event_more_than_a_day_ahead_waits_for_the_clock() {
     assert_eq!(rig.buffered(), 2);
     let out = rig.run(&["sync"]);
     assert_eq!(out.code, 0, "{}", out.text);
-    let said = "1 event is dated ahead of this computer's clock and goes out once the date and time are right.";
+    let said = "1 event is dated ahead of this computer's clock and waits, for up to 45 days. Check the date and time.";
     assert!(out.text.contains(said), "{}", out.text);
     assert_eq!(rig.server.state.lock().unwrap().stored.len(), 1);
     assert_eq!(rig.buffered(), 1, "the one ahead is held");
@@ -203,6 +203,18 @@ fn an_event_still_ahead_after_the_longest_wait_is_dropped_and_counted() {
     let rig = Rig::ready();
     buffer_ahead(&rig);
     let db = rusqlite::Connection::open(rig.dir.path().join("state.db")).unwrap();
+    // Read under a clock far ahead: it counts as entering now.
+    let far = now_ms() + 900 * DAY;
+    db.execute(
+        "UPDATE spool SET queued_at = ?1 WHERE payload LIKE '%far%'",
+        [far],
+    )
+    .unwrap();
+    assert_eq!(rig.run(&["sync"]).code, 0);
+    let entered: i64 = db
+        .query_row("SELECT queued_at FROM spool", [], |r| r.get(0))
+        .unwrap();
+    assert!(entered <= now_ms(), "{entered}");
     let long_ago = now_ms() - spendbranch::sync::AHEAD_KEEP_MS - HOUR;
     db.execute("UPDATE spool SET queued_at = ?1", [long_ago])
         .unwrap();
