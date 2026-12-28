@@ -119,6 +119,7 @@ fn branch_rejects_whitespace_control_and_invisible_characters() {
         "bom\u{FEFF}",
         "soft\u{AD}hyphen",
         "nbsp\u{A0}x",
+        "HEAD",
         "\u{2028}",
         &"a".repeat(256),
         &"🚀".repeat(256),

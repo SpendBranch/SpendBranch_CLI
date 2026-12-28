@@ -91,8 +91,9 @@ text_type!(
 );
 text_type!(
     /// 1 to 255 code points, none of them whitespace, control or invisible format characters.
+    /// `HEAD` is what an agent writes when no branch is checked out (a rebase, a tag): not a branch.
     Branch,
-    |t| { (1..=255).contains(&t.chars().count()) && t.chars().all(is_branch_char) }
+    |t| { t != "HEAD" && (1..=255).contains(&t.chars().count()) && t.chars().all(is_branch_char) }
 );
 
 /// No whitespace, no control (Cc) and no format (Cf: bidi marks, zero-width, BOM...) characters.
