@@ -5,11 +5,13 @@
 use super::{Ctx, Result, account, hooks};
 use crate::cli::VERSION;
 use crate::contract::Source;
+use crate::env::moved_agents;
 use crate::hooks::State;
 use crate::infra::{paths, scheduler, store::Store};
 use std::path::{Path, PathBuf};
 
 const SCHEDULE: &str = "installed_schedule";
+const SCHEDULE_AGENTS: &str = "installed_schedule_agents";
 
 fn hook_key(source: Source) -> String {
     format!("installed_hook_{}", source.name())
@@ -39,14 +41,48 @@ fn schedule_note(exe: &str) -> String {
     format!("{VERSION} {exe}")
 }
 
+/// The agents' folders the schedule was told, one `NAME=folder` a line.
+fn agents_note(agents: &[scheduler::AgentFolder]) -> String {
+    let lines: Vec<String> = agents
+        .iter()
+        .map(|(var, dir)| format!("{var}={dir}"))
+        .collect();
+    lines.join("\n")
+}
+
+/// The agents' folders for a schedule written again: the ones of this environment and, of the
+/// agents it says nothing about, the ones noted. A hook of one agent does not know the folder of
+/// another.
+fn agents_again(ctx: &Ctx, store: &Store) -> Vec<scheduler::AgentFolder> {
+    let noted = store
+        .meta_get(SCHEDULE_AGENTS)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let noted = |var: &str| {
+        let line = noted
+            .lines()
+            .find_map(|l| l.strip_prefix(var)?.strip_prefix('='));
+        line.map(str::to_owned)
+    };
+    moved_agents(&|var| {
+        (ctx.env)(var)
+            .filter(|v| !v.is_empty())
+            .or_else(|| noted(var))
+    })
+}
+
 pub(super) fn install_schedule(ctx: &Ctx) -> std::result::Result<scheduler::Method, String> {
     let exe = hooks::exe_text(ctx).map_err(|e| e.to_string())?;
-    let method = scheduler::install(ctx.system, ctx.env, ctx.system.platform(), &exe)?;
+    let agents = moved_agents(ctx.env);
+    let method = scheduler::install(ctx.system, ctx.env, ctx.system.platform(), &exe, &agents)?;
     note(ctx, SCHEDULE, &schedule_note(&exe));
+    note(ctx, SCHEDULE_AGENTS, &agents_note(&agents));
     Ok(method)
 }
 
 pub(super) fn schedule_removed(ctx: &Ctx) -> Result<()> {
+    forget(ctx, SCHEDULE_AGENTS)?;
     forget(ctx, SCHEDULE)
 }
 
@@ -142,7 +178,9 @@ pub(super) fn run(ctx: &mut Ctx, store: &Store) {
     {
         return;
     }
-    if scheduler::reinstall(ctx.system, ctx.env, platform, &exe).is_ok() {
+    let agents = agents_again(ctx, store);
+    if scheduler::reinstall(ctx.system, ctx.env, platform, &exe, &agents).is_ok() {
+        let _ = store.meta_set(SCHEDULE_AGENTS, &agents_note(&agents));
         let _ = store.meta_set(SCHEDULE, &schedule_note(&exe));
     }
 }

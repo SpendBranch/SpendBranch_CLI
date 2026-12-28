@@ -33,6 +33,9 @@ impl Method {
 
 const BAD_PATH: &str = "the path of this program or of its data folder has a line break or a character the system would expand";
 
+/// The variable of an agent whose folder is not the usual one, and that folder.
+pub type AgentFolder = (&'static str, String);
+
 type Result<T> = std::result::Result<T, String>;
 
 fn home(env: Env) -> Result<PathBuf> {
@@ -118,12 +121,31 @@ fn checked_home(env: Env, platform: Platform, exe: &str) -> Result<Option<String
     Ok(home_dir)
 }
 
-pub fn install(sys: &dyn System, env: Env, platform: Platform, exe: &str) -> Result<Method> {
-    let home_dir = checked_home(env, platform, exe)?;
-    let job = Job {
-        exe,
-        home: home_dir.as_deref(),
-    };
+/// What the schedule has to be told, for it does not see what the person's shell sets: the data
+/// folder and the agents' folders (`agents`). One of these that cannot be written as text is left
+/// out: the sync then reads that agent's usual folder.
+fn job_env(
+    env: Env,
+    platform: Platform,
+    exe: &str,
+    agents: &[AgentFolder],
+) -> Result<Vec<AgentFolder>> {
+    let home = checked_home(env, platform, exe)?.map(|h| ("SPENDBRANCH_HOME", h));
+    let agents = agents
+        .iter()
+        .filter(|(_, dir)| text::fits_a_command(dir, platform == Platform::Windows));
+    Ok(home.into_iter().chain(agents.cloned()).collect())
+}
+
+pub fn install(
+    sys: &dyn System,
+    env: Env,
+    platform: Platform,
+    exe: &str,
+    agents: &[AgentFolder],
+) -> Result<Method> {
+    let vars = job_env(env, platform, exe, agents)?;
+    let job = Job { exe, env: &vars };
     match platform {
         Platform::Linux if systemd_usable(sys) => install_systemd(sys, env, &job),
         Platform::Linux => install_cron(sys, &job),
@@ -138,18 +160,21 @@ pub fn install(sys: &dyn System, env: Env, platform: Platform, exe: &str) -> Res
 ///   next login.
 /// - Linux: an agent may run where the user's systemd does not answer (a container, `su`); the
 ///   crontab must not become a second schedule beside the timer.
-pub fn reinstall(sys: &dyn System, env: Env, platform: Platform, exe: &str) -> Result<Method> {
+pub fn reinstall(
+    sys: &dyn System,
+    env: Env,
+    platform: Platform,
+    exe: &str,
+    agents: &[AgentFolder],
+) -> Result<Method> {
     if platform == Platform::Linux && has_timer(env) && !systemd_usable(sys) {
         return Err("`systemctl --user` does not answer".into());
     }
     if platform != Platform::MacOs {
-        return install(sys, env, platform, exe);
+        return install(sys, env, platform, exe, agents);
     }
-    let home_dir = checked_home(env, platform, exe)?;
-    let job = Job {
-        exe,
-        home: home_dir.as_deref(),
-    };
+    let vars = job_env(env, platform, exe, agents)?;
+    let job = Job { exe, env: &vars };
     let path = plist_path(env)?;
     write(&path, text::launchd_plist(&job))?;
     let _ = tool(
@@ -212,7 +237,7 @@ fn install_task(sys: &dyn System, env: Env, job: &Job) -> Result<Method> {
         } else {
             job.exe
         },
-        home: job.home,
+        env: job.env,
     };
     let said = sys
         .run("whoami", &["/user", "/fo", "csv", "/nh"], None)

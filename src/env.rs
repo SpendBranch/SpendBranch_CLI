@@ -10,16 +10,36 @@ pub fn user_home(env: Env) -> Option<std::path::PathBuf> {
     env(var).filter(|v| !v.is_empty()).map(Into::into)
 }
 
-/// An agent's own configuration folder: its variable (`$CLAUDE_CONFIG_DIR`), or its folder in the
-/// home (`~/.claude`). The one place that decides it, for the readers and for the hook files alike.
-pub fn agent_dir(env: Env, source: crate::contract::Source) -> Option<std::path::PathBuf> {
+/// The variable that moves an agent's folder, and the folder it has in the home without it.
+fn agent_var(source: crate::contract::Source) -> (&'static str, &'static str) {
     use crate::contract::Source;
-    let (var, dot) = match source {
+    match source {
         Source::ClaudeCode => ("CLAUDE_CONFIG_DIR", ".claude"),
         Source::Codex => ("CODEX_HOME", ".codex"),
         Source::Cursor => ("CURSOR_CONFIG_DIR", ".cursor"),
         Source::Copilot => ("COPILOT_CONFIG_DIR", ".copilot"),
+    }
+}
+
+/// The agents' folders that are not the usual ones, as the variables that say so. Only full
+/// paths: a relative one means another folder to whoever starts somewhere else.
+pub fn moved_agents(env: Env) -> Vec<(&'static str, String)> {
+    let moved = |source| {
+        let (var, dot) = agent_var(source);
+        let dir = env(var).filter(|d| std::path::Path::new(d).is_absolute())?;
+        let usual = user_home(env).map(|h| h.join(dot));
+        (usual.as_deref() != Some(std::path::Path::new(&dir))).then_some((var, dir))
     };
+    crate::contract::Source::ALL
+        .into_iter()
+        .filter_map(moved)
+        .collect()
+}
+
+/// An agent's own configuration folder: its variable (`$CLAUDE_CONFIG_DIR`), or its folder in the
+/// home (`~/.claude`). The one place that decides it, for the readers and for the hook files alike.
+pub fn agent_dir(env: Env, source: crate::contract::Source) -> Option<std::path::PathBuf> {
+    let (var, dot) = agent_var(source);
     match env(var).filter(|d| !d.is_empty()) {
         Some(dir) => Some(dir.into()),
         None => user_home(env).map(|h| h.join(dot)),

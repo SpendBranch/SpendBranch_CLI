@@ -400,7 +400,7 @@ fn systemd_quoting_survives_percent_dollar_quote_and_backslash() {
     use spendbranch::scheduler::{Job, systemd_service};
     let service = systemd_service(&Job {
         exe: "/opt/100%/a$b \"q\"/spendbranch",
-        home: Some("/d/50%"),
+        env: &[("SPENDBRANCH_HOME", "/d/50%".into())],
     });
     assert!(
         service.contains("ExecStart=\"/opt/100%%/a$$b \\\"q\\\"/spendbranch\" sync\n"),

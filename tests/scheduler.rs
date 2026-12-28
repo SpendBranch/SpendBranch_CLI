@@ -82,6 +82,38 @@ fn systemd_gets_a_service_and_a_timer_that_run_the_sync_every_half_hour_and_at_l
     assert!(calls.iter().any(|c| c == &["--user", "daemon-reload"]));
 }
 
+#[cfg(unix)] // The folders are paths of the pretend system.
+#[test]
+fn an_agent_folder_the_shell_moves_is_told_to_the_schedule() {
+    let moved = [
+        ("CLAUDE_CONFIG_DIR", "/work/claude 50%"),
+        ("CODEX_HOME", "relative/codex"),
+        ("CURSOR_CONFIG_DIR", "/work/cursor\nExecStartPre=/bin/evil"),
+    ];
+    let rig = Rig::new();
+    rig.install_schedule(Platform::Linux, &moved).unwrap();
+    let service = fs::read_to_string(rig.unit_dir().join("spendbranch-sync.service")).unwrap();
+    assert!(
+        service.contains("Environment=\"CLAUDE_CONFIG_DIR=/work/claude 50%%\"\n"),
+        "{service}"
+    );
+    assert_eq!(service.matches("Environment=").count(), 1, "{service}");
+    assert!(!service.contains("evil"), "{service}");
+
+    let plist = spendbranch::scheduler::launchd_plist(&spendbranch::scheduler::Job {
+        exe: "/opt/spendbranch",
+        env: &[
+            ("SPENDBRANCH_HOME", "/data".into()),
+            ("CODEX_HOME", "/a & b".into()),
+        ],
+    });
+    assert_eq!(plist.matches("<key>EnvironmentVariables</key>").count(), 1);
+    assert!(
+        plist.contains("<key>CODEX_HOME</key>\n    <string>/a &amp; b</string>"),
+        "{plist}"
+    );
+}
+
 #[test]
 fn installing_the_schedule_again_leaves_the_same_files_and_one_timer() {
     let rig = Rig::new();
@@ -248,6 +280,7 @@ fn on_windows_the_task_runs_the_program_without_a_window_when_it_is_there() {
             &|k| env.get(k).cloned(),
             Platform::Windows,
             exe.to_str().unwrap(),
+            &[],
         )
         .unwrap();
         let calls = rig.system.ran.borrow();
@@ -291,7 +324,7 @@ fn a_path_with_xml_characters_stays_text_in_the_task() {
     let task = spendbranch::scheduler::windows_task(
         &spendbranch::scheduler::Job {
             exe: r"C:\a & <b>\spendbranch.exe",
-            home: None,
+            env: &[],
         },
         rig::SID,
         "2026-01-01T00:00:00Z",
@@ -418,7 +451,7 @@ fn real_systemd_runs_the_sync_and_removal_leaves_nothing() {
     let env = |k: &str| std::env::var(k).ok();
     let _cleanup = Cleanup;
     assert_eq!(
-        scheduler::install(&Real, &env, Platform::Linux, stub.to_str().unwrap()),
+        scheduler::install(&Real, &env, Platform::Linux, stub.to_str().unwrap(), &[]),
         Ok(Method::Systemd)
     );
     assert!(scheduler::installed(&Real, &env, Platform::Linux));
@@ -508,7 +541,7 @@ fn a_line_break_or_an_expanding_character_never_reaches_a_scheduler_or_hook_line
 fn a_home_with_a_dollar_is_written_as_it_is_in_the_systemd_environment() {
     let unit = spendbranch::scheduler::systemd_service(&spendbranch::scheduler::Job {
         exe: "/opt/a$b/spendbranch",
-        home: Some("/data/$HOME-ish"),
+        env: &[("SPENDBRANCH_HOME", "/data/$HOME-ish".into())],
     });
     assert!(
         unit.contains("ExecStart=\"/opt/a$$b/spendbranch\" sync"),

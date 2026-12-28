@@ -378,6 +378,7 @@ impl Rig {
             &|k| env.get(k).cloned(),
             platform,
             EXE,
+            &spendbranch::env::moved_agents(&|k| env.get(k).cloned()),
         )
     }
 

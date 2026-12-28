@@ -11,10 +11,11 @@ pub const WINDOWS_OLD_TASK: &str = "SpendBranchSyncLogon";
 /// Marks the crontab lines that are ours, so only they are replaced or removed.
 pub const CRON_TAG: &str = "# spendbranch-sync";
 
-/// What to run: the executable, and the data folder when the person chose one.
+/// What to run: the executable, and the variables it needs that the person's shell sets and the
+/// system does not (the data folder and the agents' folders, when they are not the usual ones).
 pub struct Job<'a> {
     pub exe: &'a str,
-    pub home: Option<&'a str>,
+    pub env: &'a [(&'static str, String)],
 }
 
 /// The path to write into hooks and schedules for the running executable. Homebrew keeps each
@@ -69,10 +70,10 @@ pub fn systemd_service(job: &Job) -> String {
         "[Unit]\nDescription=SpendBranch usage sync\n\n[Service]\nType=oneshot\nExecStart={} sync\n",
         systemd(job.exe, true)
     );
-    if let Some(home) = job.home {
+    for (name, value) in job.env {
         out.push_str(&format!(
             "Environment={}\n",
-            systemd(&format!("SPENDBRANCH_HOME={home}"), false)
+            systemd(&format!("{name}={value}"), false)
         ));
     }
     out
@@ -87,10 +88,11 @@ pub fn systemd_timer() -> String {
 /// The crontab with our lines replaced (or added) and everything else untouched.
 pub fn cron_merge(existing: &str, job: &Job) -> String {
     let mut out = cron_remove(existing);
-    let env = job
-        .home
-        .map(|h| format!("SPENDBRANCH_HOME={} ", posix(h)))
-        .unwrap_or_default();
+    let env: String = job
+        .env
+        .iter()
+        .map(|(name, value)| format!("{name}={} ", posix(value)))
+        .collect();
     // `%` ends a command in cron: it must be escaped.
     let run = format!("{env}{} sync >/dev/null 2>&1", posix(job.exe)).replace('%', "\\%");
     for when in [format!("*/{INTERVAL_MIN} * * * *"), "@reboot".to_owned()] {
@@ -148,12 +150,21 @@ fn xml(text: &str) -> String {
 
 pub fn launchd_plist(job: &Job) -> String {
     let secs = INTERVAL_MIN * 60;
-    let env = job.home.map_or(String::new(), |h| {
-        format!(
-            "  <key>EnvironmentVariables</key>\n  <dict>\n    <key>SPENDBRANCH_HOME</key>\n    <string>{}</string>\n  </dict>\n",
-            xml(h)
-        )
-    });
+    let vars: String = job
+        .env
+        .iter()
+        .map(|(name, value)| {
+            format!(
+                "    <key>{name}</key>\n    <string>{}</string>\n",
+                xml(value)
+            )
+        })
+        .collect();
+    let env = if vars.is_empty() {
+        String::new()
+    } else {
+        format!("  <key>EnvironmentVariables</key>\n  <dict>\n{vars}  </dict>\n")
+    };
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key>\n  <string>{LAUNCHD_LABEL}</string>\n  <key>ProgramArguments</key>\n  <array>\n    <string>{}</string>\n    <string>sync</string>\n  </array>\n  <key>StartInterval</key>\n  <integer>{secs}</integer>\n  <key>RunAtLoad</key>\n  <true/>\n{env}</dict>\n</plist>\n",
         xml(job.exe)

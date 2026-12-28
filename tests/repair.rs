@@ -56,6 +56,27 @@ fn what_went_missing_comes_back_without_a_word() {
     );
 }
 
+#[cfg(unix)] // The folders are paths of the pretend system.
+#[test]
+fn the_schedule_put_back_keeps_the_agent_folder_that_only_the_terminal_of_setup_knew() {
+    let rig = Rig::new();
+    authorize(&rig);
+    let moved = rig.dir.path().join("work/claude");
+    fs::create_dir_all(&moved).unwrap();
+    let moved = moved.to_str().unwrap();
+    let out = rig.run_with(&["setup"], "y\n", false, &[("CLAUDE_CONFIG_DIR", moved)]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    let unit = rig.unit_dir().join("spendbranch-sync.service");
+    let before = fs::read_to_string(&unit).unwrap();
+    assert!(
+        before.contains(&format!("CLAUDE_CONFIG_DIR={moved}")),
+        "{before}"
+    );
+    fs::remove_dir_all(rig.unit_dir()).unwrap();
+    sync(&rig);
+    assert_eq!(fs::read_to_string(&unit).unwrap(), before);
+}
+
 #[test]
 fn with_nothing_wrong_nothing_is_written() {
     let rig = set_up();
