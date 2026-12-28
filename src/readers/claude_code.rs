@@ -309,7 +309,7 @@ impl<'a> Scan<'a> {
             cursors: HashMap::new(),
             unsupported: Vec::new(),
             reread: HashSet::new(),
-            untested: None,
+            untested: state.untested_version.clone(),
         }
     }
 
@@ -354,6 +354,10 @@ impl<'a> Scan<'a> {
         let Some(result) = file.result.filter(|_| file.fed > 0) else {
             return;
         };
+        // What was read now says which version is in use; with nothing new, the last answer stays.
+        if self.reread.is_empty() {
+            self.untested = None;
+        }
         self.reread.insert(key.clone());
         self.untested = result.untested_version.clone().or(self.untested.take());
         let unreadable = result.format == Format::UnsupportedFormat

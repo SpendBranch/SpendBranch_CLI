@@ -60,11 +60,12 @@ pub fn claude_transcripts(dir: &Path) -> Vec<(PathBuf, AgentRole)> {
 
 pub struct Rollout {
     pub path: PathBuf,
-    /// Compressed with zstd by `codex archive`.
+    /// Compressed with zstd: read once, in full.
     pub archived: bool,
 }
 
-/// `<root>/sessions/**/rollout-*.jsonl` up to 4 levels, and `<root>/archived_sessions/rollout-*.jsonl.zst`.
+/// `<root>/sessions/**/rollout-*.jsonl` up to 4 levels, and `<root>/archived_sessions/rollout-*.jsonl`,
+/// compressed (`.zst`) or not.
 /// Nothing else under the Codex folder is ever opened.
 pub fn codex_rollouts(root: &Path) -> Vec<Rollout> {
     fn named(path: &Path, suffix: &str) -> bool {
@@ -76,6 +77,12 @@ pub fn codex_rollouts(root: &Path) -> Vec<Rollout> {
     walk(
         &root.join("sessions"),
         4,
+        &|path| named(path, ".jsonl"),
+        &mut plain,
+    );
+    walk(
+        &root.join("archived_sessions"),
+        0,
         &|path| named(path, ".jsonl"),
         &mut plain,
     );

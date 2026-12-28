@@ -283,6 +283,45 @@ fn codex_archive_moves_and_compresses_a_file_without_resending_anything() {
 }
 
 #[test]
+fn an_archive_that_was_only_moved_is_read_like_the_others() {
+    let mut rig = Rig::new();
+    let file = rig.session("2026/06/01/rollout-a.jsonl");
+    write(&file, &rollout(THREAD, 2, 2));
+    assert_eq!(ids(&rig.collect()).len(), 2);
+    fs::remove_file(&file).unwrap();
+    write(&rig.archived("rollout-a.jsonl"), &rollout(THREAD, 3, 3));
+    write(&rig.archived("rollout-b.jsonl"), &rollout("thread_b", 1, 1));
+    let mut sent = ids(&rig.collect());
+    sent.sort();
+    assert_eq!(
+        sent,
+        ["resp_thread_b_0".to_owned(), format!("resp_{THREAD}_2")]
+    );
+    assert!(rig.collect().observations.is_empty());
+}
+
+#[test]
+fn the_last_use_of_the_agent_is_the_last_answer_read() {
+    let mut rig = Rig::new();
+    assert_eq!(rig.store.last_used(Source::Codex).unwrap(), None);
+    write(&rig.session("rollout-a.jsonl"), &rollout(THREAD, 2, 2));
+    let last = rig.collect().observations.last().unwrap().occurred_at;
+    assert_eq!(rig.store.last_used(Source::Codex).unwrap(), Some(last));
+}
+
+#[test]
+fn an_untested_version_is_forgotten_once_a_tested_one_is_in_use() {
+    let mut rig = Rig::new();
+    write(
+        &rig.session("rollout-a.jsonl"),
+        &rollout(THREAD, 1, 1).replace("0.160.0", "0.200.0"),
+    );
+    assert_eq!(rig.collect().untested_version.as_deref(), Some("0.200.0"));
+    write(&rig.session("rollout-b.jsonl"), &rollout("thread_b", 1, 1));
+    assert_eq!(rig.collect().untested_version, None);
+}
+
+#[test]
 fn an_archive_nobody_read_before_is_read_in_full_once() {
     let mut rig = Rig::new();
     fs::create_dir_all(rig.archived("x").parent().unwrap()).unwrap();

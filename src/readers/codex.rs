@@ -1,4 +1,4 @@
-//! Reads Codex rollouts (`sessions/**/rollout-*.jsonl` and `archived_sessions/*.zst`).
+//! Reads Codex rollouts (`sessions/**/rollout-*.jsonl` and `archived_sessions/rollout-*.jsonl[.zst]`).
 //!
 //! The cursor is per thread (so `codex archive`, which moves and compresses a file, does
 //! not resend anything) and per `.jsonl` file (an offset plus what the thread's first lines
@@ -16,6 +16,7 @@ use crate::sources::{
     Format,
     codex::{Parser, ReadOptions, ReadResult, Resume},
     coverage::{failure_now, too_many_unsupported},
+    key_hash,
     outcome::{ReadOutcome, ReaderState},
 };
 use ruzstd::decoding::{
@@ -311,6 +312,8 @@ struct Scan<'a> {
     cursors: HashMap<String, String>,
     unsupported: Vec<String>,
     untested: Option<String>,
+    /// Something new was read in this pass.
+    read_any: bool,
 }
 
 impl<'a> Scan<'a> {
@@ -338,6 +341,7 @@ impl<'a> Scan<'a> {
             cursors: HashMap::new(),
             unsupported: Vec::new(),
             untested: state.untested_version.clone(),
+            read_any: false,
         }
     }
 
@@ -446,6 +450,10 @@ impl<'a> Scan<'a> {
             return;
         }
         self.cursors.insert(key, cursor_json(&cursor));
+        // What was read now says which version is in use; with nothing new, the last answer stays.
+        if !std::mem::replace(&mut self.read_any, true) {
+            self.untested = None;
+        }
         self.untested = result.untested_version.clone().or(self.untested.take());
         // The repository and the branch are of the folder the session began in: when that one
         // is left out, now or while they wait to be sent, they stay here even if a later turn
@@ -457,6 +465,10 @@ impl<'a> Scan<'a> {
                 .state
                 .collects(folder.as_deref(), observation.occurred_at)
             {
+                // Only says when the agent was last used: what the cursor sends again, the server
+                // recognises.
+                let key = key_hash(observation.external_event_id.as_str());
+                self.out.seen.push((key, observation.occurred_at));
                 if let Some(begun_in) = &begun_in {
                     if !self.state.collects(Some(begun_in), observation.occurred_at) {
                         (observation.repository, observation.branch) = (None, None);

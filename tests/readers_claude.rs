@@ -890,6 +890,24 @@ fn the_state_roundtrips_and_old_event_keys_are_forgotten_after_45_days() {
 }
 
 #[test]
+fn an_untested_version_stays_until_a_tested_one_is_in_use() {
+    let mut rig = Rig::new();
+    let old = line("s1", "r1", "2026-06-01T10:00:00Z", 5).replace("2.1.300", "9.9.9");
+    write(&rig.path("p/s1.jsonl"), &[old]);
+    assert_eq!(rig.collect().untested_version.as_deref(), Some("9.9.9"));
+    assert_eq!(
+        rig.collect().untested_version.as_deref(),
+        Some("9.9.9"),
+        "carried over a read that found nothing new"
+    );
+    write(
+        &rig.path("p/s2.jsonl"),
+        &[line("s2", "r2", "2026-06-01T10:01:00Z", 5)],
+    );
+    assert_eq!(rig.collect().untested_version, None);
+}
+
+#[test]
 fn enabling_a_source_is_remembered() {
     let rig = Rig::new();
     assert!(!rig.store.source_enabled(Source::Codex).unwrap());
@@ -1241,6 +1259,7 @@ fn worktree(root: &Path) -> Option<(PathBuf, impl Fn(&[&str]) + use<>)> {
 #[test]
 fn a_worktree_removed_before_the_next_read_keeps_its_repository() {
     let mut rig = Rig::new();
+    rig.store.meta_set("device_id", "dev-1").unwrap();
     let Some((tree, git)) = worktree(rig.root.path()) else {
         return; // no git on this machine
     };
