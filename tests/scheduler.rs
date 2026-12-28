@@ -217,6 +217,20 @@ fn a_tool_that_fails_is_reported_with_what_it_said() {
     rig.system.answer("systemctl --user enable", 1, "");
     let why = rig.install_schedule(Platform::Linux, &[]).unwrap_err();
     assert!(why.contains("systemctl"), "{why}");
+    assert!(
+        !rig.unit_dir().join("spendbranch-sync.timer").exists(),
+        "a timer that never started is not a schedule"
+    );
+}
+
+#[cfg(unix)] // The folder is a path of the pretend system.
+#[test]
+fn a_timer_already_there_stays_when_installing_again_fails() {
+    let rig = Rig::new();
+    rig.install_schedule(Platform::Linux, &[]).unwrap();
+    rig.system.answer("systemctl --user enable", 1, "");
+    rig.install_schedule(Platform::Linux, &[]).unwrap_err();
+    assert!(rig.unit_dir().join("spendbranch-sync.timer").exists());
 }
 
 #[test]

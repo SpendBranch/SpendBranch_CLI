@@ -189,18 +189,23 @@ pub fn reinstall(
 fn install_systemd(sys: &dyn System, env: Env, job: &Job) -> Result<Method> {
     let dir = systemd_dir(env)?;
     let timer = format!("{}.timer", text::SYSTEMD_UNIT);
+    let had_one = has_timer(env);
     write(
         &dir.join(format!("{}.service", text::SYSTEMD_UNIT)),
         text::systemd_service(job),
     )?;
     write(&dir.join(&timer), text::systemd_timer())?;
-    tool(sys, "systemctl", &["--user", "daemon-reload"], None)?;
-    tool(
-        sys,
-        "systemctl",
-        &["--user", "enable", "--now", &timer],
-        None,
-    )?;
+    let started = tool(sys, "systemctl", &["--user", "daemon-reload"], None).and_then(|_| {
+        let enable = ["--user", "enable", "--now", &timer];
+        tool(sys, "systemctl", &enable, None)
+    });
+    if let Err(why) = started {
+        // A timer that never started would be shown as an installed schedule.
+        if !had_one {
+            let _ = remove_systemd(sys, env);
+        }
+        return Err(why);
+    }
     Ok(Method::Systemd)
 }
 
