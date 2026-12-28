@@ -5,7 +5,7 @@
 use super::{Ctx, Result, account, hooks};
 use crate::cli::VERSION;
 use crate::contract::Source;
-use crate::env::moved_agents;
+use crate::env::{moved_agents, moves_an_agent};
 use crate::hooks::State;
 use crate::infra::{paths, scheduler, store::Store};
 use std::path::{Path, PathBuf};
@@ -50,15 +50,13 @@ fn agents_note(agents: &[scheduler::AgentFolder]) -> String {
     lines.join("\n")
 }
 
-/// The agents' folders for a schedule written again: the ones of this environment and, of the
-/// agents it says nothing about, the ones noted. A hook of one agent does not know the folder of
-/// another.
+/// The agents' folders for a schedule written again: the ones noted when `setup` wrote it. The
+/// environment of this run may be another profile's, and only `setup` changes them. It counts
+/// for a schedule from before the note.
 fn agents_again(ctx: &Ctx, store: &Store) -> Vec<scheduler::AgentFolder> {
-    let noted = store
-        .meta_get(SCHEDULE_AGENTS)
-        .ok()
-        .flatten()
-        .unwrap_or_default();
+    let Some(noted) = store.meta_get(SCHEDULE_AGENTS).ok().flatten() else {
+        return moved_agents(ctx.env);
+    };
     let noted = |var: &str| {
         let line = noted
             .lines()
@@ -66,9 +64,11 @@ fn agents_again(ctx: &Ctx, store: &Store) -> Vec<scheduler::AgentFolder> {
         line.map(str::to_owned)
     };
     moved_agents(&|var| {
-        (ctx.env)(var)
-            .filter(|v| !v.is_empty())
-            .or_else(|| noted(var))
+        if moves_an_agent(var) {
+            noted(var)
+        } else {
+            (ctx.env)(var)
+        }
     })
 }
 

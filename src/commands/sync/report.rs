@@ -72,6 +72,9 @@ fn warnings(tally: &Tally) -> Vec<String> {
 
 /// The reading step on a terminal: "Claude Code 120 new · Codex off".
 pub(super) fn read_step(tally: &Tally) -> (Mark, String) {
+    if tally.read.is_empty() && tally.rest.is_some() {
+        return (Mark::Ok, "the file that did not fit".into());
+    }
     if tally.read.is_empty() {
         return (Mark::Warn, "no agent is on".into());
     }
@@ -103,6 +106,7 @@ pub(super) fn read_step(tally: &Tally) -> (Mark, String) {
                     mark = Mark::Warn;
                     Some(format!("{name} not authorized"))
                 }
+                None if tally.rest.is_some() => None,
                 None if matches!(source, Source::Cursor | Source::Copilot) => None,
                 None => Some(format!("{name} off")),
             }

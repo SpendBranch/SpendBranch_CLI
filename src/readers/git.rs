@@ -26,7 +26,7 @@ pub struct RepoResolver {
 }
 
 /// A busy disk answers the second time, and a session sent without its repository stays without
-/// it. A disk that is gone would cost its time on every folder: only this many in a run.
+/// it. A disk that is gone would cost its time on every folder: only this many in each agent's reading.
 const SECOND_TRIES: u8 = 3;
 
 /// What asking git came to.
@@ -45,7 +45,7 @@ pub fn folder_hash(cwd: &str) -> u64 {
 
 impl RepoResolver {
     pub fn new(home: Option<PathBuf>) -> Self {
-        Self::with_program("git".into(), home, Duration::from_secs(2))
+        Self::with_program("git".into(), home, Duration::from_secs(2)).asking_again()
     }
 
     pub fn with_program(program: OsString, home: Option<PathBuf>, timeout: Duration) -> Self {
@@ -55,9 +55,16 @@ impl RepoResolver {
             timeout,
             cache: HashMap::new(),
             known: HashMap::new(),
-            second_tries: SECOND_TRIES,
+            second_tries: 0,
             found: Vec::new(),
         }
+    }
+
+    /// A folder git took too long on is asked again, a few times. Not for a hook, which the agent
+    /// waits for.
+    pub fn asking_again(mut self) -> Self {
+        self.second_tries = SECOND_TRIES;
+        self
     }
 
     /// With the repositories remembered of folders, for the ones that are gone by now (a git

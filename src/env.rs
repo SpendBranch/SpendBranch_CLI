@@ -21,6 +21,13 @@ fn agent_var(source: crate::contract::Source) -> (&'static str, &'static str) {
     }
 }
 
+/// Whether the variable is one that moves an agent's folder.
+pub fn moves_an_agent(var: &str) -> bool {
+    crate::contract::Source::ALL
+        .into_iter()
+        .any(|source| agent_var(source).0 == var)
+}
+
 /// The agents' folders that are not the usual ones, as the variables that say so. Only full
 /// paths: a relative one means another folder to whoever starts somewhere else.
 pub fn moved_agents(env: Env) -> Vec<(&'static str, String)> {

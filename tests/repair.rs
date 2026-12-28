@@ -72,9 +72,17 @@ fn the_schedule_put_back_keeps_the_agent_folder_that_only_the_terminal_of_setup_
         before.contains(&format!("CLAUDE_CONFIG_DIR={moved}")),
         "{before}"
     );
-    fs::remove_dir_all(rig.unit_dir()).unwrap();
-    sync(&rig);
-    assert_eq!(fs::read_to_string(&unit).unwrap(), before);
+    // Neither a run that does not know the folder nor one of another profile changes it.
+    let other = rig.dir.path().join("other");
+    let other = other.to_str().unwrap();
+    for env in [
+        vec![],
+        vec![("CLAUDE_CONFIG_DIR", other), ("CODEX_HOME", other)],
+    ] {
+        fs::remove_dir_all(rig.unit_dir()).unwrap();
+        assert_eq!(rig.run_with(&["sync"], "", false, &env).code, 0);
+        assert_eq!(fs::read_to_string(&unit).unwrap(), before);
+    }
 }
 
 #[test]

@@ -29,6 +29,9 @@ pub(super) fn collect(
             continue;
         }
         any_on = true;
+        if tally.rest.as_ref().is_some_and(|r| !r.contains(&source)) {
+            continue;
+        }
         if authorized.is_some_and(|a| a.outdated(source)) {
             let agent = render::agent_name(source);
             writeln!(ctx.out, "{}", m::different_fields(agent))?;
@@ -92,7 +95,7 @@ pub(super) fn collect(
     }
     wipe(ctx.out, &mut shown)?;
     if let Some(import) = tally.import.clone() {
-        return imported(ctx, store, authorized, &import, at);
+        return imported(ctx, store, tally, authorized, &import, at);
     }
     if !any_on {
         writeln!(ctx.out, "{}", m::NO_SOURCE_ON)?;
@@ -105,6 +108,7 @@ pub(super) fn collect(
 fn imported(
     ctx: &mut Ctx,
     store: &mut Store,
+    tally: &mut Tally,
     authorized: Option<&Answer>,
     import: &Import,
     at: Iso,
@@ -141,11 +145,14 @@ fn imported(
             let n = outcome.observations.len() as u64;
             writeln!(ctx.out, "{}", m::imported(&shown, n))?;
         }
-        Commit::Full => writeln!(
-            ctx.out,
-            "{}: the local buffer is full; nothing was imported.",
-            render::agent_name(source)
-        )?,
+        Commit::Full => {
+            tally.import_full = true;
+            writeln!(
+                ctx.out,
+                "{}: the local buffer is full; nothing was imported.",
+                render::agent_name(source)
+            )?;
+        }
     }
     Ok(())
 }

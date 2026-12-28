@@ -409,7 +409,10 @@ fn upload_lines(st: Style, local: &Local, now: Iso, warnings: &mut Vec<String>) 
     if let Some(v) = local.last_sent.as_deref().and_then(Iso::parse) {
         out.push(row("Last sent", &v.to_string()));
     }
-    if let Some(v) = local.next_attempt.as_deref().and_then(Iso::parse) {
+    let next = local.next_attempt.as_deref().and_then(Iso::parse);
+    // A wait that is over, or with nothing left to send, says nothing about the next upload.
+    let pending = local.items + local.coverage > 0;
+    if let Some(v) = next.filter(|v| pending && v.millis() > now.millis()) {
         out.push(row("Next attempt", &ahead(v, now)));
         if let Some(code) = &local.next_why {
             warnings.push(m::last_try_failed(&m::failure_message(code)));

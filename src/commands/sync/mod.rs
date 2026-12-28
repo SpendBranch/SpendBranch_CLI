@@ -31,6 +31,10 @@ pub(super) struct Tally {
     pub(super) batches: u64,
     /// The file of `--path`, read after the agents' folders.
     pub(super) import: Option<Import>,
+    /// That file did not fit in the buffer.
+    pub(super) import_full: bool,
+    /// Only these agents are read: the ones that did not fit the first time. `None` is all.
+    pub(super) rest: Option<Vec<Source>>,
 }
 
 /// One transcript kept outside the agent's folder (`sync --path`), and whose it is.
@@ -85,13 +89,23 @@ impl Tally {
     /// Whether something was left unread for want of room and something was sent since. The
     /// reading starts over, and the numbers of the upload go on.
     pub(super) fn again(&mut self) -> bool {
-        let left = self.sent_any && self.read.iter().any(|(_, read)| *read == Read::Full);
-        if left {
-            self.read.clear();
-            self.unread.clear();
+        let rest: Vec<Source> = self
+            .read
+            .iter()
+            .filter(|(_, read)| *read == Read::Full)
+            .map(|(source, _)| *source)
+            .collect();
+        if !self.sent_any || (rest.is_empty() && !self.import_full) {
+            return false;
+        }
+        self.read.clear();
+        self.unread.clear();
+        if !self.import_full {
             self.import = None;
         }
-        left
+        self.import_full = false;
+        self.rest = Some(rest);
+        true
     }
 
     pub(super) fn add(&mut self, code: &str, n: u64) {
@@ -131,6 +145,9 @@ fn start(ctx: &mut Ctx) -> Result<std::result::Result<Opened, i32>> {
     let attempt = now().to_string();
     account.store.sync_set("lastSyncAttemptAt", &attempt)?;
     let _ = hook_log::write_attempt(&dir, &attempt);
+    if ctx.interactive {
+        end_own_wait(&account.store)?;
+    }
     let connection = match account::load(&account)? {
         Loaded::NotConnected => return say(ctx, m::NOT_CONNECTED, 1).map(Err),
         Loaded::Broken(text) => return say(ctx, &text, 1).map(Err),
@@ -278,6 +295,12 @@ fn steps(ctx: &mut Ctx, opened: &mut Opened, tally: &mut Tally) -> Result<i32> {
         return Ok(code.unwrap_or(0));
     }
     writeln!(ctx.out)?;
+    // On a terminal each upload has its own line: the first one's numbers were told there.
+    *tally = Tally {
+        import: tally.import.take(),
+        rest: tally.rest.take(),
+        ..Tally::default()
+    };
     Ok(steps_once(ctx, opened, tally)?.unwrap_or(0))
 }
 
@@ -314,4 +337,4 @@ pub(in crate::commands) use authorization::{
 use collect::collect;
 use report::{not_read, read_step, summary, upload_step};
 pub(in crate::commands) use send::NEXT_WHY;
-use send::{preview, upload};
+use send::{end_own_wait, preview, upload};

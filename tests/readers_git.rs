@@ -125,7 +125,8 @@ fn a_git_that_was_slow_once_is_asked_again_a_few_times_in_a_run() {
     );
     fs::write(&fake, script).unwrap();
     fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-    let mut r = RepoResolver::with_program(fake.into(), None, Duration::from_millis(400));
+    let mut r =
+        RepoResolver::with_program(fake.into(), None, Duration::from_millis(400)).asking_again();
     let answers: Vec<_> = (0..4)
         .map(|n| {
             let dir = tmp.path().join(format!("p{n}"));

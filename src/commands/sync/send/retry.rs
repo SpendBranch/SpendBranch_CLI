@@ -11,8 +11,8 @@ use std::time::Duration;
 
 /// The code of the failure that `nextAttemptAt` waits for: `status` says it.
 pub(in crate::commands) const NEXT_WHY: &str = "nextAttemptWhy";
-/// The wait is this program's own backoff: the server did not ask for it.
-pub(super) const NEXT_OURS: &str = "nextAttemptOurs";
+/// Until when the server asked for a pause: the rest of the wait is this program's own backoff.
+pub(super) const NEXT_ASKED: &str = "nextAttemptAsked";
 
 /// A call to the server, tried again while the trouble looks passing. `Err(Final)` is what is
 /// left when it is not.
@@ -91,10 +91,12 @@ fn put_off(ctx: &mut Ctx, store: &Store, f: &ApiFailure, wait: Duration) -> Resu
     if crate::api::is_plain_code(&f.code) {
         store.sync_set(NEXT_WHY, &f.code)?;
     }
-    if f.retry_after_secs.is_some() {
-        store.sync_delete(&[NEXT_OURS])?;
-    } else {
-        store.sync_set(NEXT_OURS, "1")?;
+    match f.retry_after_secs.and_then(|s| i64::try_from(s).ok()) {
+        Some(secs) => {
+            let asked = Iso::from_millis(ms().saturating_add(secs.saturating_mul(1_000)));
+            store.sync_set(NEXT_ASKED, &asked.unwrap_or(next).min(next).to_string())?;
+        }
+        None => store.sync_delete(&[NEXT_ASKED])?,
     }
     let (waiting, _) = store.pending_counts()?;
     let why = m::failure_text(f, ms());
@@ -134,21 +136,32 @@ pub(in super::super) fn waiting_until(store: &Store) -> Result<Option<Iso>> {
         return Ok(None);
     };
     if next.millis() - now > rules::MAX_DEFER_MS {
-        store.sync_delete(&["nextAttemptAt", NEXT_WHY, NEXT_OURS])?;
+        store.sync_delete(&["nextAttemptAt", NEXT_WHY, NEXT_ASKED])?;
         return Ok(None);
     }
     Ok(Some(next))
 }
 
-/// `true`, after saying so, while the run waits for the next try. A person at a terminal does not
-/// wait out this program's own backoff, only a pause the server asked for.
+/// A person at a terminal does not wait out this program's own backoff: only what is left of a
+/// pause the server asked for stays.
+pub(in super::super) fn end_own_wait(store: &Store) -> Result<()> {
+    if waiting_until(store)?.is_none() {
+        return Ok(());
+    }
+    let now = ms();
+    let asked = store.sync_get(NEXT_ASKED)?.and_then(|t| Iso::parse(&t));
+    match asked.filter(|t| t.millis() > now) {
+        Some(asked) => store.sync_set("nextAttemptAt", &asked.to_string())?,
+        None => store.sync_delete(&["nextAttemptAt", NEXT_WHY, NEXT_ASKED])?,
+    }
+    Ok(())
+}
+
+/// `true`, after saying so, while the run waits for the next try.
 pub(super) fn deferred(ctx: &mut Ctx, store: &Store) -> Result<bool> {
     let Some(next) = waiting_until(store)? else {
         return Ok(false);
     };
-    if ctx.interactive && store.sync_get(NEXT_OURS)?.is_some() {
-        return Ok(false);
-    }
     let (waiting, _) = store.pending_counts()?;
     let why = store
         .sync_get(NEXT_WHY)?

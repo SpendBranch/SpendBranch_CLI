@@ -147,6 +147,53 @@ fn the_wait_says_why_and_a_person_at_a_terminal_does_not_wait_out_our_own_backof
 }
 
 #[test]
+fn a_person_who_tries_again_reads_why_it_failed_again() {
+    let rig = Rig::ready();
+    rig.buffer(now_ms(), events(2));
+    let failing = |times: usize, asked: Option<u64>| {
+        rig.server.configure(|s| {
+            s.ingest.fail_next = (0..times)
+                .map(|_| (503, "UNAVAILABLE".into(), asked))
+                .collect();
+        });
+    };
+    let store = rig.store();
+    let wait = |asked: Option<i64>| {
+        let at = |ms: i64| Iso::from_millis(now_ms() + ms).unwrap().to_string();
+        store.sync_set("nextAttemptAt", &at(3_600_000)).unwrap();
+        store.sync_set("nextAttemptWhy", "UNAVAILABLE").unwrap();
+        match asked {
+            Some(ms) => store.sync_set("nextAttemptAsked", &at(ms)).unwrap(),
+            None => store.sync_delete(&["nextAttemptAsked"]).unwrap(),
+        }
+    };
+
+    // The wait of before does not end the new run in silence.
+    wait(None);
+    failing(9, None);
+    let out = rig.run_with(&["sync"], "", true, &[]);
+    assert_ne!(
+        out.text.matches("for the next upload.").count(),
+        0,
+        "{}",
+        out.text
+    );
+
+    // Of an hour of wait, only what the server asked for is kept.
+    failing(0, None);
+    wait(Some(600_000));
+    let out = rig.run_with(&["sync"], "", true, &[]);
+    assert!(out.text.contains("next try in 10 min."), "{}", out.text);
+    wait(Some(-1));
+    let out = rig.run_with(&["sync"], "", true, &[]);
+    assert_eq!((out.code, rig.buffered()), (0, 0), "{}", out.text);
+
+    // With nothing left to send, a wait says nothing.
+    wait(None);
+    assert!(!rig.run(&["status"]).text.contains("did not go through"));
+}
+
+#[test]
 fn any_answer_from_the_server_forgets_the_old_trouble() {
     // Failures from an outage long gone: the status answering is proof the server is back,
     // so one stumble on the upload waits a second, not fifteen minutes.

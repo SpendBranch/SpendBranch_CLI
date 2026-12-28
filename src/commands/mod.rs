@@ -333,9 +333,11 @@ fn ask_yes_no(ctx: &mut Ctx, text: &str, enter_is_no: bool) -> Result<bool> {
     Ok(false)
 }
 
-/// Whether git starts at all. Any answer but "there is no such program" counts as being there.
+/// Whether git runs. A Mac without the developer tools has a `git` that only ends with an error.
 pub(super) fn has_git(ctx: &Ctx) -> bool {
-    !matches!(ctx.system.run("git", &["--version"], None), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    ctx.system
+        .run("git", &["--version"], None)
+        .is_ok_and(|ran| ran.code == 0)
 }
 
 pub(super) fn say(ctx: &mut Ctx, text: &str, code: i32) -> Result<i32> {
