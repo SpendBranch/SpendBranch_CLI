@@ -160,6 +160,8 @@ impl RepoResolver {
         let mut command = self.build_command(cwd);
         let mut child = command.spawn().ok()?;
         let deadline = Instant::now() + self.timeout;
+        // Git answers in a few milliseconds: short looks first, longer ones when it is slow.
+        let mut pause = Duration::from_millis(1);
         let status = loop {
             match child.try_wait().ok()? {
                 Some(status) => break status,
@@ -168,7 +170,10 @@ impl RepoResolver {
                     let _ = child.wait();
                     return None;
                 }
-                None => thread::sleep(Duration::from_millis(10)),
+                None => {
+                    thread::sleep(pause);
+                    pause = (pause * 2).min(Duration::from_millis(10));
+                }
             }
         };
         let mut out = String::new();
