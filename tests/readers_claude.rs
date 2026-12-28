@@ -403,6 +403,41 @@ fn a_file_that_fails_to_open_goes_on_from_where_it_was() {
     assert_eq!(ids(&rig.collect()), ["r2"]);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_listed_is_one_gap_and_its_files_go_on_from_where_they_were() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut rig = Rig::new();
+    let file = rig.path("p/s1.jsonl");
+    write(&file, &[line("s1", "r1", "2026-06-01T10:00:00Z", 5)]);
+    write(
+        &rig.path("q/s2.jsonl"),
+        &[line("s2", "r3", "2026-06-01T10:00:00Z", 5)],
+    );
+    rig.collect();
+    let before = rig.store.reader_state(Source::ClaudeCode).unwrap().cursors;
+    append(&file, &[line("s1", "r2", "2026-06-01T10:01:00Z", 5)]);
+    let folder = rig.path("p");
+    let open_to = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    open_to(0o000);
+    if fs::read_dir(&folder).is_ok() {
+        return; // running as root: permissions do not apply
+    }
+    let first = gaps(&rig.collect());
+    let again = gaps(&rig.collect());
+    let state = rig.store.reader_state(Source::ClaudeCode).unwrap();
+    let (kept, told) = (state.cursors.clone(), state.unsupported_files.clone());
+    drop(state);
+    open_to(0o700);
+    assert_eq!(first, [GapReason::AdapterError]);
+    assert!(again.is_empty(), "told once");
+    assert_eq!(kept, before);
+    assert_eq!(told.len(), 1, "status counts it");
+    assert_eq!(ids(&rig.collect()), ["r2"]);
+    let state = rig.store.reader_state(Source::ClaudeCode).unwrap();
+    assert!(state.unsupported_files.is_empty());
+}
+
 #[test]
 fn a_forked_session_does_not_send_the_copied_history_twice() {
     let mut rig = Rig::new();

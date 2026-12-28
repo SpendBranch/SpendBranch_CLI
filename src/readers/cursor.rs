@@ -2,7 +2,7 @@
 //! and `cursor-agent` JSONL transcripts.
 use super::{
     OffsetCursor,
-    discover::{is_jsonl, walk},
+    discover::{Walked, is_jsonl, walk},
     gather::Gather,
     is_real_dir, is_real_file,
     lines::MAX_LINE,
@@ -98,16 +98,17 @@ pub fn read(
     if let Some(db) = &cfg.state_db {
         read_db(&mut found, db, load);
     }
-    let mut files = Vec::new();
+    let mut listed = Walked::default();
     for folder in ["projects", "chats"].map(|name| cfg.root.join(name)) {
         if is_real_dir(&folder) {
-            walk(&folder, 4, &is_jsonl, &mut files);
+            walk(&folder, 4, &is_jsonl, &mut listed);
         }
     }
-    files.sort();
-    for path in files {
+    listed.files.sort();
+    for path in listed.files {
         read_transcript(&mut found, &path);
     }
+    found.unlisted(&listed.unlisted);
     found.finish()
 }
 

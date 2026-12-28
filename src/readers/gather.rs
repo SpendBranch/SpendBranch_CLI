@@ -1,6 +1,6 @@
 //! What the readers of Cursor and Copilot share: the saved position of each file, the gap a
 //! file leaves when it cannot be read, and which of the events found are taken.
-use super::{Folders, cursor_json, git::RepoResolver, settle};
+use super::{Folders, cursor_json, discover::hold, git::RepoResolver, settle};
 use crate::contract::{GapReason, Iso, Repository, Source, UsageObservation};
 use crate::sources::{
     coverage::failure_now,
@@ -69,6 +69,19 @@ impl<'a> Gather<'a> {
             self.gap(folder_path, reason);
         }
         self.out.unsupported_files.push(key.to_owned());
+    }
+
+    /// Folders that are there and could not be listed.
+    pub fn unlisted(&mut self, folders: &[PathBuf]) {
+        let mut unsupported = std::mem::take(&mut self.out.unsupported_files);
+        hold(
+            folders,
+            self.state,
+            &mut self.out,
+            &mut self.cursors,
+            &mut unsupported,
+        );
+        self.out.unsupported_files = unsupported;
     }
 
     pub fn gap(&mut self, folder_path: Option<&str>, reason: GapReason) {

@@ -546,8 +546,16 @@ pub fn read_one(
 /// Everything new in the rollouts since `state`, ready for `Store::commit_read`.
 pub fn read(config: &Config, state: &ReaderState, now: Iso) -> ReadOutcome {
     let mut scan = Scan::new(config, state, now);
-    for rollout in discover::codex_rollouts(&config.root) {
+    let (rollouts, unlisted) = discover::codex_rollouts(&config.root);
+    for rollout in rollouts {
         scan.rollout(&rollout);
     }
+    discover::hold(
+        &unlisted,
+        state,
+        &mut scan.out,
+        &mut scan.cursors,
+        &mut scan.unsupported,
+    );
     scan.finish()
 }

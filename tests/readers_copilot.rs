@@ -646,3 +646,34 @@ fn a_chat_that_fails_to_open_goes_on_from_where_it_was() {
     let after = rig.store.reader_state(Source::Copilot).unwrap().cursors;
     assert_eq!(before, after);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_folder_of_chats_that_cannot_be_listed_is_one_gap_and_its_chats_keep_their_place() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut rig = Rig::new();
+    let chats = rig.ws_root().join("ws-1/chatSessions");
+    rig.write_chat(
+        &chats.join("chat-1.jsonl"),
+        &[json!({"kind": 0, "v": {"sessionId": "cop-1"}})],
+    );
+    rig.collect();
+    let before = rig.store.reader_state(Source::Copilot).unwrap().cursors;
+    assert_eq!(before.len(), 1);
+    for folder in [chats, rig.ws_root()] {
+        let open_to =
+            |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+        open_to(0o000);
+        if fs::read_dir(&folder).is_ok() {
+            return; // running as root: permissions do not apply
+        }
+        let first = gaps(&rig.collect());
+        let again = gaps(&rig.collect());
+        let after = rig.store.reader_state(Source::Copilot).unwrap().cursors;
+        open_to(0o700);
+        assert_eq!(first, [GapReason::AdapterError], "{}", folder.display());
+        assert!(again.is_empty(), "told once");
+        assert_eq!(before, after);
+        rig.collect();
+    }
+}

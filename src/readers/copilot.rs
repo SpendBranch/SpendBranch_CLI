@@ -1,7 +1,7 @@
 //! Reads GitHub Copilot local usage from VS Code `chatSessions/*.jsonl` (+ `workspace.json`).
 use super::{
     OffsetCursor,
-    discover::{is_jsonl, walk},
+    discover::{Walked, is_jsonl, list, walk},
     gather::Gather,
     is_real_dir, is_real_file, read_jsonl_incremental, uri_to_folder,
 };
@@ -67,12 +67,13 @@ struct CopilotCursor {
 }
 
 fn read_chat_dir(found: &mut Gather, chat_dir: &Path, folder_path: Option<&str>) {
-    let mut paths = Vec::new();
-    walk(chat_dir, 0, &is_jsonl, &mut paths);
-    paths.sort();
-    for path in paths {
+    let mut listed = Walked::default();
+    walk(chat_dir, 0, &is_jsonl, &mut listed);
+    listed.files.sort();
+    for path in listed.files {
         read_chat(found, &path, folder_path);
     }
+    found.unlisted(&listed.unlisted);
 }
 
 fn read_chat(found: &mut Gather, path: &Path, folder_path: Option<&str>) {
@@ -120,7 +121,9 @@ fn read_chat(found: &mut Gather, path: &Path, folder_path: Option<&str>) {
 pub fn read(cfg: &Config, state: &ReaderState, now: Iso) -> ReadOutcome {
     let mut found = Gather::new(Source::Copilot, cfg.home.clone(), state, now);
     for ws_root in cfg.chat_roots.iter().filter(|root| is_real_dir(root)) {
-        let Ok(entries) = fs::read_dir(ws_root) else {
+        let mut unlisted = Vec::new();
+        let Some(entries) = list(ws_root, &mut unlisted) else {
+            found.unlisted(&unlisted);
             continue;
         };
         let mut dirs: Vec<PathBuf> = entries

@@ -813,3 +813,29 @@ fn leaving_out_the_folder_a_session_began_in_takes_its_repository_from_what_wait
         assert_eq!(&o, same);
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_listed_is_one_gap_and_its_rollouts_keep_their_place() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut rig = Rig::new();
+    write(
+        &rig.session("2026/06/01/rollout-a.jsonl"),
+        &rollout(THREAD, 2, 2),
+    );
+    rig.collect();
+    let before = rig.store.reader_state(Source::Codex).unwrap().cursors;
+    let folder = rig.session("2026/06");
+    let open_to = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    open_to(0o000);
+    if fs::read_dir(&folder).is_ok() {
+        return; // running as root: permissions do not apply
+    }
+    let first = gaps(&rig.collect());
+    let again = gaps(&rig.collect());
+    let after = rig.store.reader_state(Source::Codex).unwrap().cursors;
+    open_to(0o700);
+    assert_eq!(first, [GapReason::AdapterError]);
+    assert!(again.is_empty(), "told once");
+    assert_eq!(before, after);
+}

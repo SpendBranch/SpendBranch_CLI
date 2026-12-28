@@ -479,11 +479,18 @@ impl<'a> Scan<'a> {
 
 /// Everything new in the transcripts since `state`, ready for `Store::commit_read`.
 pub fn read(config: &Config, state: &ReaderState, now: Iso) -> ReadOutcome {
-    let listed = discover::claude_transcripts(&config.projects_dir);
+    let (listed, unlisted) = discover::claude_transcripts(&config.projects_dir);
     let mut scan = Scan::new(config, state, now, &listed);
     for (path, role) in &listed {
         scan.transcript(path, *role);
     }
+    discover::hold(
+        &unlisted,
+        state,
+        &mut scan.out,
+        &mut scan.cursors,
+        &mut scan.unsupported,
+    );
     scan.finish()
 }
 
