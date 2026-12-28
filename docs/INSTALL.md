@@ -147,7 +147,11 @@ a window: keep the two together.
 ```powershell
 $dir = "$env:LOCALAPPDATA\Programs\spendbranch"
 Expand-Archive .\spendbranch-<version>-windows-x64.zip -DestinationPath $dir -Force
-[Environment]::SetEnvironmentVariable('Path', "$([Environment]::GetEnvironmentVariable('Path','User'));$dir", 'User')
+$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+$path = $key.GetValue('Path', '', 'DoNotExpandEnvironmentNames') # keeps %VARIABLES% as they are
+$key.SetValue('Path', "$path;$dir", 'ExpandString')
+$key.Close()
+[Environment]::SetEnvironmentVariable('SPENDBRANCH_INSTALLER', $null, 'User') # tells open programs to read it again
 ```
 
 Open a new terminal, run `spendbranch --version`, then `spendbranch setup`.
