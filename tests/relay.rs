@@ -850,6 +850,33 @@ fn the_program_discards_what_comes_from_a_paused_agent_and_says_so() {
 }
 
 #[test]
+fn the_program_discards_once_it_saw_that_the_company_ended_the_authorization() {
+    let rig = Rig::new();
+    authorize(&rig);
+    assert_eq!(rig.run(&["login"]).code, 0);
+    let (_, token) = agent_endpoint(&rig);
+    let port = free_port();
+    let mut child = start_program(&rig, port);
+    // Seen while the relay is already running.
+    rig.server.configure(|s| {
+        s.sources[0]["state"] = serde_json::json!("revoked");
+    });
+    rig.run(&["status"]);
+
+    let (status, body) = post_to(port, &token, &sample());
+    assert_eq!(status, 200, "the agent is not asked to send it again");
+    assert!(body.contains("rejectedLogRecords"), "{body}");
+    assert!(rig.server.state.lock().unwrap().otlp.received.is_empty());
+
+    // Authorized again, and seen.
+    authorize(&rig);
+    assert_eq!(rig.run(&["status"]).code, 0);
+    assert_eq!(post_to(port, &token, &sample()), (200, "{}".to_owned()));
+
+    stop_after(&mut child, "Discarded 1 batch so far:");
+}
+
+#[test]
 fn the_program_discards_while_the_last_authorization_it_saw_is_outdated() {
     let rig = Rig::new();
     authorize(&rig);

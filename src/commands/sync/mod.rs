@@ -330,10 +330,10 @@ mod collect;
 mod report;
 mod send;
 
-use authorization::{known, saved};
 pub(in crate::commands) use authorization::{
-    outdated_here, refresh_authorization, remember_authorization,
+    inactive_here, outdated_here, refresh_authorization, remember_authorization,
 };
+use authorization::{known, saved};
 use collect::collect;
 use report::{not_read, read_step, summary, upload_step};
 pub(in crate::commands) use send::NEXT_WHY;

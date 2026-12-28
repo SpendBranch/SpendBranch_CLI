@@ -147,6 +147,11 @@ pub(in crate::commands) fn outdated_here(store: &Store, source: Source) -> Resul
     Ok(saved(store, LAST_GRANTS)?.is_some_and(|a| a.outdated(source)))
 }
 
+/// Whether the last answer saved here has no active authorization for the source.
+pub(in crate::commands) fn inactive_here(store: &Store, source: Source) -> Result<bool> {
+    Ok(saved(store, LAST_GRANTS)?.is_some_and(|a| !a.active.contains_key(source.name())))
+}
+
 /// What is known of the authorization before anything is read.
 pub(super) struct Known {
     pub(super) answer: Option<Answer>,

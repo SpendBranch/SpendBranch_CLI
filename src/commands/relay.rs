@@ -5,7 +5,7 @@ use super::{
     account::{self, CHANGING_KEY, Connection, Loaded},
     otel::{PORT_KEY, TOKEN_KEY},
     say,
-    sync::outdated_here,
+    sync::{inactive_here, outdated_here},
 };
 use crate::cli::{VERSION, messages as m, render};
 use crate::contract::Source;
@@ -193,6 +193,10 @@ fn why_kept(store: &Store) -> Result<Option<String>> {
     if outdated_here(store, Source::ClaudeCode)? {
         let agent = render::agent_name(Source::ClaudeCode);
         return Ok(Some(m::different_fields(agent)));
+    }
+    if inactive_here(store, Source::ClaudeCode)? {
+        let agent = render::agent_name(Source::ClaudeCode);
+        return Ok(Some(m::not_authorized(agent)));
     }
     // OpenTelemetry carries no folder: with a filter, nothing of it can be told apart.
     let filtered = store.folder_filter()?.current().is_some_and(Rule::filters);
