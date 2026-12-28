@@ -27,6 +27,13 @@ pub(super) fn write(conn: &Connection, found: &[(u64, Option<String>)], at: Iso)
     Ok(())
 }
 
+/// Whether this computer is still connected to an account.
+pub(super) fn connected(conn: &Connection) -> Result<bool> {
+    Ok(conn
+        .prepare_cached("SELECT 1 FROM meta WHERE key = 'device_id'")?
+        .exists([])?)
+}
+
 /// Only a hash says whose folder each one is, so they cannot be told apart: all are forgotten,
 /// and learned again. The accounts of the sessions made in them go too.
 pub(super) fn forget_all(conn: &Connection) -> Result<()> {
@@ -56,10 +63,10 @@ impl Store {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let connected = tx
-            .prepare("SELECT 1 FROM meta WHERE key = 'device_id'")?
-            .exists([])?;
-        if connected && !paused(&tx, source.name())? && filter::version(&tx)? == filter_version {
+        if connected(&tx)?
+            && !paused(&tx, source.name())?
+            && filter::version(&tx)? == filter_version
+        {
             write(&tx, found, at)?;
             tx.commit()?;
         }

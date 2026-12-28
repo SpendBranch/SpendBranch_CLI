@@ -148,7 +148,12 @@ fn two_holders_cannot_share_the_lock_and_release_frees_it() {
     let first = lock::try_acquire(dir.path()).unwrap().expect("free lock");
     assert!(lock::try_acquire(dir.path()).unwrap().is_none());
     drop(first);
-    assert!(lock::try_acquire(dir.path()).unwrap().is_some());
+    // A program another test is starting holds a copy of the file until it begins to run.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while lock::try_acquire(dir.path()).unwrap().is_none() {
+        assert!(Instant::now() < deadline, "released, and still taken");
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Not a real test: it is the "other process" of the test below, and does nothing otherwise.
@@ -822,6 +827,27 @@ fn windows_gets_the_address_to_open_in_quotes_and_nothing_that_could_leave_them(
         "calc.exe",
     ] {
         assert_eq!(browser::quoted(url), None, "{url:?}");
+    }
+}
+
+#[test]
+fn a_read_that_ends_after_the_logout_does_not_bring_the_repositories_back() {
+    use spendbranch::contract::{Iso, Source};
+    use spendbranch::infra::store::SpoolLimits;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let at = Iso::parse("2026-12-01T10:00:00Z").unwrap();
+    let mut outcome = spendbranch::sources::outcome::ReadOutcome::empty(Source::Codex, at);
+    outcome.repositories = vec![(7, Some("acme/portal".to_owned()))];
+    for (connected, kept) in [(true, 1), (false, 0)] {
+        if connected {
+            store.meta_set("device_id", "dev-1").unwrap();
+        } else {
+            store.meta_delete("device_id").unwrap();
+            store.forget_repositories().unwrap();
+        }
+        store.commit_read(&outcome, SpoolLimits::default()).unwrap();
+        assert_eq!(store.repositories().unwrap().len(), kept, "{connected}");
     }
 }
 

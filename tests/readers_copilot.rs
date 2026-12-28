@@ -406,6 +406,7 @@ fn a_chat_has_the_repository_of_its_folder_whatever_the_name() {
 #[test]
 fn a_folder_removed_after_a_read_keeps_its_repository() {
     let mut rig = Rig::new();
+    rig.store.meta_set("device_id", "dev-1").unwrap();
     let Some(folder) = repository(&rig, "tree") else {
         return;
     };

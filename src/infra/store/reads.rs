@@ -150,7 +150,10 @@ impl Store {
         write_seen(&tx, name, outcome)?;
         write_cursors(&tx, name, outcome)?;
         write_unsupported(&tx, name, outcome)?;
-        repositories::write(&tx, &outcome.repositories, outcome.read_at)?;
+        // A `logout` during the read forgot the repositories: they are not to come back.
+        if repositories::connected(&tx)? {
+            repositories::write(&tx, &outcome.repositories, outcome.read_at)?;
+        }
         tx.execute(
             "INSERT INTO source(name, last_read_at, untested_version) VALUES(?1, ?2, ?3)
              ON CONFLICT(name) DO UPDATE SET last_read_at = excluded.last_read_at,
