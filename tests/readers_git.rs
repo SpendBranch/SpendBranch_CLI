@@ -220,7 +220,7 @@ fn many_folders_are_asked_about_at_the_same_time_and_each_keeps_its_answer() {
     fs::write(
         &git,
         format!(
-            "#!/bin/sh\nname=$(basename \"$2\")\n: > '{dir}'/$name\n\
+            "#!/bin/sh\n[ $1 = --exec-path ] && exit 1\nname=$(basename \"$2\")\n: > '{dir}'/$name\n\
              while [ $(ls '{dir}' | wc -l) -lt 2 ]; do sleep 0.01; done\n\
              [ $name = p3 ] && exit 2\necho https://github.com/acme/$name.git\n",
             dir = asked.display()
@@ -251,6 +251,51 @@ fn many_folders_are_asked_about_at_the_same_time_and_each_keeps_its_answer() {
         found, in_order,
         "each folder once, in the order they were met"
     );
+}
+
+/// The `git` of the PATH may only start the real one (Git for Windows, macOS): two programs for
+/// each folder. With many folders, the real one is asked directly.
+#[cfg(unix)]
+#[test]
+fn many_folders_are_asked_about_without_the_launcher_of_git() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let script = |path: &Path, text: String| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let folders: Vec<String> = (0..20)
+        .map(|n| {
+            let dir = tmp.path().join(format!("work/p{n}"));
+            fs::create_dir_all(&dir).unwrap();
+            dir.to_string_lossy().into_owned()
+        })
+        .collect();
+    // The real one says the same about itself, or it is not the one behind the launcher.
+    for (kind, says, by_launcher) in [("same", "same", 1), ("other", "elsewhere", 21)] {
+        let home = tmp.path().join(kind);
+        let (launcher, asked) = (home.join("cmd/git"), home.join("asked"));
+        let core = |name: &str| tmp.path().join(name).join("libexec/git-core");
+        let text = |name: &str, says: PathBuf| {
+            format!(
+                "#!/bin/sh\necho {name} >> '{}'\n[ $1 = --exec-path ] && echo '{}' && exit\n\
+                 echo https://github.com/acme/$(basename \"$2\").git\n",
+                asked.display(),
+                says.display()
+            )
+        };
+        script(&launcher, text("launcher", core(kind)));
+        script(&home.join("bin/git"), text("real", core(says)));
+        let mut r = RepoResolver::with_program(launcher.into(), None, Duration::from_secs(5));
+        r.resolve_all(folders.iter().map(String::as_str));
+        for (n, folder) in folders.iter().enumerate() {
+            assert_eq!(r.resolve(folder), Some(format!("github.com/acme/p{n}")));
+        }
+        let asked = fs::read_to_string(asked).unwrap();
+        let launched = asked.lines().filter(|l| *l == "launcher").count();
+        assert_eq!(launched, by_launcher, "{kind}");
+    }
 }
 
 #[cfg(unix)]

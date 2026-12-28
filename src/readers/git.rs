@@ -7,7 +7,7 @@ use crate::sources::outcome::ReadOutcome;
 use crate::sources::repository::{SshRemote, repository_key_of};
 use std::{
     collections::{HashMap, HashSet},
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     io::Read,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -120,6 +120,11 @@ impl RepoResolver {
             .copied()
             .filter(|cwd| self.is_project_folder(cwd))
             .collect();
+        if asked.len() > AT_ONCE
+            && let Some(real) = self.behind_launcher()
+        {
+            self.program = real;
+        }
         let next = AtomicUsize::new(0);
         let this = &*self;
         let origins: HashMap<String, Result<String, NoAnswer>> = thread::scope(|scope| {
@@ -144,6 +149,27 @@ impl RepoResolver {
         for cwd in folders {
             self.resolve(cwd);
         }
+    }
+
+    /// The git that the one of the PATH starts, when that is only a launcher (Git for Windows,
+    /// macOS): asked directly, each folder costs one program and not two. `None` when it is not
+    /// found, or does not say it belongs to the same installation.
+    fn behind_launcher(&self) -> Option<OsString> {
+        let home_of = |program: &OsStr| {
+            let mut command = Command::new(program);
+            command.arg("--exec-path");
+            quiet(&mut command);
+            let said = answer(command, self.timeout).ok()?;
+            Some(PathBuf::from(said.trim())).filter(|home| home.is_absolute())
+        };
+        // `<installation>/libexec/git-core`
+        let home = home_of(&self.program)?;
+        let real = home
+            .ancestors()
+            .nth(2)?
+            .join("bin")
+            .join(format!("git{}", std::env::consts::EXE_SUFFIX));
+        (real.is_file() && home_of(real.as_os_str())? == home).then(|| real.into_os_string())
     }
 
     /// Puts in each event the repository of its folder. Only what is collected is in `out`: git is
