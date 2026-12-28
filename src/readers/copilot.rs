@@ -145,8 +145,10 @@ fn read_chat(found: &mut Gather, path: &Path, place: &Place) {
         }
         found.unreadable(&key, now, GapReason::UnsupportedFormat);
     }
-    // A time ahead of the clock says nothing of the age: such a file counts as settled.
-    let settled = !(0..OPEN_MESSAGE_MS).contains(&(found.now.millis() - file.mtime_ms));
+    // A file written while this run goes on is a little ahead of its clock, and still open. A time
+    // far ahead says nothing of the age: such a file counts as settled.
+    let age = found.now.millis() - file.mtime_ms;
+    let settled = !(-OPEN_MESSAGE_MS..OPEN_MESSAGE_MS).contains(&age);
     let events = if settled { chat.take_new() } else { Vec::new() };
     found.advance(&key, &CopilotCursor { file, chat });
     for event in events {

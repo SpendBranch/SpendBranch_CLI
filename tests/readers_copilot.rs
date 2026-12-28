@@ -557,6 +557,23 @@ fn what_was_still_being_written_is_sent_once_the_file_settles() {
 }
 
 #[test]
+fn a_chat_written_while_the_reading_goes_on_is_still_being_written() {
+    let mut rig = Rig::new();
+    let chat = rig.empty_root().join("c.jsonl");
+    rig.write_chat(&chat, &log(&[asked("r1"), answered(0, "p1", 30)]));
+    // The clock of a run is read once, before the first file: this one was written after it.
+    let written = std::time::UNIX_EPOCH
+        + Duration::from_millis(u64::try_from(now().millis()).unwrap() + 5_000);
+    File::options()
+        .write(true)
+        .open(&chat)
+        .unwrap()
+        .set_modified(written)
+        .unwrap();
+    assert!(rig.collect().observations.is_empty());
+}
+
+#[test]
 fn a_request_asked_again_takes_the_place_of_the_ones_after_it() {
     let mut rig = Rig::new();
     let mut again = asked("r3");
