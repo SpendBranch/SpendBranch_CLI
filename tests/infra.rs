@@ -564,7 +564,9 @@ fn migration_2_keeps_what_was_buffered_and_dates_it_as_entering_now() {
     }
     let store = Store::open(dir.path()).unwrap();
     assert_eq!(user_version(dir.path()), 8);
-    let items = store.queued(&["codex"], i64::MAX, 10).unwrap();
+    let items = store
+        .queued(&["codex"], i64::MAX, crate::uploads::any_date(), 10)
+        .unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].id, 7, "the id is kept, so the order is");
     let now = std::time::SystemTime::now()
@@ -589,7 +591,9 @@ fn an_item_put_back_after_the_table_was_emptied_still_goes_after_everything_this
         )
         .unwrap();
     let end = store.queue_end().unwrap();
-    let all = store.queued(&["codex"], end, 10).unwrap();
+    let all = store
+        .queued(&["codex"], end, crate::uploads::any_date(), 10)
+        .unwrap();
     assert_eq!(all.len(), 3);
     // everything leaves except that the first goes back: the table is empty in between
     store
@@ -600,10 +604,15 @@ fn an_item_put_back_after_the_table_was_emptied_still_goes_after_everything_this
         })
         .unwrap();
     assert!(
-        store.queued(&["codex"], end, 10).unwrap().is_empty(),
+        store
+            .queued(&["codex"], end, crate::uploads::any_date(), 10)
+            .unwrap()
+            .is_empty(),
         "not found again this run"
     );
-    let back = store.queued(&["codex"], i64::MAX, 10).unwrap();
+    let back = store
+        .queued(&["codex"], i64::MAX, crate::uploads::any_date(), 10)
+        .unwrap();
     assert_eq!(back.len(), 1);
     assert!(back[0].id > end);
     assert_eq!(back[0].queued_at, all[0].queued_at, "its age is kept");
@@ -681,7 +690,9 @@ fn the_size_of_the_buffer_is_kept_by_the_database_on_every_change() {
         .commit_read(&outcome_of(&["a", "b", "c", "d"]), SpoolLimits::default())
         .unwrap();
     assert_eq!(check().0, 4);
-    let all = store.queued(&["codex"], i64::MAX, 10).unwrap();
+    let all = store
+        .queued(&["codex"], i64::MAX, crate::uploads::any_date(), 10)
+        .unwrap();
     store
         .apply(&Change {
             remove_items: vec![all[1].id],

@@ -35,6 +35,7 @@ pub(super) fn local_status(ctx: &Ctx, store: &Store) -> Result<render::Local> {
     }
     Ok(render::Local {
         items,
+        ahead: store.ahead_count(crate::sync::latest_sent(now()))?,
         coverage,
         rejected: store.rejected_counts()?,
         last_sent: store.sync_get("lastSentAt")?,

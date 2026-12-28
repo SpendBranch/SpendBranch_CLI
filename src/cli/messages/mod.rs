@@ -157,6 +157,19 @@ pub fn count(n: u64, one: &str) -> String {
     }
 }
 
+/// Events that wait because this computer's clock is behind them.
+pub fn events_ahead(n: u64) -> String {
+    let events = count(n, "event");
+    let (is, goes) = if n == 1 {
+        ("is", "goes")
+    } else {
+        ("are", "go")
+    };
+    format!(
+        "{events} {is} dated ahead of this computer's clock and {goes} out once the date and time are right."
+    )
+}
+
 /// One line of the summary for a code and how many events it covers.
 pub fn rejected_line(code: &str, n: u64) -> String {
     let events = count(n, "event");

@@ -259,7 +259,10 @@ fn an_item_the_server_keeps_failing_on_stays_in_the_buffer_and_status_says_so() 
             .insert("e003".into(), (503, "UNAVAILABLE".into()));
     });
     sync_until(&rig, |r| r.server.state.lock().unwrap().stored.len() == 7);
-    let left = rig.store().queued(&["codex"], i64::MAX, 10).unwrap();
+    let left = rig
+        .store()
+        .queued(&["codex"], i64::MAX, crate::uploads::any_date(), 10)
+        .unwrap();
     assert_eq!(left.len(), 1, "only the item at fault waits");
     assert!(left[0].payload.contains("e003"));
     assert!(
@@ -504,7 +507,10 @@ fn clock_skew_puts_an_item_back_and_after_a_day_it_is_dropped_and_counted() {
     );
     assert!(out.text.contains("Uploaded 1 usage event."));
     // the young one is back at the end of the queue, as old as it was
-    let left = rig.store().queued(&["codex"], i64::MAX, 10).unwrap();
+    let left = rig
+        .store()
+        .queued(&["codex"], i64::MAX, crate::uploads::any_date(), 10)
+        .unwrap();
     assert_eq!(left.len(), 1);
     assert!(left[0].payload.contains("young"));
     assert!(
@@ -538,7 +544,10 @@ fn a_session_that_belongs_to_another_member_discards_its_buffer_and_stops_the_ru
         out.text
     );
     // the other session's row that was still waiting is gone; the member's own rows are kept
-    let left = rig.store().queued(&["codex"], i64::MAX, 10).unwrap();
+    let left = rig
+        .store()
+        .queued(&["codex"], i64::MAX, crate::uploads::any_date(), 10)
+        .unwrap();
     assert_eq!(left.len(), 1);
     assert!(left[0].payload.contains("m-last"));
     assert_eq!(rig.server.state.lock().unwrap().stored.len(), 499);
@@ -766,7 +775,11 @@ fn a_logout_during_the_pause_before_a_smaller_batch_sends_nothing() {
     let rig = Rig::ready();
     rig.buffer(now_ms(), events(4));
     // Two strikes from runs before: the next server error halves the batch after its pause.
-    let head = rig.store().queued(&["codex"], i64::MAX, 1).unwrap()[0].id;
+    let head = rig
+        .store()
+        .queued(&["codex"], i64::MAX, crate::uploads::any_date(), 1)
+        .unwrap()[0]
+        .id;
     let strikes = spendbranch::sync::Strikes {
         head,
         size: 4,

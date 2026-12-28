@@ -162,19 +162,54 @@ fn a_repeat_of_what_the_server_already_has_is_deleted_quietly() {
     );
 }
 
-#[test]
-fn an_event_more_than_a_day_ahead_never_enters_the_buffer() {
-    let rig = Rig::ready();
-    let ahead = Iso::from_millis(now_ms() + 2 * DAY).unwrap().to_string();
-    let near = Iso::from_millis(now_ms() + 2 * HOUR).unwrap().to_string();
+/// One event two days ahead of this clock and one from an hour ago.
+fn buffer_ahead(rig: &Rig) {
+    let far = Iso::from_millis(now_ms() + 2 * DAY).unwrap().to_string();
     rig.buffer(
         now_ms(),
         vec![
-            observation("codex", "s1", "far", &ahead),
-            observation("codex", "s1", "near", &near),
+            observation("codex", "s1", "far", &far),
+            observation("codex", "s1", "past", &at_now()),
         ],
     );
-    assert_eq!(rig.buffered(), 1, "only the one within a day");
+}
+
+#[test]
+fn an_event_more_than_a_day_ahead_waits_for_the_clock() {
+    let rig = Rig::ready();
+    buffer_ahead(&rig);
+    assert_eq!(rig.buffered(), 2);
+    let out = rig.run(&["sync"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    let said = "1 event is dated ahead of this computer's clock and goes out once the date and time are right.";
+    assert!(out.text.contains(said), "{}", out.text);
+    assert_eq!(rig.server.state.lock().unwrap().stored.len(), 1);
+    assert_eq!(rig.buffered(), 1, "the one ahead is held");
+    assert!(rig.store().rejected_counts().unwrap().is_empty());
+    let status = rig.run(&["status"]);
+    assert!(status.text.contains(said), "{}", status.text);
+
+    // The clock is right again, two days on.
+    let later = Iso::from_millis(now_ms() + 2 * DAY).unwrap();
+    let latest = spendbranch::sync::latest_sent(later);
+    let store = rig.store();
+    let ready = store.queued(&["codex"], i64::MAX, latest, 10).unwrap();
+    assert_eq!(ready.len(), 1);
+    assert_eq!(store.ahead_count(latest).unwrap(), 0);
+}
+
+#[test]
+fn an_event_still_ahead_after_the_longest_wait_is_dropped_and_counted() {
+    let rig = Rig::ready();
+    buffer_ahead(&rig);
+    let db = rusqlite::Connection::open(rig.dir.path().join("state.db")).unwrap();
+    let long_ago = now_ms() - spendbranch::sync::AHEAD_KEEP_MS - HOUR;
+    db.execute("UPDATE spool SET queued_at = ?1", [long_ago])
+        .unwrap();
+    let out = rig.run(&["sync"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert_eq!(rig.buffered(), 0);
+    assert_eq!(rig.server.state.lock().unwrap().stored.len(), 1);
     assert_eq!(
         rig.store().rejected_counts().unwrap(),
         [("INVALID_LOCAL".into(), 1)]

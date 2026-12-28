@@ -13,6 +13,11 @@ pub fn at_now() -> String {
     Iso::from_millis(now_ms() - HOUR).unwrap().to_string()
 }
 
+/// Later than any event: nothing waits for the clock.
+pub fn any_date() -> Iso {
+    Iso::parse("9999-12-01T00:00:00Z").unwrap()
+}
+
 pub fn events(n: usize) -> Vec<spendbranch::contract::UsageObservation> {
     (0..n)
         .map(|i| observation("codex", "s1", &format!("e{i:03}"), &at_now()))

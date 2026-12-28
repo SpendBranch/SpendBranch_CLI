@@ -175,6 +175,12 @@ pub(super) fn upload(
     if deferred(ctx, store)? {
         return Ok(Some(0));
     }
+    let latest = rules::latest_sent(now());
+    let dropped = store.drop_ahead(latest, ms() - rules::AHEAD_KEEP_MS)?;
+    tally.ahead = store.ahead_count(latest)?;
+    if dropped > 0 {
+        tally.add("INVALID_LOCAL", dropped);
+    }
     let (waiting, coverage) = store.pending_counts()?;
     if waiting + coverage == 0 {
         store.sync_delete(&[STUCK, STRIKES])?;

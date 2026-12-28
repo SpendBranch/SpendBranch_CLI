@@ -96,7 +96,9 @@ fn an_answer_that_arrives_after_a_disable_puts_nothing_back_in_the_buffer() {
         vec![observation("codex", "s1", "codex-1", &at(MINUTE))],
     );
     let mut store = rig.store();
-    let held = store.queued(&["codex"], i64::MAX, 10).unwrap();
+    let held = store
+        .queued(&["codex"], i64::MAX, crate::uploads::any_date(), 10)
+        .unwrap();
     assert_eq!(rig.run(&["disable", "codex"]).code, 0);
     // The batch in flight is told to try again...
     store

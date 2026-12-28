@@ -816,7 +816,10 @@ fn leaving_out_the_folder_a_session_began_in_takes_its_repository_from_what_wait
     write(&rig.session("2026/06/01/rollout-a.jsonl"), &moved_session());
     rig.collect();
     let waiting = |rig: &Rig| -> Vec<Value> {
-        let items = rig.store.queued(&["codex"], i64::MAX, 10).unwrap();
+        let items = rig
+            .store
+            .queued(&["codex"], i64::MAX, crate::uploads::any_date(), 10)
+            .unwrap();
         items
             .iter()
             .map(|i| serde_json::from_str(&i.payload).unwrap())
@@ -835,7 +838,11 @@ fn leaving_out_the_folder_a_session_began_in_takes_its_repository_from_what_wait
         .unwrap();
     assert_eq!(waiting(&rig), before);
     // An item put back keeps knowing where its session began.
-    let first = rig.store.queued(&["codex"], i64::MAX, 1).unwrap().remove(0);
+    let first = rig
+        .store
+        .queued(&["codex"], i64::MAX, crate::uploads::any_date(), 1)
+        .unwrap()
+        .remove(0);
     rig.store
         .apply(&spendbranch::infra::store::Change {
             requeue: vec![first],

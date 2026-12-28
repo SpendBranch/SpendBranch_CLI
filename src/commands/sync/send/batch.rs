@@ -1,6 +1,7 @@
 //! The next batch: what is taken from the buffer, what is dropped on the way, and what a run would
 //! send without sending it.
 use super::super::super::Result;
+use super::super::super::account::now;
 use super::super::authorization::{Answer, saved};
 use super::super::{MAX_PASSES, Tally};
 use super::{Granted, granted};
@@ -84,7 +85,7 @@ pub(super) fn next_batch(
     strikes: Option<rules::Strikes>,
     tally: &mut Tally,
 ) -> Result<Next> {
-    let rows = store.queued(&granted.active, end, max_items)?;
+    let rows = store.queued(&granted.active, end, rules::latest_sent(now()), max_items)?;
     let (mut items, invalid) =
         rules::parse_items(rows.into_iter().map(|q| (q.id, q.payload, q.queued_at)));
     let most = match granted.hold_coverage {

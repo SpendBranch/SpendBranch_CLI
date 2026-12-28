@@ -13,6 +13,15 @@ use std::{
 /// An item the server calls `CLOCK_SKEW` (its time is ahead of the server's) is tried again
 /// until it has been in the buffer this long, and then dropped.
 pub const CLOCK_SKEW_CAP_MS: i64 = 24 * 60 * 60 * 1000;
+/// An event dated more than a day ahead of this clock waits in the buffer for the clock to be
+/// put right, and no longer than this.
+pub const AHEAD_KEEP_MS: i64 = crate::sources::outcome::SEEN_KEEP_MS;
+
+/// The latest an event may be dated to be sent at `now`.
+pub fn latest_sent(now: Iso) -> Iso {
+    Iso::from_millis(now.millis().saturating_add(CLOCK_SKEW_CAP_MS)).unwrap_or(now)
+}
+
 /// The JSON of a batch, before gzip, is never larger than this.
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 /// How often the same batch is tried within one run.

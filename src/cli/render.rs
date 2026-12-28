@@ -63,6 +63,8 @@ pub struct LocalSource {
 
 pub struct Local {
     pub items: u64,
+    /// Of those, the ones dated ahead of this computer's clock: they wait for it to be right.
+    pub ahead: u64,
     pub coverage: u64,
     pub rejected: Vec<(String, u64)>,
     pub last_sent: Option<String>,
@@ -428,6 +430,9 @@ fn upload_lines(st: Style, local: &Local, now: Iso, warnings: &mut Vec<String>) 
     ));
     if !local.scheduled {
         warnings.push("No scheduled sync: run `spendbranch setup`.".into());
+    }
+    if local.ahead > 0 {
+        warnings.push(m::events_ahead(local.ahead));
     }
     if let Some(code) = local
         .last_error

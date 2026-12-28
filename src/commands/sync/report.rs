@@ -64,6 +64,9 @@ fn warnings(tally: &Tally) -> Vec<String> {
             out.push(m::different_fields(render::agent_name(source)));
         }
     }
+    if tally.ahead > 0 {
+        out.push(m::events_ahead(tally.ahead));
+    }
     if tally.stuck > 0 {
         out.push(m::stuck_line(tally.stuck));
     }

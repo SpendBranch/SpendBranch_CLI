@@ -364,6 +364,7 @@ fn local(codex_hook: State, scheduled: bool, problems: bool) -> Local {
     };
     Local {
         items: if problems { 37 } else { 0 },
+        ahead: 0,
         coverage: if problems { 2 } else { 0 },
         rejected: Vec::new(),
         last_sent: Some("2026-11-30T10:41:00Z".into()),

@@ -21,6 +21,8 @@ pub(super) struct Tally {
     /// Sources with observations waiting under an authorization for something else than this
     /// build reads.
     pub(super) outdated: BTreeSet<&'static str>,
+    /// Events dated ahead of this computer's clock: kept until it is right.
+    pub(super) ahead: u64,
     /// Items the server kept failing on even alone: kept, at the end of the queue.
     pub(super) stuck: u64,
     /// Each source that is on, and what reading it gave.
@@ -275,6 +277,10 @@ pub fn dry_run(ctx: &mut Ctx, import: Option<&Import>) -> Result<i32> {
         if let Some(n) = tally.held.get(source.name()) {
             say(ctx, &m::dry_run_held(render::agent_name(source), *n), 0)?;
         }
+    }
+    let ahead = copy.ahead_count(crate::sync::latest_sent(now()))?;
+    if ahead > 0 {
+        say(ctx, &m::events_ahead(ahead), 0)?;
     }
     for (code, n) in &tally.rejected {
         say(ctx, &m::dry_run_dropped(code, *n), 0)?;

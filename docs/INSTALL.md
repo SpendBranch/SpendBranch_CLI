@@ -219,6 +219,8 @@ taken for Codex, any other `.jsonl` for Claude Code. What was already sent is no
 
 - `sync` reads what is new into a local buffer, then sends the buffer in batches. Nothing leaves
   the buffer until the server has answered for it.
+- An event dated more than a day ahead of your computer's clock waits in the buffer until the date
+  and time are right, for up to 45 days. `status` says how many are waiting.
 - The buffer holds 100,000 events or 50 MB. When it is full, reading waits for room. A single read
   bigger than that, like the first one of a long history, still goes in whole.
 - The end of a session starts a sync at most every 2 minutes; any other hook event at most every

@@ -1,5 +1,6 @@
 //! The send side of `state.db`: what is waiting, and what one answer from the server changes.
 use super::{Result, Store};
+use crate::contract::Iso;
 use rusqlite::{TransactionBehavior, params};
 use std::collections::BTreeSet;
 
@@ -47,22 +48,34 @@ impl Store {
     }
 
     /// The oldest observations of the given sources with `id <= up_to`, at most `limit`.
-    /// `up_to` keeps an item put back this run from being taken again in the same run.
-    pub fn queued(&self, sources: &[&str], up_to: i64, limit: usize) -> Result<Vec<Queued>> {
+    /// `up_to` keeps an item put back this run from being taken again in the same run. One made
+    /// after `latest` stays where it is: this clock is behind, and it goes once the clock is right.
+    pub fn queued(
+        &self,
+        sources: &[&str],
+        up_to: i64,
+        latest: Iso,
+        limit: usize,
+    ) -> Result<Vec<Queued>> {
         let mut out = Vec::new();
         let mut q = self.conn.prepare_cached(
             "SELECT id, payload, queued_at FROM spool
-             WHERE id <= ?1 AND json_extract(payload, '$.source') = ?2 ORDER BY id LIMIT ?3",
+             WHERE id <= ?1 AND json_extract(payload, '$.source') = ?2
+               AND COALESCE(json_extract(payload, '$.occurredAt'), '') <= ?4
+             ORDER BY id LIMIT ?3",
         )?;
         // One query per source, merged by id: the list of sources is short.
         for source in sources {
-            let rows = q.query_map(params![up_to, source, limit as i64], |r| {
-                Ok(Queued {
-                    id: r.get(0)?,
-                    payload: r.get(1)?,
-                    queued_at: r.get(2)?,
-                })
-            })?;
+            let rows = q.query_map(
+                params![up_to, source, limit as i64, latest.to_string()],
+                |r| {
+                    Ok(Queued {
+                        id: r.get(0)?,
+                        payload: r.get(1)?,
+                        queued_at: r.get(2)?,
+                    })
+                },
+            )?;
             for row in rows {
                 out.push(row?);
             }
@@ -100,6 +113,38 @@ impl Store {
             |r| r.get(0),
         )?;
         Ok(u64::try_from(n).unwrap_or(0))
+    }
+
+    /// How many buffered observations were made after `latest`.
+    pub fn ahead_count(&self, latest: Iso) -> Result<u64> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM spool WHERE json_extract(payload, '$.occurredAt') > ?1",
+            [latest.to_string()],
+            |r| r.get(0),
+        )?;
+        Ok(u64::try_from(n).unwrap_or(0))
+    }
+
+    /// Drops, and counts, what is still after `latest` though it entered the buffer before
+    /// `queued_before` (unix ms): the date in it is wrong, not the clock.
+    pub fn drop_ahead(&mut self, latest: Iso, queued_before: i64) -> Result<u64> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let dropped = tx.execute(
+            "DELETE FROM spool
+             WHERE queued_at < ?2 AND json_extract(payload, '$.occurredAt') > ?1",
+            params![latest.to_string(), queued_before],
+        )? as u64;
+        if dropped > 0 {
+            tx.execute(
+                "INSERT INTO rejected(code, count) VALUES('INVALID_LOCAL', ?1)
+                 ON CONFLICT(code) DO UPDATE SET count = count + excluded.count",
+                [dropped as i64],
+            )?;
+        }
+        tx.commit()?;
+        Ok(dropped)
     }
 
     /// Whether all of these observations and coverage reports are still buffered.
