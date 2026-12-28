@@ -100,7 +100,8 @@ pub fn logout(ctx: &mut Ctx) -> Result<i32> {
         Disconnected::Done { revoked, kept } => (revoked, kept),
         Disconnected::NotConnected { kept } => {
             say(ctx, m::ALREADY_DISCONNECTED, 0)?;
-            return say_kept(ctx, &kept);
+            let code = say_kept(ctx, &kept)?;
+            return remove_schedule(ctx, code);
         }
     };
     let said = match revoked {
@@ -117,6 +118,10 @@ pub fn logout(ctx: &mut Ctx) -> Result<i32> {
     if kept.is_empty() {
         say(ctx, m::LOGOUT_LOCAL_DELETED, 0)?;
     }
+    remove_schedule(ctx, code)
+}
+
+fn remove_schedule(ctx: &mut Ctx, code: i32) -> Result<i32> {
     repair::schedule_removed(ctx)?;
     match scheduler::remove(ctx.system, ctx.env, ctx.system.platform()) {
         Ok(true) => say(ctx, m::SCHEDULER_REMOVED, code),

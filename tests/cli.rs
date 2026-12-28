@@ -427,9 +427,12 @@ fn a_logout_that_could_not_remove_the_schedule_is_not_a_success() {
         .unwrap();
     // With no home folder, where the schedule is kept cannot be known.
     let vars = [("SPENDBRANCH_HOME", dir.path().to_str().unwrap())];
-    let (code, out) = run_env(&["logout"], &vars, false);
-    assert_eq!(code, 1, "{out}");
-    assert!(out.contains("Could not remove the scheduled sync"), "{out}");
+    // Nor is trying again, with the device already disconnected.
+    for _ in 0..2 {
+        let (code, out) = run_env(&["logout"], &vars, false);
+        assert_eq!(code, 1, "{out}");
+        assert!(out.contains("Could not remove the scheduled sync"), "{out}");
+    }
 }
 
 #[test]

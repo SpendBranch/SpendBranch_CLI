@@ -215,6 +215,9 @@ pub(super) fn uninstall(ctx: &mut Ctx, source: Source) -> Result<i32> {
         Removal::Absent => say(ctx, &m::hook_absent(agent), 0),
         Removal::Removed(shown) => say(ctx, &m::hook_removed(agent, &shown), 0),
     }?;
+    if forgotten.is_err() {
+        say(ctx, &m::hook_not_forgotten(source.arg()), 1)?;
+    }
     forgotten.map(|()| code)
 }
 

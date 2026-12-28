@@ -31,6 +31,12 @@ pub fn hook_removed(agent: &str, file: &str) -> String {
     format!("Removed the {agent} hook from {file}.")
 }
 
+pub fn hook_not_forgotten(arg: &str) -> String {
+    format!(
+        "This could not be saved here, so a later sync may install the hook again: run `spendbranch hooks uninstall {arg}` again."
+    )
+}
+
 pub fn hook_absent(agent: &str) -> String {
     format!("The {agent} hook was not installed.")
 }

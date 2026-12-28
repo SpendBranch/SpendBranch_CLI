@@ -634,8 +634,10 @@ fn a_hook_is_removed_even_when_the_local_database_cannot_be_read() {
     let out = run(&rig, &["hooks", "uninstall", "claude-code"], "", false);
     let left = fs::read_to_string(&settings).unwrap();
     assert!(!left.contains("spendbranch"), "{left}");
-    // What could not be forgotten here is still said.
+    // What could not be forgotten here is still said, with what to do about it.
     assert_eq!(out.code, 1, "{}", out.text);
+    let again = "run `spendbranch hooks uninstall claude-code` again";
+    assert!(out.text.contains(again), "{}", out.text);
 }
 
 #[test]
