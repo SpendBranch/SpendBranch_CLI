@@ -45,6 +45,7 @@ pub fn failure_message(code: &str) -> String {
         "COLLECTION_NOT_AUTHORIZED" => "The company has not authorized collection. Ask the organization owner.".into(),
         "FIELDS_NOT_AUTHORIZED" => "The company authorized a different field list for this source. Ask the owner to renew authorization.".into(),
         "PLAN_REQUIRED" => "The organization has no active plan. Ask the organization owner to choose one.".into(),
+        "PLAN_USER_PAUSED" => "Your access to this organization is paused. Ask the organization owner to restore it. Usage not sent yet stays on this computer.".into(),
         "FORBIDDEN" => "Your role does not allow collection. Ask an organization admin for the developer role.".into(),
         "RATE_LIMITED" => "The server requested a pause (rate limit).".into(),
         "CLOCK_SKEW" => "Your computer's clock is out of step with the server's. Fix the date and time, then try again.".into(),

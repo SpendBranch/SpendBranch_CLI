@@ -543,6 +543,10 @@ fn failure_messages_are_english_and_never_echo_unknown_input_verbatim_as_a_code_
             "PLAN_REQUIRED",
             "The organization has no active plan. Ask the organization owner to choose one.",
         ),
+        (
+            "PLAN_USER_PAUSED",
+            "Your access to this organization is paused. Ask the organization owner to restore it. Usage not sent yet stays on this computer.",
+        ),
         ("RATE_LIMITED", "The server requested a pause (rate limit)."),
         (
             "INTERNAL",
