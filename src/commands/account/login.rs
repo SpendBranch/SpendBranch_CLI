@@ -294,6 +294,9 @@ fn pair(ctx: &mut Ctx, server: &ServerUrl, key: &DeviceKey, store: &Store) -> Re
     };
     let started: PairingStarted = match client.post("/api/cli/v1/device-codes", &start, None) {
         Ok(s) => s,
+        Err(f) if f.from_another_site() => {
+            return Ok(Paired::Stopped(say(ctx, m::LOGIN_NOT_SERVER, 1)?));
+        }
         Err(f) => return Ok(Paired::Stopped(failure(ctx, &f)?)),
     };
     let Some(started) = started.checked(server) else {

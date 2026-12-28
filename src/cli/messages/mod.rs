@@ -81,6 +81,7 @@ pub const KEY_MISSING: &str = "The device key is missing or unreadable. Run `spe
 pub const KEYCHAIN_CLOSED: &str = "The system keychain, where the key of this device is kept, is not available now. Nothing was lost: unlock it, or sign in to the desktop, and try again. If it is gone for good, run `spendbranch setup --relogin`.";
 pub const KEY_IN_FILE: &str = "No system keychain was found: the device key is kept in a file in the data folder (less safe).";
 pub const LOGIN_BAD_PAIRING: &str = "The server's pairing answer was not valid (for example, a verification address on another domain); sign-in was stopped.";
+pub const LOGIN_NOT_SERVER: &str = "What answered at this address is not a SpendBranch server: another site, or the sign-in page of the network. Check your connection and the address. To use another address, run `spendbranch setup --server <URL>`.";
 pub const LOGIN_DENIED: &str = "Sign-in was denied in the browser, or your role does not allow collection, or the company has not authorized collection.";
 pub const LOGIN_EXPIRED: &str = "The code expired before approval. Run `spendbranch setup` again. If the browser refused the approval, the company may not have authorized collection yet.";
 pub const LOGIN_CANCELLED: &str = "Cancelled. This device was not connected.";

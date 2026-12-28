@@ -156,6 +156,8 @@ pub struct Script {
     pub organization_name: Option<String>,
     /// A status code to answer every poll with instead (a broken server).
     pub poll_status: Option<u16>,
+    /// Answer the first pairing call with this status and a web page: some other site.
+    pub other_site: Option<u16>,
     /// The verification link is on this origin instead of the server's own.
     pub link_origin: Option<String>,
     /// What `status` says about the device, instead of the real fingerprint and expiry.
@@ -363,7 +365,10 @@ fn read_request(conn: &mut TcpStream) -> Option<Seen> {
 fn route(s: &mut State, req: Seen) -> Reply {
     s.seen.push(req.clone());
     match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/api/cli/v1/device-codes") => start_pairing(s, &req.body),
+        ("POST", "/api/cli/v1/device-codes") => match s.script.other_site {
+            Some(status) => (status, vec![], b"<html>Welcome</html>".to_vec()),
+            None => start_pairing(s, &req.body),
+        },
         ("POST", "/api/cli/v1/tokens") => poll(s, &req.body),
         ("GET", "/api/cli/v1/status") if s.status_down => error(503, "UNAVAILABLE"),
         ("GET", "/api/cli/v1/status") => match authenticate(s, &req) {

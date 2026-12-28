@@ -72,6 +72,16 @@ impl ApiFailure {
         }
     }
 
+    /// The answer did not come from the API: it always answers with JSON, and its own `INTERNAL`
+    /// is a 5xx.
+    pub fn from_another_site(&self) -> bool {
+        match self.code.as_str() {
+            "BAD_RESPONSE" => true,
+            "INTERNAL" => (300..500).contains(&self.status),
+            _ => false,
+        }
+    }
+
     /// The server answered, but not with what the contract says.
     pub fn bad_response(status: u16) -> Self {
         Self::plain(status, "BAD_RESPONSE")

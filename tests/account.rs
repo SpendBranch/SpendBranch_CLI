@@ -311,6 +311,26 @@ fn a_code_nobody_approves_expires_after_its_lifetime() {
 }
 
 #[test]
+fn an_address_that_is_another_site_says_to_check_the_address() {
+    for status in [200, 301, 404, 405] {
+        let rig = Rig::new();
+        rig.server.configure(|s| s.script.other_site = Some(status));
+        let out = rig.run(&["login"]);
+        assert_eq!(out.code, 1);
+        assert!(
+            out.text.contains("is not a SpendBranch server"),
+            "{status}: {}",
+            out.text
+        );
+        assert!(!out.text.contains("Try again later"), "{}", out.text);
+    }
+    let rig = Rig::new();
+    rig.server.configure(|s| s.script.other_site = Some(502));
+    let out = rig.run(&["login"]);
+    assert!(out.text.contains("Try again later"), "{}", out.text);
+}
+
+#[test]
 fn a_verification_address_on_another_domain_stops_the_login_before_any_poll() {
     let rig = Rig::new();
     rig.server
