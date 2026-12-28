@@ -31,7 +31,7 @@ jobs:
         run: |
           mkdir -p "fuzz/corpus/${{ matrix.target }}"
           if [ -n "${{ matrix.seeds }}" ]; then
-            find "${{ matrix.seeds }}" -name '*.jsonl' -exec cp {} "fuzz/corpus/${{ matrix.target }}/" \;
+            find "${{ matrix.seeds }}" -name '*.jsonl' -exec cp --backup=numbered {} "fuzz/corpus/${{ matrix.target }}/" \;
           fi
       - name: Fuzz for 10 minutes
         run: cargo +nightly fuzz run ${{ matrix.target }} "fuzz/corpus/${{ matrix.target }}" -- -max_total_time=600
