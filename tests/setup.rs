@@ -4,6 +4,7 @@ use crate::rig;
 use rig::{FakeSystem, Rig, authorize};
 use serde_json::Value;
 use spendbranch::cli::messages as m;
+use spendbranch::contract::Source;
 use spendbranch::infra::keys::{KeyFiles, KeyStore, Slot};
 use spendbranch::infra::scheduler::Platform;
 use std::{fs, path::Path};
@@ -128,6 +129,47 @@ fn running_setup_again_changes_nothing() {
     );
     let after: Vec<_> = files.iter().map(|f| fs::read(f).unwrap()).collect();
     assert_eq!(before, after);
+}
+
+#[test]
+fn setup_leaves_off_what_the_person_turned_off() {
+    let rig = Rig::new();
+    authorize(&rig);
+    agents(&rig, true, true);
+    assert_eq!(rig.run(&["setup"]).code, 0);
+    assert_eq!(rig.run(&["disable", "codex"]).code, 0);
+
+    let out = rig.run(&["setup"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    let said = "Codex stays off: you turned it off. To turn it on, run `spendbranch enable codex`.";
+    assert!(out.text.contains(said), "{}", out.text);
+    let on = |source| rig.store().source_enabled(source).unwrap();
+    assert!(on(Source::ClaudeCode));
+    assert!(!on(Source::Codex));
+
+    assert_eq!(rig.run(&["enable", "codex"]).code, 0);
+    let out = rig.run(&["setup"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(!out.text.contains("stays off"), "{}", out.text);
+    assert!(on(Source::Codex));
+}
+
+#[test]
+fn setup_with_every_agent_turned_off_has_nothing_to_do_and_naming_one_turns_it_on() {
+    let rig = Rig::new();
+    authorize(&rig);
+    agents(&rig, false, true);
+    assert_eq!(rig.run(&["setup"]).code, 0);
+    assert_eq!(rig.run(&["disable", "codex"]).code, 0);
+    let out = rig.run(&["setup"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(out.text.contains("Codex stays off"), "{}", out.text);
+    assert!(!out.text.contains(m::SETUP_READY), "{}", out.text);
+    assert!(!rig.store().source_enabled(Source::Codex).unwrap());
+
+    let out = rig.run(&["setup", "--source", "codex"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(rig.store().source_enabled(Source::Codex).unwrap());
 }
 
 #[test]

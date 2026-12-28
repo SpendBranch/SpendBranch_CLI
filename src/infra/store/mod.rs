@@ -184,6 +184,11 @@ const MIGRATIONS: &[&str] = &[
     CREATE TABLE session_account(session_hash INTEGER PRIMARY KEY, account TEXT,
         subscription INTEGER NOT NULL, seen_ms INTEGER NOT NULL);
 ",
+    "
+    -- The person turned this agent off with `disable`: `setup` leaves it off. `paused` alone
+    -- does not say so, since another organization's login pauses every agent too.
+    ALTER TABLE source ADD COLUMN turned_off INTEGER NOT NULL DEFAULT 0;
+",
 ];
 
 const DB_FILE: &str = "state.db";
@@ -278,10 +283,24 @@ impl Store {
         self.conn.execute(
             "INSERT INTO source(name, enabled_since) VALUES(?1, ?2)
              ON CONFLICT(name) DO UPDATE SET enabled_since = excluded.enabled_since,
-                 skip_before = CASE WHEN paused THEN ?3 ELSE skip_before END, paused = 0",
+                 skip_before = CASE WHEN paused THEN ?3 ELSE skip_before END, paused = 0,
+                 turned_off = 0",
             params![source.name(), since.to_string(), since.millis()],
         )?;
         Ok(())
+    }
+
+    /// Whether the person turned this source off, and not on again since.
+    pub fn source_turned_off(&self, source: Source) -> Result<bool> {
+        let off: Option<bool> = self
+            .conn
+            .query_row(
+                "SELECT turned_off FROM source WHERE name = ?1",
+                [source.name()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(off.unwrap_or(false))
     }
 
     pub fn source_enabled(&self, source: Source) -> Result<bool> {

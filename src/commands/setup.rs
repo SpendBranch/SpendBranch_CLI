@@ -96,9 +96,23 @@ pub(super) fn run(
     // Before anything is turned on, so nothing is read ahead of the choice.
     folders(ctx)?;
 
+    let store = account::open(ctx)?.store;
+    let mut left_off = Vec::new();
+    // Naming the agent is asking for it.
+    for &source in found.iter().filter(|_| only.is_none()) {
+        if store.source_turned_off(source)? {
+            left_off.push(source);
+        }
+    }
+    drop(store);
     let ((on, failed), said) = quiet(ctx, |ctx| {
         let (mut on, mut failed) = (Vec::new(), false);
         for &source in &found {
+            if left_off.contains(&source) {
+                let line = m::stays_off(render::agent_name(source), source.arg());
+                say(ctx, &line, 0)?;
+                continue;
+            }
             match account::enable_with(ctx, source, false)? {
                 Enabled::On => on.push(source),
                 // The company's choice, not a problem, as long as another agent is collected.
@@ -108,7 +122,10 @@ pub(super) fn run(
         }
         Ok((on, failed))
     })?;
+    // Every agent here is off because the person wants it so: that is not a problem.
+    let all_left_off = left_off.len() == found.len();
     let mark = match on.len() {
+        0 if all_left_off => Mark::Ok,
         0 => Mark::Bad,
         _ if failed => Mark::Warn,
         _ => Mark::Ok,
@@ -127,6 +144,9 @@ pub(super) fn run(
         &said,
         !on.is_empty(),
     )?;
+    if all_left_off {
+        return Ok(0);
+    }
     if on.is_empty() {
         return finish(ctx, false);
     }

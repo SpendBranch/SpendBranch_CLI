@@ -28,8 +28,8 @@ impl Store {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
-            "INSERT INTO source(name, paused) VALUES(?1, 1)
-             ON CONFLICT(name) DO UPDATE SET enabled_since = NULL, paused = 1",
+            "INSERT INTO source(name, paused, turned_off) VALUES(?1, 1, 1)
+             ON CONFLICT(name) DO UPDATE SET enabled_since = NULL, paused = 1, turned_off = 1",
             [source.name()],
         )?;
         for table in ["spool", "pending_coverage"] {

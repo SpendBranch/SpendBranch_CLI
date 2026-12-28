@@ -89,6 +89,10 @@ pub const LOGIN_LOCK_BUSY: &str = "The new access was approved, but another `spe
 pub const OLD_DEVICE_NOT_REVOKED: &str = "The previous device could not be revoked on the server. Revoke it in \"My devices\" on the web.";
 pub const BUFFER_DISCARDED: &str = "This is a different organization or server: what was read for the previous one and not sent was discarded, and collection was turned off.";
 /// After [`BUFFER_DISCARDED`], when nothing turns the agents on again by itself.
+/// `setup` leaves alone an agent the person turned off.
+pub fn stays_off(agent: &str, arg: &str) -> String {
+    format!("{agent} stays off: you turned it off. To turn it on, run `spendbranch enable {arg}`.")
+}
 pub const ENABLE_AGAIN: &str = "Turn it on again with `spendbranch enable <agent>`.";
 pub const LOGOUT_REVOKED: &str = "Device revoked on the server.";
 pub const LOGOUT_ALREADY_REVOKED: &str =

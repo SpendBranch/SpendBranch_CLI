@@ -27,7 +27,7 @@ fn a_new_database_has_the_schema_wal_and_private_permissions() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("data");
     let store = Store::open(&dir).unwrap();
-    assert_eq!(user_version(&dir), 8);
+    assert_eq!(user_version(&dir), 9);
     let conn = Connection::open(dir.join("state.db")).unwrap();
     for table in [
         "meta",
@@ -73,7 +73,7 @@ fn reopening_keeps_the_data_and_does_not_migrate_again() {
         Some("http://localhost:3000")
     );
     assert_eq!(again.meta_get("missing").unwrap(), None);
-    assert_eq!(user_version(dir.path()), 8);
+    assert_eq!(user_version(dir.path()), 9);
 }
 
 #[test]
@@ -249,7 +249,7 @@ fn many_processes_opening_a_new_database_at_once_all_succeed() {
                 .unwrap()
                 .unwrap_or_else(|e| panic!("round {round}: every opener must succeed: {e}"));
         }
-        assert_eq!(user_version(&path), 8);
+        assert_eq!(user_version(&path), 9);
     }
 }
 
@@ -259,11 +259,14 @@ fn a_newer_database_is_a_typed_error() {
     Store::open(dir.path()).unwrap();
     Connection::open(dir.path().join("state.db"))
         .unwrap()
-        .pragma_update(None, "user_version", 9)
+        .pragma_update(None, "user_version", 10)
         .unwrap();
     assert!(matches!(
         Store::open(dir.path()),
-        Err(spendbranch::infra::store::Error::NewerSchema { found: 9, known: 8 })
+        Err(spendbranch::infra::store::Error::NewerSchema {
+            found: 10,
+            known: 9
+        })
     ));
 }
 
@@ -563,7 +566,7 @@ fn migration_2_keeps_what_was_buffered_and_dates_it_as_entering_now() {
         .unwrap();
     }
     let store = Store::open(dir.path()).unwrap();
-    assert_eq!(user_version(dir.path()), 8);
+    assert_eq!(user_version(dir.path()), 9);
     let items = store
         .queued(&["codex"], i64::MAX, crate::uploads::any_date(), 10)
         .unwrap();
@@ -804,6 +807,7 @@ fn migration_3_counts_what_was_already_buffered() {
              DROP TRIGGER spool_size_update; DROP TABLE spool_size;
              DROP INDEX spool_source; DROP INDEX pending_coverage_source; DROP INDEX seen_age;
              ALTER TABLE source DROP COLUMN paused; ALTER TABLE source DROP COLUMN skip_before;
+             ALTER TABLE source DROP COLUMN turned_off;
              DROP TABLE folder_rule; ALTER TABLE spool DROP COLUMN folder;
              ALTER TABLE spool DROP COLUMN begun_in;
              DROP TABLE folder_repository; DROP TABLE session_account;
@@ -812,7 +816,7 @@ fn migration_3_counts_what_was_already_buffered() {
         .unwrap();
     }
     let store = Store::open(dir.path()).unwrap();
-    assert_eq!(user_version(dir.path()), 8);
+    assert_eq!(user_version(dir.path()), 9);
     assert_eq!(store.pending_counts().unwrap().0, 2);
     let conn = Connection::open(dir.path().join("state.db")).unwrap();
     let items: i64 = conn
