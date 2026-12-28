@@ -619,6 +619,26 @@ fn a_hook_the_person_asked_to_remove_is_not_put_back_after_a_failure() {
 }
 
 #[test]
+fn a_hook_is_removed_even_when_the_local_database_cannot_be_read() {
+    let rig = Rig::new();
+    let (_, data) = home(&rig);
+    let settings = rig.dir.path().join(".claude/settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    assert_eq!(
+        run(&rig, &["hooks", "install", "claude-code"], "", false).code,
+        0
+    );
+    let database = PathBuf::from(data).join("state.db");
+    fs::write(&database, "not a database".repeat(400)).unwrap();
+
+    let out = run(&rig, &["hooks", "uninstall", "claude-code"], "", false);
+    let left = fs::read_to_string(&settings).unwrap();
+    assert!(!left.contains("spendbranch"), "{left}");
+    // What could not be forgotten here is still said.
+    assert_eq!(out.code, 1, "{}", out.text);
+}
+
+#[test]
 fn every_folder_a_hook_was_put_in_is_remembered() {
     let rig = Rig::new();
     let files = ["work", "home", "work"].map(|folder| install_in(&rig, folder));

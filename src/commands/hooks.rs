@@ -205,15 +205,17 @@ pub(super) fn uninstall(ctx: &mut Ctx, source: Source) -> Result<i32> {
     let agent = render::agent_name(source);
     let files = hook_files(ctx, source);
     // Before the files: even one that cannot be edited is not to be filled in again.
-    repair::hook_removed(ctx, source)?;
-    match remove(source, &files) {
+    // A database that cannot be read does not keep the hook in place: its error comes after.
+    let forgotten = repair::hook_removed(ctx, source);
+    let code = match remove(source, &files) {
         Removal::Failed(why) => {
             repair::hook_left(ctx, source, &files);
             say(ctx, &why, 1)
         }
         Removal::Absent => say(ctx, &m::hook_absent(agent), 0),
         Removal::Removed(shown) => say(ctx, &m::hook_removed(agent, &shown), 0),
-    }
+    }?;
+    forgotten.map(|()| code)
 }
 
 /// How the hook stands, for `status` and the hint in `enable`. A file that cannot be read at
