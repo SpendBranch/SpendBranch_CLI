@@ -18,10 +18,11 @@ use crate::infra::{
 use crate::sync::{self as rules, Unpacked};
 use batch::{Sent, next_batch, queued};
 use refusal::{Flow, HELD, REFUSED, STRIKES, STUCK, refused, server_failing};
-use retry::{Final, deferred, stop, with_retries};
+use retry::{Final, NEXT_OURS, deferred, stop, with_retries};
 use std::collections::BTreeMap;
 
 pub(super) use batch::preview;
+pub(in crate::commands) use retry::NEXT_WHY;
 pub(super) use retry::waiting_until;
 
 /// What the company authorizes now: which sources are on, and from when each one counts.
@@ -126,6 +127,8 @@ fn record(
     store.sync_delete(&[
         "failures",
         "nextAttemptAt",
+        NEXT_WHY,
+        NEXT_OURS,
         "lastError",
         STRIKES,
         REFUSED,

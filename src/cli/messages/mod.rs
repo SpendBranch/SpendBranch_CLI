@@ -29,6 +29,10 @@ pub const USAGE_HOOKS: &str = "Usage: spendbranch hooks install claude-code | sp
 pub const USAGE_OTEL: &str = "Usage: spendbranch otel claude-code";
 pub const OTEL_CODEX_REFUSED: &str = "Codex is not collected through OpenTelemetry: its telemetry lacks response IDs, so duplicate counting cannot be prevented. Use `spendbranch hooks install codex`.";
 
+pub fn last_try_failed(why: &str) -> String {
+    format!("The last upload did not go through. {why}")
+}
+
 pub fn failure_message(code: &str) -> String {
     match code {
         "NETWORK" => "Could not reach the server. Check your network and server address (--server).".into(),

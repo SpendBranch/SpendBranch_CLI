@@ -93,7 +93,11 @@ fn a_file_that_could_not_be_read_is_told_even_when_the_upload_waits() {
     let out = rig.run(&["sync"]);
     let not_read = "Codex: 1 file could not be read; its usage is missing, not zero.";
     assert_eq!(out.text.matches(not_read).count(), 1, "{}", out.text);
-    assert!(out.text.contains("Upload deferred until"), "{}", out.text);
+    assert!(
+        out.text.contains("Upload deferred: next try in "),
+        "{}",
+        out.text
+    );
 }
 
 #[test]

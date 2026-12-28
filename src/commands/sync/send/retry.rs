@@ -1,12 +1,18 @@
 //! A call tried again, the wait saved for the next run, and the end of a run.
+use super::super::super::account::now;
 use super::super::super::{Ctx, Result, pause, say, spinning_with};
 use super::super::{ms, random};
 use crate::api::ApiFailure;
-use crate::cli::messages as m;
+use crate::cli::{messages as m, render};
 use crate::contract::Iso;
 use crate::infra::store::Store;
 use crate::sync::{self as rules, Failed, TRIES_PER_RUN};
 use std::time::Duration;
+
+/// The code of the failure that `nextAttemptAt` waits for: `status` says it.
+pub(in crate::commands) const NEXT_WHY: &str = "nextAttemptWhy";
+/// The wait is this program's own backoff: the server did not ask for it.
+pub(super) const NEXT_OURS: &str = "nextAttemptOurs";
 
 /// A call to the server, tried again while the trouble looks passing. `Err(Final)` is what is
 /// left when it is not.
@@ -82,6 +88,14 @@ pub(super) fn with_retries<T: Send>(
 fn put_off(ctx: &mut Ctx, store: &Store, f: &ApiFailure, wait: Duration) -> Result<()> {
     let next = Iso::from_millis(ms() + wait.as_millis() as i64).unwrap_or(Iso::EPOCH);
     store.sync_set("nextAttemptAt", &next.to_string())?;
+    if crate::api::is_plain_code(&f.code) {
+        store.sync_set(NEXT_WHY, &f.code)?;
+    }
+    if f.retry_after_secs.is_some() {
+        store.sync_delete(&[NEXT_OURS])?;
+    } else {
+        store.sync_set(NEXT_OURS, "1")?;
+    }
     let (waiting, _) = store.pending_counts()?;
     let why = m::failure_text(f, ms());
     say(
@@ -120,21 +134,30 @@ pub(in super::super) fn waiting_until(store: &Store) -> Result<Option<Iso>> {
         return Ok(None);
     };
     if next.millis() - now > rules::MAX_DEFER_MS {
-        store.sync_delete(&["nextAttemptAt"])?;
+        store.sync_delete(&["nextAttemptAt", NEXT_WHY, NEXT_OURS])?;
         return Ok(None);
     }
     Ok(Some(next))
 }
 
-/// `true`, after saying so, while the run waits for the next try.
+/// `true`, after saying so, while the run waits for the next try. A person at a terminal does not
+/// wait out this program's own backoff, only a pause the server asked for.
 pub(super) fn deferred(ctx: &mut Ctx, store: &Store) -> Result<bool> {
     let Some(next) = waiting_until(store)? else {
         return Ok(false);
     };
+    if ctx.interactive && store.sync_get(NEXT_OURS)?.is_some() {
+        return Ok(false);
+    }
     let (waiting, _) = store.pending_counts()?;
+    let why = store
+        .sync_get(NEXT_WHY)?
+        .map(|code| format!(" {}", m::failure_message(&code)))
+        .unwrap_or_default();
     writeln!(
         ctx.out,
-        "Upload deferred until {next}. {}.",
+        "Upload deferred: next try {}.{why} {}.",
+        render::ahead(next, now()),
         m::remain_buffered(waiting)
     )?;
     Ok(true)

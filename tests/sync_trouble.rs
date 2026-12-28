@@ -88,7 +88,11 @@ fn a_server_that_is_away_leaves_everything_in_the_buffer_and_the_next_run_sends_
     let calls = rig.paths_seen().len();
     let out = rig.run(&["sync"]);
     assert_eq!(out.code, 0);
-    assert!(out.text.contains("Upload deferred until"), "{}", out.text);
+    assert!(
+        out.text.contains("Upload deferred: next try in "),
+        "{}",
+        out.text
+    );
     assert_eq!(rig.paths_seen().len(), calls);
 
     // time passes; the server is back
@@ -103,6 +107,43 @@ fn a_server_that_is_away_leaves_everything_in_the_buffer_and_the_next_run_sends_
         "a success forgets the trouble"
     );
     assert_eq!(rig.sync_state("nextAttemptAt"), None);
+}
+
+#[test]
+fn the_wait_says_why_and_a_person_at_a_terminal_does_not_wait_out_our_own_backoff() {
+    let rig = Rig::ready();
+    rig.buffer(now_ms(), events(2));
+    let throttled = |asked: Option<u64>| {
+        rig.server.configure(|s| {
+            s.ingest.fail_next = (0..3)
+                .map(|_| (429, "RATE_LIMITED".into(), asked))
+                .collect();
+        });
+        assert_eq!(rig.run(&["sync"]).code, 1);
+        rig.server.configure(|s| s.ingest.fail_next.clear());
+    };
+
+    // The server asked for ten minutes: nobody goes before it.
+    throttled(Some(600));
+    let status = rig.run(&["status"]).text;
+    for says in ["in 10 min", "The server requested a pause (rate limit)."] {
+        assert!(status.contains(says), "{status}");
+    }
+    let calls = rig.paths_seen().len();
+    let out = rig.run_with(&["sync"], "", true, &[]);
+    assert!(out.text.contains("next try in 10 min."), "{}", out.text);
+    assert_eq!(rig.paths_seen().len(), calls);
+    assert_eq!(rig.buffered(), 2);
+
+    // Our own backoff holds the schedule, not the person.
+    rig.store().sync_delete(&["nextAttemptAt"]).unwrap();
+    throttled(None);
+    assert!(rig.run(&["sync"]).text.contains("Upload deferred"));
+    assert_eq!(rig.buffered(), 2);
+    let out = rig.run_with(&["sync"], "", true, &[]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert_eq!(rig.buffered(), 0);
+    assert!(!rig.run(&["status"]).text.contains("Next attempt"));
 }
 
 #[test]
@@ -225,7 +266,11 @@ fn a_next_attempt_further_out_than_any_server_may_ask_is_forgotten() {
     rig.buffer(now_ms(), events(1));
     let hours = Iso::from_millis(now_ms() + 20 * HOUR).unwrap().to_string();
     rig.store().sync_set("nextAttemptAt", &hours).unwrap();
-    assert!(rig.run(&["sync"]).text.contains("Upload deferred until"));
+    assert!(
+        rig.run(&["sync"])
+            .text
+            .contains("Upload deferred: next try in ")
+    );
     assert_eq!(rig.buffered(), 1);
 }
 

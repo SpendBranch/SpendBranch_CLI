@@ -369,6 +369,7 @@ fn local(codex_hook: State, scheduled: bool, problems: bool) -> Local {
         last_sent: Some("2026-11-30T10:41:00Z".into()),
         last_error: problems.then(|| "UNAVAILABLE".into()),
         next_attempt: problems.then(|| "2026-11-30T12:15:00Z".into()),
+        next_why: None,
         stuck: None,
         sources: vec![
             LocalSource {

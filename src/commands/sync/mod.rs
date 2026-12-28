@@ -278,4 +278,5 @@ pub(in crate::commands) use authorization::{
 };
 use collect::collect;
 use report::{not_read, read_step, summary, upload_step};
+pub(in crate::commands) use send::NEXT_WHY;
 use send::{preview, upload};

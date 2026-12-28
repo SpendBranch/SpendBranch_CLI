@@ -32,6 +32,21 @@ pub fn ago(at: Iso, now: Iso) -> String {
     }
 }
 
+/// How far ahead `at` is: what a person reads instead of a time in UTC.
+pub fn ahead(at: Iso, now: Iso) -> String {
+    let minutes = at
+        .millis()
+        .saturating_sub(now.millis())
+        .max(0)
+        .unsigned_abs()
+        .div_ceil(60_000);
+    match minutes {
+        0 => "at the next sync".into(),
+        m if m >= 120 => format!("in {} h", m.div_ceil(60)),
+        m => format!("in {m} min"),
+    }
+}
+
 /// How the agent's hook stands, and (Codex) when it last ran.
 pub struct HookView {
     pub state: crate::hooks::State,
@@ -53,6 +68,8 @@ pub struct Local {
     pub last_sent: Option<String>,
     pub last_error: Option<String>,
     pub next_attempt: Option<String>,
+    /// The code of the failure it waits for.
+    pub next_why: Option<String>,
     /// Items the server keeps failing on, and the code it gave for one of them.
     pub stuck: Option<(u64, String)>,
     pub sources: Vec<LocalSource>,
@@ -99,7 +116,7 @@ pub fn status(st: Style, remote: Option<&Remote>, local: &Local, now: Iso) -> St
     }
     lines.extend(folder_lines(st, &local.folders));
     lines.push(DIVIDER.into());
-    lines.extend(upload_lines(st, local, &mut warnings));
+    lines.extend(upload_lines(st, local, now, &mut warnings));
     if !warnings.is_empty() {
         lines.push(section("To fix"));
         for w in &warnings {
@@ -375,7 +392,7 @@ fn source_warnings(s: &LocalSource, now: Iso, outdated: bool) -> Vec<String> {
 }
 
 /// The buffer, when it was last sent, the schedule, and what has gone wrong.
-fn upload_lines(st: Style, local: &Local, warnings: &mut Vec<String>) -> Vec<String> {
+fn upload_lines(st: Style, local: &Local, now: Iso, warnings: &mut Vec<String>) -> Vec<String> {
     let mut waiting = format!("{} waiting", local.items);
     if local.coverage > 0 {
         waiting.push_str(&format!(
@@ -384,12 +401,13 @@ fn upload_lines(st: Style, local: &Local, warnings: &mut Vec<String>) -> Vec<Str
         ));
     }
     let mut out = vec![row("Upload", &waiting)];
-    for (label, value) in [
-        ("Last sent", &local.last_sent),
-        ("Next attempt", &local.next_attempt),
-    ] {
-        if let Some(v) = value.as_deref().and_then(Iso::parse) {
-            out.push(row(label, &v.to_string()));
+    if let Some(v) = local.last_sent.as_deref().and_then(Iso::parse) {
+        out.push(row("Last sent", &v.to_string()));
+    }
+    if let Some(v) = local.next_attempt.as_deref().and_then(Iso::parse) {
+        out.push(row("Next attempt", &ahead(v, now)));
+        if let Some(code) = &local.next_why {
+            warnings.push(m::last_try_failed(&m::failure_message(code)));
         }
     }
     out.push(row(
