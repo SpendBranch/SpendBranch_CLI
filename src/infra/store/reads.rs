@@ -217,7 +217,7 @@ impl Store {
             Ok(self.conn.query_row(sql, [], |r| r.get::<_, i64>(0))? as u64)
         };
         Ok((
-            one("SELECT COUNT(*) FROM spool")?,
+            one("SELECT items FROM spool_size")?,
             one("SELECT COUNT(*) FROM pending_coverage")?,
         ))
     }
