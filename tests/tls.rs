@@ -55,7 +55,7 @@ fn call(port: u16) -> Result<serde_json::Value, spendbranch::api::ApiFailure> {
 #[test]
 fn a_server_that_speaks_only_tls_1_2_is_refused_while_negotiating() {
     let (port, report) = serve_once(&[&rustls::version::TLS12]);
-    assert_eq!(call(port).unwrap_err().code, "NETWORK");
+    assert_eq!(call(port).unwrap_err().code, "TLS");
     let seen = report.join().unwrap();
     assert!(
         matches!(

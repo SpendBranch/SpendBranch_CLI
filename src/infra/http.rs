@@ -207,7 +207,7 @@ impl Client {
             }
         }
         let request = request.body(bytes).map_err(|_| ApiFailure::network())?;
-        let response = self.agent.run(request).map_err(|_| ApiFailure::network())?;
+        let response = self.agent.run(request).map_err(unreached)?;
         answer(response)
     }
 
@@ -233,6 +233,24 @@ impl Client {
     }
 }
 
+/// Why the server was not reached, as a fixed code: the error itself may carry the address of a
+/// proxy, with a password in it.
+pub fn unreached(error: ureq::Error) -> ApiFailure {
+    use ureq::Error::{
+        ConnectProxyFailed, HostNotFound, InvalidProxyUrl, Io, Rustls, Timeout, Tls,
+    };
+    let code = match &error {
+        HostNotFound => "HOST_NOT_FOUND",
+        Timeout(_) => "TIMEOUT",
+        Tls(_) | Rustls(_) => "TLS",
+        ConnectProxyFailed(_) | InvalidProxyUrl => "PROXY",
+        Io(e) if e.get_ref().is_some_and(|inner| inner.is::<rustls::Error>()) => "TLS",
+        Io(e) if e.kind() == std::io::ErrorKind::TimedOut => "TIMEOUT",
+        _ => return ApiFailure::network(),
+    };
+    ApiFailure::plain(0, code)
+}
+
 /// The status and body of a response (bounded), or the failure it stands for.
 fn answer(response: ureq::http::Response<ureq::Body>) -> Result<(u16, Vec<u8>), ApiFailure> {
     let status = response.status().as_u16();
@@ -249,7 +267,7 @@ fn answer(response: ureq::http::Response<ureq::Body>) -> Result<(u16, Vec<u8>), 
         .with_config()
         .limit(MAX_RESPONSE)
         .read_to_vec()
-        .map_err(|_| ApiFailure::network())?;
+        .map_err(unreached)?;
     if (200..300).contains(&status) {
         Ok((status, body))
     } else {

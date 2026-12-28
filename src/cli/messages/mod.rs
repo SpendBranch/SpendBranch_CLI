@@ -32,6 +32,10 @@ pub const OTEL_CODEX_REFUSED: &str = "Codex is not collected through OpenTelemet
 pub fn failure_message(code: &str) -> String {
     match code {
         "NETWORK" => "Could not reach the server. Check your network and server address (--server).".into(),
+        "HOST_NOT_FOUND" => "The server's name was not found. Check your connection, your DNS and the server address (--server).".into(),
+        "TIMEOUT" => "The server took too long to answer. Check your connection, then try again.".into(),
+        "TLS" => "No secure connection to the server: its certificate was not accepted, or something in between does not speak TLS 1.3. Behind a company proxy or antivirus, its certificate must be trusted by this system.".into(),
+        "PROXY" => "The proxy did not open a connection to the server. Check the proxy settings (HTTPS_PROXY).".into(),
         "UNAUTHENTICATED" => "This device was revoked, expired, or lost access. Run `spendbranch setup`.".into(),
         "COLLECTION_NOT_AUTHORIZED" => "The company has not authorized collection. Ask the organization owner.".into(),
         "FIELDS_NOT_AUTHORIZED" => "The company authorized a different field list for this source. Ask the owner to renew authorization.".into(),

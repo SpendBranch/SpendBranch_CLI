@@ -442,6 +442,50 @@ fn failures_on_the_wire_become_api_failures() {
 }
 
 #[test]
+fn what_kept_the_server_from_being_reached_is_a_fixed_code_and_never_the_proxy_address() {
+    use spendbranch::{cli::messages::failure_message, infra::http::unreached};
+    let proxy = "http://me:secret@proxy.example:3128";
+    for (error, code, says) in [
+        (ureq::Error::HostNotFound, "HOST_NOT_FOUND", "DNS"),
+        (
+            ureq::Error::Timeout(ureq::Timeout::Global),
+            "TIMEOUT",
+            "too long",
+        ),
+        (
+            ureq::Error::Io(std::io::Error::other(rustls::Error::HandshakeNotComplete)),
+            "TLS",
+            "certificate",
+        ),
+        (
+            ureq::Error::ConnectProxyFailed(proxy.into()),
+            "PROXY",
+            "HTTPS_PROXY",
+        ),
+        (ureq::Error::ConnectionFailed, "NETWORK", "network"),
+    ] {
+        let failure = unreached(error);
+        assert_eq!((failure.status, failure.code.as_str()), (0, code));
+        let text = failure_message(&failure.code);
+        assert!(text.contains(says), "{text}");
+        assert!(!format!("{failure} {text}").contains("secret"));
+    }
+}
+
+#[test]
+fn a_server_that_never_answers_is_a_timeout() {
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let c = Client::with_timeout(
+        ServerUrl::parse(&format!("http://127.0.0.1:{port}")).unwrap(),
+        VERSION,
+        std::time::Duration::from_millis(200),
+    );
+    let f = c.get::<Value>("/api/cli/v1/status", None).unwrap_err();
+    assert_eq!((f.status, f.code.as_str()), (0, "TIMEOUT"));
+}
+
+#[test]
 fn an_unreachable_server_is_a_network_failure() {
     let port = {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
