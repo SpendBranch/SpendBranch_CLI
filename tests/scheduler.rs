@@ -173,6 +173,31 @@ fn a_crontab_that_cannot_be_read_is_never_replaced() {
 }
 
 #[test]
+fn a_crontab_that_cannot_be_read_is_not_taken_for_an_empty_one_when_removing() {
+    let remove = |rig: &Rig| {
+        let env = rig.env_of(&[]);
+        scheduler::remove(&rig.system, &|k| env.get(k).cloned(), Platform::Linux)
+    };
+    let rig = Rig::new();
+    rig.system.answer(
+        "crontab -l",
+        1,
+        "cannot access the spool: Permission denied",
+    );
+    let why = remove(&rig).unwrap_err();
+    assert!(why.contains("Permission denied"), "{why}");
+    let rig = Rig::new();
+    rig.system.answer("crontab -l", 1, "no crontab for me");
+    assert_eq!(remove(&rig), Ok(false));
+    let rig = Rig::new();
+    rig.system
+        .missing
+        .borrow_mut()
+        .insert("crontab".to_string());
+    assert_eq!(remove(&rig), Ok(false), "a system without cron");
+}
+
+#[test]
 fn with_neither_systemd_nor_cron_it_says_so() {
     let rig = Rig::new();
     rig.system

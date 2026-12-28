@@ -268,7 +268,11 @@ pub fn remove(sys: &dyn System, env: Env, platform: Platform) -> Result<bool> {
     match platform {
         Platform::Linux => {
             let systemd = remove_systemd(sys, env)?;
-            Ok(remove_cron(sys)? | systemd)
+            // The timer was the schedule: a crontab that cannot be read holds no second one.
+            match remove_cron(sys) {
+                Err(why) if !systemd => Err(why),
+                cron => Ok(systemd | cron.unwrap_or(false)),
+            }
         }
         Platform::MacOs => remove_launchd(sys, env),
         Platform::Windows => {
@@ -311,9 +315,13 @@ fn remove_systemd(sys: &dyn System, env: Env) -> Result<bool> {
 }
 
 fn remove_cron(sys: &dyn System) -> Result<bool> {
-    let Some(current) = crontab(sys).ok().filter(|c| text::has_cron(c)) else {
+    if sys.run("crontab", &["-l"], None).is_err() {
+        return Ok(false); // This system has no crontab.
+    }
+    let current = crontab(sys)?;
+    if !text::has_cron(&current) {
         return Ok(false);
-    };
+    }
     tool(sys, "crontab", &["-"], Some(&text::cron_remove(&current)))?;
     Ok(true)
 }
