@@ -82,6 +82,18 @@ pub(super) enum Read {
 }
 
 impl Tally {
+    /// Whether something was left unread for want of room and something was sent since. The
+    /// reading starts over, and the numbers of the upload go on.
+    pub(super) fn again(&mut self) -> bool {
+        let left = self.sent_any && self.read.iter().any(|(_, read)| *read == Read::Full);
+        if left {
+            self.read.clear();
+            self.unread.clear();
+            self.import = None;
+        }
+        left
+    }
+
     pub(super) fn add(&mut self, code: &str, n: u64) {
         *self.rejected.entry(code.to_owned()).or_default() += n;
     }
@@ -131,8 +143,22 @@ fn start(ctx: &mut Ctx) -> Result<std::result::Result<Opened, i32>> {
     }))
 }
 
-/// Reads, then sends. `Some` is a run that ended early: what to say is already on the screen.
+/// Reads, then sends; once more when the buffer had no room for all of it: a first run with a
+/// long history does not leave the second agent for the next one. `Some` is a run that ended
+/// early: what to say is already on the screen.
 fn read_and_send(ctx: &mut Ctx, opened: &mut Opened, tally: &mut Tally) -> Result<Option<i32>> {
+    let code = read_and_send_once(ctx, opened, tally)?;
+    if code.is_some() || !tally.again() {
+        return Ok(code);
+    }
+    read_and_send_once(ctx, opened, tally)
+}
+
+fn read_and_send_once(
+    ctx: &mut Ctx,
+    opened: &mut Opened,
+    tally: &mut Tally,
+) -> Result<Option<i32>> {
     let store = &mut opened.account.store;
     let known = known(ctx, store, &opened.connection)?;
     collect(ctx, store, tally, known.answer.as_ref())?;
@@ -247,6 +273,15 @@ pub fn dry_run(ctx: &mut Ctx, import: Option<&Import>) -> Result<i32> {
 /// printed goes nested under it. Off a terminal (the schedule, the hooks) the lines stay as
 /// they were, for logs and grep.
 fn steps(ctx: &mut Ctx, opened: &mut Opened, tally: &mut Tally) -> Result<i32> {
+    let code = steps_once(ctx, opened, tally)?;
+    if code.is_some() || !tally.again() {
+        return Ok(code.unwrap_or(0));
+    }
+    writeln!(ctx.out)?;
+    Ok(steps_once(ctx, opened, tally)?.unwrap_or(0))
+}
+
+fn steps_once(ctx: &mut Ctx, opened: &mut Opened, tally: &mut Tally) -> Result<Option<i32>> {
     let store = &mut opened.account.store;
     let connection = &opened.connection;
     let (known, said) = captured(ctx, |ctx| {
@@ -264,7 +299,7 @@ fn steps(ctx: &mut Ctx, opened: &mut Opened, tally: &mut Tally) -> Result<i32> {
     let (mark, detail, more) = upload_step(tally, code);
     let said = more.iter().fold(said, |all, l| all + l + "\n");
     show_step(ctx, mark, "Upload", &detail, &said, false)?;
-    Ok(code.unwrap_or(0))
+    Ok(code)
 }
 
 mod authorization;

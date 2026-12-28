@@ -306,11 +306,9 @@ fn without_a_connection_or_a_source_it_says_what_to_do() {
     assert!(out.text.ends_with("Nothing new to upload.\n"));
 }
 
-#[test]
-fn a_full_buffer_refuses_the_read_saves_nothing_and_records_a_gap() {
-    let rig = Rig::ready();
-    // One observation built through the contract, then 100 000 copies that differ in the
-    // event id: going through JSON for each one took most of this test's time.
+/// The buffer with no room left: one observation built through the contract, then 100 000 copies
+/// that differ in the event id (going through JSON for each one took most of the test's time).
+fn fill(rig: &Rig) {
     let template = observation("codex", "s1", "e000000", &at_now());
     let items: Vec<_> = (0..100_000)
         .map(|i| {
@@ -320,12 +318,10 @@ fn a_full_buffer_refuses_the_read_saves_nothing_and_records_a_gap() {
         })
         .collect();
     rig.buffer(now_ms(), items);
-    // the device is revoked, so the run stops after reading and the gap stays where it can be seen
-    rig.server.configure(|s| {
-        for d in s.devices.values_mut() {
-            d.active = false;
-        }
-    });
+}
+
+/// A Claude Code folder with one session of one event, and where it is.
+fn one_claude_session(rig: &Rig) -> String {
     let projects = rig.dir.path().join("claude/projects/p");
     std::fs::create_dir_all(&projects).unwrap();
     let file = projects.join("s1.jsonl");
@@ -342,9 +338,42 @@ fn a_full_buffer_refuses_the_read_saves_nothing_and_records_a_gap() {
         .unwrap()
         .set_modified(old)
         .unwrap();
-    let dir = rig.dir.path().join("claude");
+    rig.dir.path().join("claude").to_str().unwrap().to_owned()
+}
+
+#[test]
+fn what_did_not_fit_is_read_and_sent_in_the_same_run_once_there_is_room() {
+    let rig = Rig::ready();
+    fill(&rig);
+    let dir = one_claude_session(&rig);
     let env = [
-        ("CLAUDE_CONFIG_DIR", dir.to_str().unwrap()),
+        ("CLAUDE_CONFIG_DIR", dir.as_str()),
+        ("CODEX_HOME", "/nonexistent/codex"),
+    ];
+    let out = rig.run_with(&["sync"], "", false, &env);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert_eq!(out.text.matches("the local buffer is full").count(), 1);
+    assert!(
+        out.text.contains("Uploaded 100001 usage events."),
+        "{}",
+        out.text
+    );
+    assert_eq!(rig.store().pending_counts().unwrap(), (0, 0));
+}
+
+#[test]
+fn a_full_buffer_refuses_the_read_saves_nothing_and_records_a_gap() {
+    let rig = Rig::ready();
+    fill(&rig);
+    // the device is revoked, so the run stops after reading and the gap stays where it can be seen
+    rig.server.configure(|s| {
+        for d in s.devices.values_mut() {
+            d.active = false;
+        }
+    });
+    let dir = one_claude_session(&rig);
+    let env = [
+        ("CLAUDE_CONFIG_DIR", dir.as_str()),
         ("CODEX_HOME", "/nonexistent/codex"),
     ];
     let out = rig.run_with(&["sync"], "", false, &env);
