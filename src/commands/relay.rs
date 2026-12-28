@@ -81,9 +81,15 @@ pub(super) fn run(ctx: &mut Ctx, port: Option<u16>) -> Result<i32> {
     // still signed afresh, over the gzipped bytes that go on the wire.
     let client = Client::with_timeout(server, VERSION, FORWARD_WAIT);
     let forward = move |payload: &Value| -> std::result::Result<u64, String> {
-        // Asked for every batch: both may change while the relay runs.
-        let store = Store::open(dir);
-        if let Some(why) = kept_here(&store) {
+        // Uninstalled while the relay ran: opening the state would create it again.
+        if !Store::exists(dir) {
+            return Err(m::NOT_CONNECTED.into());
+        }
+        // Asked for every batch: both may change while the relay runs. A state that cannot be read
+        // may be readable in a moment, so the agent is left to send the batch again.
+        let unreadable = || m::RELAY_STATE_UNREADABLE.to_owned();
+        let store = Store::open(dir).map_err(|_| unreadable())?;
+        if let Some(why) = why_kept(&store).map_err(|_| unreadable())? {
             let _ = held.send(Event::Held(why));
             // Answered as taken, so the agent does not send it again.
             return Ok(relay::records_in(payload));
@@ -150,11 +156,10 @@ impl Using {
 
     fn now(
         &mut self,
-        store: &crate::infra::store::Result<Store>,
+        store: &Store,
         keys: &dyn KeyStore,
     ) -> std::result::Result<Arc<Connection>, String> {
         let unreadable = || m::RELAY_STATE_UNREADABLE.to_owned();
-        let store = store.as_ref().map_err(|_| unreadable())?;
         let stamp = Self::stamp(store).map_err(|_| unreadable())?;
         let changing = stamp[2].is_some();
         let read_at = account::now().millis();
@@ -179,15 +184,7 @@ impl Using {
     }
 }
 
-/// Why nothing may leave now. A state that cannot be read is a reason too.
-fn kept_here(store: &crate::infra::store::Result<Store>) -> Option<String> {
-    let unreadable = || Some(m::RELAY_STATE_UNREADABLE.into());
-    match store {
-        Ok(store) => why_kept(store).unwrap_or_else(|_| unreadable()),
-        Err(_) => unreadable(),
-    }
-}
-
+/// Why nothing may leave now.
 fn why_kept(store: &Store) -> Result<Option<String>> {
     if !store.source_enabled(Source::ClaudeCode)? {
         return Ok(Some(m::RELAY_PAUSED.into()));

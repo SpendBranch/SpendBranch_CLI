@@ -698,6 +698,31 @@ fn a_key_changed_while_the_relay_runs_is_the_one_it_signs_with() {
 }
 
 #[test]
+fn a_state_that_cannot_be_read_leaves_the_batch_with_the_agent_and_an_uninstall_stays_done() {
+    let rig = Rig::ready();
+    let (_, token) = agent_endpoint(&rig);
+    let port = free_port();
+    let _child = start_program(&rig, port);
+    let state = rig.dir.path().join("state.db");
+    let set_version = |version: i64| {
+        let conn = rusqlite::Connection::open(&state).unwrap();
+        conn.pragma_update(None, "user_version", version).unwrap();
+    };
+    let version: i64 = rusqlite::Connection::open(&state)
+        .unwrap()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    set_version(version + 1); // of a newer build: refused when opened
+    assert_eq!(post_to(port, &token, &sample()).0, 502);
+    set_version(version);
+    assert_eq!(post_to(port, &token, &sample()).0, 200);
+
+    fs::remove_file(&state).unwrap();
+    assert_eq!(post_to(port, &token, &sample()).0, 502);
+    assert!(!state.exists(), "the relay does not bring it back");
+}
+
+#[test]
 fn after_a_login_to_another_organization_the_relay_sends_nothing_until_it_is_started_again() {
     let rig = Rig::ready();
     let (_, token) = agent_endpoint(&rig);
