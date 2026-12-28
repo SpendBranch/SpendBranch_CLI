@@ -338,7 +338,7 @@ fn errors_that_need_the_person_stop_the_run_and_keep_the_buffer() {
         (
             415,
             "UNSUPPORTED_MEDIA_TYPE",
-            "The server did not accept the upload format. A proxy in between may be changing requests; check the server address (--server).".to_owned(),
+            "The server did not accept the upload format. A proxy in between may be changing requests. To use another address, run `spendbranch setup --relogin --server <URL>`.".to_owned(),
         ),
     ] {
         let rig = Rig::ready();

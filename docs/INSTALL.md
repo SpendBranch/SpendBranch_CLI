@@ -2,7 +2,8 @@
 
 The CLI is one program. Install it once per computer, outside any project. It reads only what your
 company authorized from Claude Code, Codex, Cursor and GitHub Copilot sessions, and sends metadata:
-IDs, model, token counts, repository, branch and the identifier of the provider account that pays.
+IDs, model, token counts, speed tier, inference region, repository, branch and the identifier of the
+provider account that pays.
 Prompts, responses, code and local paths never leave your computer. Inline ghost-text completions in
 Copilot leave no local session log and are not collected.
 [What leaves your machine](https://spendbranch.com/docs/what-leaves) explains every field.
@@ -279,6 +280,6 @@ If the program is already gone, remove what is left:
 | PATH | the line marked `# added by the SpendBranch CLI installer` in `~/.profile`, `~/.bashrc`, `~/.bash_profile`, `~/.zshrc`, and `~/.config/fish/conf.d/spendbranch.fish` | that folder in your user `Path` |
 | Data | `~/.config/spendbranch` (or `$XDG_CONFIG_HOME/spendbranch`) | `%APPDATA%\spendbranch` |
 | Hooks | the `spendbranch hook` entries in `~/.claude/settings.json` and `~/.codex/hooks.json`, and the `.spendbranch.bak` file beside each | the same, under your user folder |
-| Schedule | `systemctl --user disable --now spendbranch-sync.timer` (or the `# spendbranch-sync` crontab lines); macOS: `launchctl remove com.spendbranch.sync` | `schtasks /Delete /TN SpendBranchSync /F` |
+| Schedule | `systemctl --user disable --now spendbranch-sync.timer` (or the `# spendbranch-sync` crontab lines); macOS: `launchctl unload ~/Library/LaunchAgents/com.spendbranch.sync.plist`, then delete that file | `schtasks /Delete /TN SpendBranchSync /F` |
 
 The device stays registered until it expires; revoke it in "My devices" on the web.

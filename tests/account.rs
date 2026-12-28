@@ -1225,6 +1225,7 @@ fn a_key_in_a_keychain_that_cannot_be_opened_is_not_said_to_be_deleted() {
             "{}",
             out.text
         );
+        assert_eq!(out.code, 1, "a key left behind is not a success");
         assert!(!out.text.contains(messages::LOGOUT_LOCAL_DELETED));
     }
 }

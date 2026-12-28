@@ -92,7 +92,7 @@ fn say_kept(ctx: &mut Ctx, kept: &[String]) -> Result<i32> {
     for why in kept {
         writeln!(ctx.out, "Could not delete the stored key: {why}")?;
     }
-    Ok(0)
+    Ok(i32::from(!kept.is_empty()))
 }
 
 pub fn logout(ctx: &mut Ctx) -> Result<i32> {
@@ -113,14 +113,14 @@ pub fn logout(ctx: &mut Ctx) -> Result<i32> {
         }
     };
     say(ctx, said, 0)?;
-    say_kept(ctx, &kept)?;
+    let code = say_kept(ctx, &kept)?;
     if kept.is_empty() {
         say(ctx, m::LOGOUT_LOCAL_DELETED, 0)?;
     }
     repair::schedule_removed(ctx)?;
     match scheduler::remove(ctx.system, ctx.env, ctx.system.platform()) {
-        Ok(true) => say(ctx, m::SCHEDULER_REMOVED, 0),
-        Ok(false) => Ok(0),
-        Err(why) => say(ctx, &m::scheduler_not_removed(&why), 0),
+        Ok(true) => say(ctx, m::SCHEDULER_REMOVED, code),
+        Ok(false) => Ok(code),
+        Err(why) => say(ctx, &m::scheduler_not_removed(&why), 1),
     }
 }

@@ -571,6 +571,14 @@ fn logout_removes_the_scheduled_sync() {
     assert!(!rig.run(&["logout"]).text.contains("Scheduled"));
 }
 
+#[test]
+fn a_connected_device_still_says_that_the_server_address_is_not_valid() {
+    let rig = Rig::ready();
+    let out = rig.run(&["setup", "--server", "not a url"]);
+    assert_eq!(out.code, 2, "{}", out.text);
+    assert!(out.text.contains(m::INVALID_SERVER), "{}", out.text);
+}
+
 /// Columns on screen: escape codes take none.
 fn columns(line: &str) -> usize {
     let mut n = 0;

@@ -63,9 +63,19 @@ pub fn run_with(args: &[String], env: Env, io: &mut Io) -> i32 {
                 let _ = writeln!(io.out, "{refused}");
                 return 1;
             }
+            // Whoever was reading closed the pipe (`spendbranch status | head`): nothing to say.
+            if e.downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe)
+            {
+                return 1;
+            }
             // `eprintln!` panics when stderr cannot be written; a failed message is no reason to crash.
             let what = match e.downcast_ref::<store::Error>() {
-                Some(store::Error::Sqlite(_)) => "Could not use the local state",
+                Some(
+                    store::Error::Sqlite(_)
+                    | store::Error::NewerSchema { .. }
+                    | store::Error::BadSchemaVersion(_),
+                ) => "Could not use the local state",
                 _ => "unexpected error",
             };
             let _ = writeln!(std::io::stderr(), "{what}: {e}");

@@ -82,7 +82,11 @@ fn run_sized(
 fn run_in(home: &Path, args: &[&str]) -> (i32, String) {
     // On Windows the data folder is only used inside the profile.
     let home = home.to_str().unwrap();
-    let vars = [("SPENDBRANCH_HOME", home), ("USERPROFILE", home)];
+    let vars = [
+        ("SPENDBRANCH_HOME", home),
+        ("USERPROFILE", home),
+        ("HOME", home),
+    ];
     run_env(args, &vars, false)
 }
 
@@ -413,6 +417,21 @@ fn a_paired_device_gets_past_the_connection_check() {
     assert!(out.contains(messages::LOGOUT_LOCAL_DELETED), "{out}");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_logout_that_could_not_remove_the_schedule_is_not_a_success() {
+    let dir = tempfile::tempdir().unwrap();
+    Store::open(dir.path())
+        .unwrap()
+        .meta_set("device_id", "dev_synthetic")
+        .unwrap();
+    // With no home folder, where the schedule is kept cannot be known.
+    let vars = [("SPENDBRANCH_HOME", dir.path().to_str().unwrap())];
+    let (code, out) = run_env(&["logout"], &vars, false);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("Could not remove the scheduled sync"), "{out}");
+}
+
 #[test]
 fn sync_yields_when_another_process_holds_the_lock() {
     let dir = tempfile::tempdir().unwrap();
@@ -440,11 +459,62 @@ fn an_unusable_data_folder_is_an_unexpected_error() {
 }
 
 #[test]
+fn a_state_from_a_newer_version_says_which_command_updates_this_one() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(Store::open(dir.path()).unwrap());
+    rusqlite::Connection::open(dir.path().join("state.db"))
+        .unwrap()
+        .pragma_update(None, "user_version", 999)
+        .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_spendbranch"))
+        .env("SPENDBRANCH_KEY_STORE", "file")
+        .env("SPENDBRANCH_HOME", dir.path())
+        .arg("status")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        said.starts_with("Could not use the local state: "),
+        "{said}"
+    );
+    assert!(said.contains("Run `spendbranch update`"), "{said}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reader_that_closes_the_pipe_early_gets_no_error_message() {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let out = Command::new(env!("CARGO_BIN_EXE_spendbranch"))
+        .arg("--help")
+        .stdout(writer)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+}
+
+#[test]
+fn a_clock_one_minute_off_is_said_in_the_singular() {
+    let failure = spendbranch::api::ApiFailure {
+        server_time_ms: Some(0),
+        ..spendbranch::api::ApiFailure::plain(400, "CLOCK_SKEW")
+    };
+    let said = messages::failure_text(&failure, 60_000);
+    assert!(said.contains("about 1 minute ahead of"), "{said}");
+}
+
+#[test]
+fn a_rejected_line_ends_without_a_period_of_its_own() {
+    assert!(!messages::rejected_line("SESSION_OWNED", 2).ends_with('.'));
+}
+
+#[test]
 fn failure_messages_are_english_and_never_echo_unknown_input_verbatim_as_a_code_name() {
     for (code, text) in [
         (
             "NETWORK",
-            "Could not reach the server. Check your network and server address (--server).",
+            "Could not reach the server. Check your network. To use another address, run `spendbranch setup --relogin --server <URL>`.",
         ),
         (
             "UNAUTHENTICATED",
@@ -460,15 +530,21 @@ fn failure_messages_are_english_and_never_echo_unknown_input_verbatim_as_a_code_
         ),
         (
             "UNSUPPORTED_MEDIA_TYPE",
-            "The server did not accept the upload format. A proxy in between may be changing requests; check the server address (--server).",
+            "The server did not accept the upload format. A proxy in between may be changing requests. To use another address, run `spendbranch setup --relogin --server <URL>`.",
         ),
         (
             "UNAVAILABLE",
             "The server is temporarily unavailable. Try again later.",
         ),
-        ("PLAN_REQUIRED", "The organization has no active plan."),
+        (
+            "PLAN_REQUIRED",
+            "The organization has no active plan. Ask the organization owner to choose one.",
+        ),
         ("RATE_LIMITED", "The server requested a pause (rate limit)."),
-        ("INTERNAL", "The server failed to receive the data."),
+        (
+            "INTERNAL",
+            "The server failed to receive the data. Try again later.",
+        ),
         (
             "SOMETHING_NEW",
             "The server rejected the request (SOMETHING_NEW).",

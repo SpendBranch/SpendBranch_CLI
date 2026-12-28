@@ -191,7 +191,10 @@ pub const COMMAND_HELP: [CommandHelp; 13] = [
     CommandHelp {
         name: "logout",
         usage: "",
-        about: &["Revokes this device on the server and deletes its local credentials."],
+        about: &[
+            "Revokes this device on the server, deletes its local credentials",
+            "and removes the scheduled sync.",
+        ],
         options: &[],
     },
     CommandHelp {

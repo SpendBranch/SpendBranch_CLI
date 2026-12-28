@@ -323,13 +323,15 @@ fn connect(ctx: &mut Ctx, server: Option<String>, relogin: bool) -> Result<i32> 
     if !relogin {
         match account::load(&account)? {
             Loaded::Ready(c) => {
-                let differs = explicit
-                    .as_deref()
-                    .and_then(|t| ServerUrl::parse(t).ok())
-                    .is_some_and(|s| s.base() != c.server.base());
-                if differs {
-                    let wanted = explicit.unwrap_or_default();
-                    return say(ctx, &m::setup_server_differs(&c.server.base(), &wanted), 1);
+                if let Some(wanted) = &explicit {
+                    match ServerUrl::parse(wanted) {
+                        Ok(s) if s.base() == c.server.base() => {}
+                        Ok(_) => {
+                            let text = m::setup_server_differs(&c.server.base(), wanted);
+                            return say(ctx, &text, 1);
+                        }
+                        Err(e) => return say(ctx, &format!("{}: {e}", m::INVALID_SERVER), 2),
+                    }
                 }
                 match account::status_of(&c) {
                     Ok(view) => {

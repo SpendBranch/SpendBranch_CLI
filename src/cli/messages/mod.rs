@@ -20,7 +20,8 @@ pub use update::*;
 pub const NOT_CONNECTED: &str =
     "This device is not connected to an organization. Run `spendbranch setup`.";
 pub const ALREADY_DISCONNECTED: &str = "This device was already disconnected.";
-pub const SYNC_RUNNING: &str = "Another `spendbranch sync` is running on this device.";
+pub const SYNC_RUNNING: &str =
+    "Another `spendbranch sync` is running on this device. Run this again when it ends.";
 
 pub const USAGE_SETUP: &str = "Usage: spendbranch setup [--server URL] [--source claude-code|codex|cursor|copilot] [--relogin]";
 pub const USAGE_ENABLE: &str = "Usage: spendbranch enable <claude-code|codex|cursor|copilot>";
@@ -35,24 +36,24 @@ pub fn last_try_failed(why: &str) -> String {
 
 pub fn failure_message(code: &str) -> String {
     match code {
-        "NETWORK" => "Could not reach the server. Check your network and server address (--server).".into(),
-        "HOST_NOT_FOUND" => "The address of the server, or of the proxy if one is set, was not found. Check your connection, your DNS and the server address (--server).".into(),
+        "NETWORK" => "Could not reach the server. Check your network. To use another address, run `spendbranch setup --relogin --server <URL>`.".into(),
+        "HOST_NOT_FOUND" => "The address of the server, or of the proxy if one is set, was not found. Check your connection and your DNS. To use another address, run `spendbranch setup --relogin --server <URL>`.".into(),
         "TIMEOUT" => "The server took too long to answer. Check your connection, then try again.".into(),
         "TLS" => "No secure connection to the server: its certificate was not accepted, or something in between does not speak TLS 1.3. Behind a company proxy or antivirus, its certificate must be trusted by this system.".into(),
         "PROXY" => "The proxy did not open a connection to the server. Check the proxy settings (HTTPS_PROXY).".into(),
         "UNAUTHENTICATED" => "This device was revoked, expired, or lost access. Run `spendbranch setup`.".into(),
         "COLLECTION_NOT_AUTHORIZED" => "The company has not authorized collection. Ask the organization owner.".into(),
         "FIELDS_NOT_AUTHORIZED" => "The company authorized a different field list for this source. Ask the owner to renew authorization.".into(),
-        "PLAN_REQUIRED" => "The organization has no active plan.".into(),
+        "PLAN_REQUIRED" => "The organization has no active plan. Ask the organization owner to choose one.".into(),
         "FORBIDDEN" => "Your role does not allow collection. Ask an organization admin for the developer role.".into(),
         "RATE_LIMITED" => "The server requested a pause (rate limit).".into(),
         "CLOCK_SKEW" => "Your computer's clock is out of step with the server's. Fix the date and time, then try again.".into(),
         "BEFORE_COLLECTION_WINDOW" => "Events are from before the collection window.".into(),
         "SESSION_OWNED" => "This session already belongs to another member. Only the person who ran it can send its usage.".into(),
-        "INTERNAL" => "The server failed to receive the data.".into(),
+        "INTERNAL" => "The server failed to receive the data. Try again later.".into(),
         "VALIDATION_FAILED" => "The server refused the data as out of contract. Run `spendbranch update`; if it keeps happening, report it.".into(),
         "PAYLOAD_TOO_LARGE" => "The data sent was too large for the server.".into(),
-        "UNSUPPORTED_MEDIA_TYPE" => "The server did not accept the upload format. A proxy in between may be changing requests; check the server address (--server).".into(),
+        "UNSUPPORTED_MEDIA_TYPE" => "The server did not accept the upload format. A proxy in between may be changing requests. To use another address, run `spendbranch setup --relogin --server <URL>`.".into(),
         "UNAVAILABLE" => "The server is temporarily unavailable. Try again later.".into(),
         other if is_plain_code(other) => format!("The server rejected the request ({other})."),
         _ => "The server rejected the request.".into(),
@@ -64,10 +65,10 @@ pub fn failure_text(failure: &ApiFailure, local_now_ms: i64) -> String {
     match (failure.code.as_str(), failure.server_time_ms) {
         ("CLOCK_SKEW", Some(server)) => {
             let minutes = (local_now_ms - server) / 60_000;
+            let off = count(minutes.unsigned_abs(), "minute");
             let side = if minutes >= 0 { "ahead of" } else { "behind" };
             format!(
-                "Your computer's clock is about {} minutes {side} the server's. Fix the date and time, then try again.",
-                minutes.abs()
+                "Your computer's clock is about {off} {side} the server's. Fix the date and time, then try again."
             )
         }
         _ => failure_message(&failure.code),
@@ -169,7 +170,7 @@ pub fn rejected_line(code: &str, n: u64) -> String {
         }
         other => format!(
             "{events} rejected by the server: {}",
-            failure_message(other)
+            failure_message(other).trim_end_matches('.')
         ),
     }
 }

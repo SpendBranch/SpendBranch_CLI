@@ -59,7 +59,7 @@ impl fmt::Display for Error {
             Error::Json(e) => write!(f, "{e}"),
             Error::NewerSchema { found, known } => write!(
                 f,
-                "state.db is from a newer spendbranch (schema {found}, this build knows {known}); update the CLI"
+                "state.db is from a newer spendbranch (schema {found}, this build knows {known}). Run `spendbranch update`"
             ),
             Error::BadSchemaVersion(found) => {
                 write!(f, "state.db has an invalid schema version ({found})")
