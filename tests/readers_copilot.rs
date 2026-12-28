@@ -715,7 +715,11 @@ fn sent_of_windows(
     for (name, folders) in windows {
         let file = home.join("files").join(format!("{name}.code-workspace"));
         if let Some(folders) = folders {
-            fs::write(&file, json!({ "folders": folders }).to_string()).unwrap();
+            let text = match folders {
+                serde_json::Value::String(written_by_hand) => written_by_hand,
+                folders => json!({ "folders": folders }).to_string(),
+            };
+            fs::write(&file, text).unwrap();
         }
         let ws_dir = rig.ws_root().join(name);
         fs::create_dir_all(&ws_dir).unwrap();
@@ -752,6 +756,23 @@ fn a_window_of_several_folders_is_left_out_when_any_of_them_is() {
             "fine",
             Some(json!([{ "path": "../work" }, { "path": "../other" }])),
         ),
+    ];
+    assert_eq!(sent_of_windows(Mode::Except, "personal", windows), ["fine"]);
+}
+
+#[test]
+fn a_workspace_file_with_comments_still_leaves_its_window_out() {
+    let by_hand = |second: &str| {
+        json!(format!(
+            "// mine: \"personal\"\n{{ /* the\nfolders */ \"folders\": [\n\
+             {{ \"path\": \"../work\" }}, // the \"job\", ]\n\
+             {{ \"path\": \"{second}\", }},\n],\n\
+             \"settings\": {{ \"a\": \"https://x.test/*,]\\\"//\" }} }}\n"
+        ))
+    };
+    let windows = [
+        ("mixed", Some(by_hand("../personal"))),
+        ("fine", Some(by_hand("../other"))),
     ];
     assert_eq!(sent_of_windows(Mode::Except, "personal", windows), ["fine"]);
 }

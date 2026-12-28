@@ -194,7 +194,7 @@ fn read_workspace_place(ws_dir: &Path) -> Place {
         let beside = file.parent()?;
         // A file on another machine is not opened: it would contact that machine.
         let list = (!is_network_path(&file.to_string_lossy()))
-            .then(|| json_of::<CodeWorkspace>(&file))
+            .then(|| commented_json_of::<CodeWorkspace>(&file))
             .flatten();
         let Some(list) = list else {
             // Not read, gone or not understood: the folder the file is in is all that is known.
@@ -227,8 +227,58 @@ fn plain(path: &Path) -> Option<String> {
 }
 
 fn json_of<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
-    if !is_real_file(path) {
-        return None;
+    serde_json::from_str(&text_of(path)?).ok()
+}
+
+/// The files of VS Code a person edits take comments and a comma after the last item.
+fn commented_json_of<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    serde_json::from_str(&plain_json(&text_of(path)?)).ok()
+}
+
+fn text_of(path: &Path) -> Option<String> {
+    is_real_file(path)
+        .then(|| fs::read_to_string(path).ok())
+        .flatten()
+}
+
+/// The text without its comments and the commas before a closing bracket.
+fn plain_json(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut rest = text.strip_prefix('\u{feff}').unwrap_or(text);
+    while let Some(next) = rest.chars().next() {
+        let taken = if next == '"' {
+            string_len(rest)
+        } else if rest.starts_with("//") {
+            rest = rest.find('\n').map_or("", |end| &rest[end..]);
+            continue;
+        } else if rest.starts_with("/*") {
+            rest = rest.find("*/").map_or("", |end| &rest[end + 2..]);
+            continue;
+        } else {
+            next.len_utf8()
+        };
+        if matches!(next, ']' | '}') {
+            let kept = plain.trim_end();
+            if let Some(before) = kept.strip_suffix(',') {
+                plain.truncate(before.len());
+            }
+        }
+        plain.push_str(&rest[..taken]);
+        rest = &rest[taken..];
     }
-    serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
+    plain
+}
+
+/// The length of the string `text` starts with, its quotes included.
+fn string_len(text: &str) -> usize {
+    let mut escaped = false;
+    for (at, c) in text.char_indices().skip(1) {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '"' => return at + 1,
+            _ => {}
+        }
+    }
+    text.len()
 }
