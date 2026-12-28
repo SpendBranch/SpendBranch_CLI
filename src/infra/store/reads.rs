@@ -122,17 +122,10 @@ impl Store {
         }
         // An event more than a day ahead of this clock cannot be right: it never enters the buffer.
         let latest = outcome.read_at.millis() + crate::sync::CLOCK_SKEW_CAP_MS;
-        let (mut payloads, mut folders, mut future) = (Vec::new(), Vec::new(), 0usize);
-        for (i, observation) in outcome.observations.iter().enumerate() {
-            if observation.occurred_at.millis() > latest {
-                future += 1;
-                continue;
-            }
-            payloads.push(serde_json::to_string(observation)?);
-            folders.push((
-                outcome.folders.get(i).and_then(Option::as_deref),
-                outcome.named_by.get(&i).map(|f| &**f),
-            ));
+        let mut size = Size::default();
+        for observation in entering(outcome, latest).map(|(_, o)| o) {
+            serde_json::to_writer(&mut size, observation)?;
+            size.items += 1;
         }
         // Immediate: take the write lock now, waiting for it. A transaction that starts as a
         // read and later wants to write fails at once if another process wrote in between.
@@ -142,11 +135,11 @@ impl Store {
         if paused(&tx, outcome.source.name())? || filter::version(&tx)? != outcome.filter_version {
             return Ok(Commit::Dropped);
         }
-        if !fits(&tx, outcome.source.name(), &payloads, limits)? {
+        if !fits(&tx, outcome.source.name(), &size, limits)? {
             return Ok(Commit::Full); // the transaction is dropped: nothing is written
         }
         let name = outcome.source.name();
-        write_buffer(&tx, outcome, &payloads, &folders, future)?;
+        write_buffer(&tx, outcome, latest, size.items)?;
         write_seen(&tx, name, outcome)?;
         write_cursors(&tx, name, outcome)?;
         write_unsupported(&tx, name, outcome)?;
@@ -226,17 +219,44 @@ impl Store {
     }
 }
 
+/// The observations that go into the buffer, each with its place in the read: one made after
+/// `latest` stays out.
+fn entering(
+    outcome: &ReadOutcome,
+    latest: i64,
+) -> impl Iterator<Item = (usize, &crate::contract::UsageObservation)> {
+    let all = outcome.observations.iter().enumerate();
+    all.filter(move |(_, o)| o.occurred_at.millis() <= latest)
+}
+
+/// How much the observations take as text, counted without keeping the text.
+#[derive(Default)]
+struct Size {
+    items: u64,
+    bytes: u64,
+}
+
+impl std::io::Write for Size {
+    fn write(&mut self, text: &[u8]) -> std::io::Result<usize> {
+        self.bytes += text.len() as u64;
+        Ok(text.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Whether the new payloads fit in the buffer, by count and by size (see [`SpoolLimits`]).
-fn fits(tx: &Transaction, source: &str, payloads: &[String], limits: SpoolLimits) -> Result<bool> {
-    if payloads.is_empty() {
+fn fits(tx: &Transaction, source: &str, size: &Size, limits: SpoolLimits) -> Result<bool> {
+    if size.items == 0 {
         return Ok(true);
     }
     let (items, bytes): (i64, i64) =
         tx.query_row("SELECT items, bytes FROM spool_size", [], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })?;
-    let added: u64 = payloads.iter().map(|p| p.len() as u64 + 1).sum();
-    let count = payloads.len() as u64;
+    let (count, added) = (size.items, size.bytes + size.items);
     if items as u64 + count <= limits.items && bytes as u64 + added <= limits.bytes {
         return Ok(true);
     }
@@ -253,31 +273,26 @@ fn waits(tx: &Transaction, source: &str) -> Result<bool> {
 
 /// The observations and the coverage reports, and the count of events turned away for being in
 /// the future.
-fn write_buffer(
-    tx: &Transaction,
-    outcome: &ReadOutcome,
-    payloads: &[String],
-    folders: &[(Option<&Folder>, Option<&Folder>)],
-    future: usize,
-) -> Result<()> {
+fn write_buffer(tx: &Transaction, outcome: &ReadOutcome, latest: i64, entered: u64) -> Result<()> {
     let mut insert = tx.prepare_cached(
         "INSERT INTO spool(payload, queued_at, folder, begun_in) VALUES(?1, ?2, ?3, ?4)",
     )?;
-    let text = |folder: &Option<&Folder>| folder.map(serde_json::to_string).transpose();
-    for (payload, (folder, begun_in)) in payloads.iter().zip(folders) {
+    let text = |folder: Option<&Folder>| folder.map(serde_json::to_string).transpose();
+    for (i, observation) in entering(outcome, latest) {
         // Written out row by row: the texts of every row at once are a lot to hold.
         insert.execute(params![
-            payload,
+            serde_json::to_string(observation)?,
             outcome.read_at.millis(),
-            text(folder)?,
-            text(begun_in)?
+            text(outcome.folders.get(i).and_then(Option::as_deref))?,
+            text(outcome.named_by.get(&i).map(|f| &**f))?
         ])?;
     }
+    let future = outcome.observations.len() as i64 - entered as i64;
     if future > 0 {
         tx.execute(
             "INSERT INTO rejected(code, count) VALUES('INVALID_LOCAL', ?1)
              ON CONFLICT(code) DO UPDATE SET count = count + excluded.count",
-            [future as i64],
+            [future],
         )?;
     }
     let mut insert = tx.prepare_cached("INSERT INTO pending_coverage(payload) VALUES(?1)")?;

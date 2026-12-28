@@ -331,3 +331,103 @@ fn a_first_sync_of_a_big_transcript_stays_under_30_mb() {
         assert!(took < Duration::from_secs(10), "200 MiB took {took:?}");
     }
 }
+
+/// One answer with its counters, as a line of a Claude Code transcript.
+fn answer(session: &str, request: &str, cwd: &str) -> String {
+    format!(
+        r#"{{"type":"assistant","sessionId":"{session}","requestId":"{request}","timestamp":"2026-11-15T10:00:00Z","version":"2.1.300","cwd":{cwd:?},"message":{{"id":"m_{request}","model":"claude-test-1","usage":{{"input_tokens":10,"output_tokens":20}}}}}}"#
+    )
+}
+
+/// The first sync of someone with sessions in 500 folders asks git about each one.
+#[test]
+#[ignore = "slow; run in release mode with the others"]
+fn a_first_sync_over_500_repositories_stays_within_budget() {
+    let rig = rig::Rig::ready();
+    let projects = rig.dir.path().join(".claude/projects/p");
+    fs::create_dir_all(&projects).unwrap();
+    for i in 0..500 {
+        let folder = rig.dir.path().join(format!("work/r{i}"));
+        fs::create_dir_all(folder.join(".git/objects")).unwrap();
+        fs::create_dir_all(folder.join(".git/refs")).unwrap();
+        fs::write(folder.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(
+            folder.join(".git/config"),
+            format!("[remote \"origin\"]\n\turl = https://github.com/acme/r{i}.git\n"),
+        )
+        .unwrap();
+        let file = projects.join(format!("s{i}.jsonl"));
+        let line = answer(&format!("s{i}"), &format!("r{i}"), folder.to_str().unwrap());
+        fs::write(&file, format!("{line}\n")).unwrap();
+        age(&file);
+    }
+    let started = Instant::now();
+    assert!(spendbranch(&rig, &["sync"]).wait().unwrap().success());
+    let took = started.elapsed();
+    println!("first sync over 500 repositories: {took:?}");
+    if !cfg!(debug_assertions) {
+        assert!(took < Duration::from_secs(10), "took {took:?}");
+    }
+}
+
+/// Years of sessions, all read before: every sync looks at each file and opens none.
+#[test]
+#[ignore = "slow; run in release mode with the others"]
+fn a_sync_with_5000_transcripts_already_read_stays_within_budget() {
+    let rig = rig::Rig::ready();
+    for i in 0..5_000 {
+        let file = rig
+            .dir
+            .path()
+            .join(format!(".claude/projects/p{}/s{i}.jsonl", i % 50));
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let line = answer(&format!("s{i}"), &format!("r{i}"), "/x");
+        fs::write(&file, format!("{line}\n")).unwrap();
+        age(&file);
+    }
+    let started = Instant::now();
+    assert!(spendbranch(&rig, &["sync"]).wait().unwrap().success());
+    println!("first sync of 5000 transcripts: {:?}", started.elapsed());
+    let mut times = Vec::new();
+    for _ in 0..5 {
+        let started = Instant::now();
+        assert!(spendbranch(&rig, &["sync"]).wait().unwrap().success());
+        times.push(started.elapsed());
+    }
+    times.sort();
+    let median = times[times.len() / 2];
+    println!("sync with 5000 transcripts already read: median {median:?}");
+    if !cfg!(debug_assertions) {
+        assert!(median < Duration::from_secs(1), "median {median:?}");
+    }
+}
+
+/// What a first sync holds in memory while it reads: every observation of one agent.
+#[test]
+#[ignore = "slow; run in release mode with the others"]
+fn the_memory_of_a_first_sync_grows_little_with_the_events() {
+    for (events, most_mib) in [(10_000, 40), (100_000, 100)] {
+        let rig = rig::Rig::ready();
+        let folder = rig.dir.path().join(".claude/projects/p");
+        fs::create_dir_all(&folder).unwrap();
+        for s in 0..events / 200 {
+            let file = folder.join(format!("s{s}.jsonl"));
+            let lines: String = (0..200)
+                .map(|i| answer(&format!("s{s}"), &format!("r{s}_{i}"), "/x") + "\n")
+                .collect();
+            fs::write(&file, lines).unwrap();
+            age(&file);
+        }
+        let started = Instant::now();
+        let (status, peak) = wait_with_peak(spendbranch(&rig, &["sync"]));
+        assert!(status.success());
+        let mib = peak.unwrap_or(0) / 1024;
+        println!(
+            "first sync of {events} events: {:?}, peak {mib} MiB",
+            started.elapsed()
+        );
+        if !cfg!(debug_assertions) {
+            assert!(mib < most_mib, "peak memory {mib} MiB");
+        }
+    }
+}
