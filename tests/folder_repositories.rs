@@ -237,3 +237,22 @@ fn a_busy_database_does_not_hold_the_agent() {
     other.execute_batch("ROLLBACK").unwrap();
     assert!(took < Duration::from_secs(2), "took {took:?}");
 }
+
+#[test]
+fn a_database_nobody_else_can_open_does_not_hold_the_agent_when_a_sync_is_due() {
+    let rig = Rig::ready();
+    let Some(work) = repository(&rig, "work") else {
+        return;
+    };
+    let other = rusqlite::Connection::open(rig.dir.path().join("state.db")).unwrap();
+    other
+        .execute_batch("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE")
+        .unwrap();
+    other
+        .execute_batch("INSERT INTO sync_state(key, value) VALUES ('held', '1')")
+        .unwrap();
+    let started = std::time::Instant::now();
+    stop_in(&rig, &work);
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(3), "took {took:?}");
+}

@@ -138,7 +138,7 @@ fn fire(
     if !Store::exists(&dir) {
         return Ok(());
     }
-    let store = Store::open(&dir)?;
+    let store = Store::open_waiting(&dir, DATABASE_WAIT)?;
     if !store.is_connected()? {
         return Ok(());
     }
