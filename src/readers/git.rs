@@ -1,7 +1,8 @@
 //! Turns a project folder into `host/owner/name` by asking git for its `origin`.
 //! No shell, a short timeout, and the folder itself never leaves this module.
+use super::ssh::SshHosts;
 use crate::sources::key_hash;
-use crate::sources::repository::repository_key_of;
+use crate::sources::repository::{repository_key_of, ssh_host_of};
 use std::{
     collections::HashMap,
     ffi::OsString,
@@ -16,6 +17,7 @@ pub struct RepoResolver {
     program: OsString,
     home: Option<PathBuf>,
     timeout: Duration,
+    ssh: SshHosts,
     cache: HashMap<String, Option<String>>,
     known: HashMap<u64, String>,
     /// How many more times a folder git took too long on is asked again.
@@ -53,11 +55,18 @@ impl RepoResolver {
             program,
             home,
             timeout,
+            ssh: SshHosts::new("ssh".into()),
             cache: HashMap::new(),
             known: HashMap::new(),
             second_tries: 0,
             found: Vec::new(),
         }
+    }
+
+    /// With another `ssh` to ask what a host of the person's SSH configuration is.
+    pub fn with_ssh(mut self, program: OsString) -> Self {
+        self.ssh = SshHosts::new(program);
+        self
     }
 
     /// A folder git took too long on is asked again, a few times. Not for a hook, which the agent
@@ -123,10 +132,7 @@ impl RepoResolver {
         command
             .args(["-C", cwd, "remote", "get-url", "origin"])
             .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .env("GIT_OPTIONAL_LOCKS", "0");
         // `-C` picks the repository; variables inherited from the user's shell must not
         // redirect git somewhere else.
         for var in [
@@ -140,51 +146,64 @@ impl RepoResolver {
         ] {
             command.env_remove(var);
         }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
+        quiet(&mut command);
         command
     }
 
-    fn run_git(&self, cwd: &str) -> Answer {
-        match self.origin(cwd) {
-            Some(text) => repository_key_of(&text).map_or(Answer::NoRepository, Answer::Repository),
-            None => Answer::Unknown,
+    fn run_git(&mut self, cwd: &str) -> Answer {
+        let Some(url) = answer(self.build_command(cwd), self.timeout) else {
+            return Answer::Unknown;
+        };
+        match (repository_key_of(&url), ssh_host_of(&url)) {
+            (Some(key), Some(host)) => Answer::Repository(self.ssh.repository(key, &host)),
+            (Some(key), None) => Answer::Repository(key),
+            (None, _) => Answer::NoRepository,
         }
     }
+}
 
-    /// What git printed, empty when it ended with an error. `None` when it did not get to answer.
-    fn origin(&self, cwd: &str) -> Option<String> {
-        let mut command = self.build_command(cwd);
-        let mut child = command.spawn().ok()?;
-        let deadline = Instant::now() + self.timeout;
-        // Git answers in a few milliseconds: short looks first, longer ones when it is slow.
-        let mut pause = Duration::from_millis(1);
-        let status = loop {
-            match child.try_wait().ok()? {
-                Some(status) => break status,
-                None if Instant::now() >= deadline => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return None;
-                }
-                None => {
-                    thread::sleep(pause);
-                    pause = (pause * 2).min(Duration::from_millis(10));
-                }
-            }
-        };
-        let mut out = String::new();
-        child
-            .stdout
-            .take()?
-            .take(4096)
-            .read_to_string(&mut out)
-            .ok()?;
-        Some(if status.success() { out } else { String::new() })
+/// Nothing to type, only what it prints is read, and no window on Windows.
+pub(super) fn quiet(command: &mut Command) {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
+}
+
+/// What the program printed, empty when it ended with an error. `None` when it did not get to
+/// answer.
+pub(super) fn answer(mut command: Command, timeout: Duration) -> Option<String> {
+    let mut child = command.spawn().ok()?;
+    let deadline = Instant::now() + timeout;
+    // An answer takes a few milliseconds: short looks first, longer ones when it is slow.
+    let mut pause = Duration::from_millis(1);
+    let status = loop {
+        match child.try_wait().ok()? {
+            Some(status) => break status,
+            None if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            None => {
+                thread::sleep(pause);
+                pause = (pause * 2).min(Duration::from_millis(10));
+            }
+        }
+    };
+    let mut out = String::new();
+    child
+        .stdout
+        .take()?
+        .take(16 * 1024)
+        .read_to_string(&mut out)
+        .ok()?;
+    Some(if status.success() { out } else { String::new() })
 }
 
 /// Anything that may make this machine contact another one: `\\host\share`, `//host/share`

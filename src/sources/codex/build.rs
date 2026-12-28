@@ -6,7 +6,7 @@ use crate::contract::{
     ParserVersion, PayerEvidence, Repository, Source, SourceVersion, Speed, UsageCounters,
     UsageObservation,
 };
-use crate::sources::repository::repository_key_of;
+use crate::sources::repository::{repository_key_of, ssh_host_of};
 
 pub(super) fn meta_of(p: &Payload) -> Option<Meta> {
     let thread_id = text(&p.id, is_id)?.to_owned();
@@ -22,6 +22,9 @@ pub(super) fn meta_of(p: &Payload) -> Option<Meta> {
         repository: git
             .and_then(|g| g.repository_url.str())
             .and_then(repository_key_of),
+        ssh_host: git
+            .and_then(|g| g.repository_url.str())
+            .and_then(ssh_host_of),
         branch: git
             .and_then(|g| text(&g.branch, |b| Branch::checked_out(b).is_some()))
             .map(str::to_owned),

@@ -49,6 +49,74 @@ fn it_reads_origin_and_remembers_the_answer() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_name_of_the_ssh_configuration_becomes_the_server_it_stands_for() {
+    if !git_exists() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let ssh = tmp.path().join("fake-ssh");
+    crate::uploads::fake_ssh(&ssh);
+    let mut r = RepoResolver::new(None).with_ssh(ssh.clone().into());
+    for (n, (origin, key)) in [
+        ("git@work:Acme/Portal.git", "github.com/acme/portal"),
+        ("git@github.com-work:acme/api.git", "github.com/acme/api"),
+        ("ssh://git@work/acme/web.git", "github.com/acme/web"),
+        ("git@corp:acme/api.git", "git.corp.example/acme/api"),
+        // One that leads to a provider is that provider's, whatever it looks like.
+        ("git@git.example.com:acme/api.git", "github.com/acme/api"),
+        // A real name stays: other people's computers know it by that one.
+        (
+            "git@gitlab.example.com:acme/api.git",
+            "gitlab.example.com/acme/api",
+        ),
+        ("git@box:acme/api.git", "box/acme/api"),
+        ("git@slow:acme/api.git", "slow/acme/api"),
+        ("git@unknown:acme/api.git", "unknown/acme/api"),
+        // Nothing to ask: a provider, not SSH, or not a host name.
+        ("git@github.com:acme/api.git", "github.com/acme/api"),
+        ("https://corp/acme/api.git", "corp/acme/api"),
+        ("git@-oProxyCommand=x:acme/api.git", ""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dir = tmp.path().join(format!("p{n}"));
+        repo(&dir, Some(origin));
+        let found = r.resolve(&dir.to_string_lossy());
+        assert_eq!(found.as_deref().unwrap_or(""), key, "{origin}");
+    }
+    let asked = fs::read_to_string(tmp.path().join("fake-ssh.asked")).unwrap();
+    let asked: Vec<_> = asked.lines().collect();
+    assert_eq!(
+        asked,
+        [
+            "work",
+            "github.com-work",
+            "corp",
+            "git.example.com",
+            "gitlab.example.com",
+            "box",
+            "slow",
+            "unknown"
+        ],
+        "each host once"
+    );
+}
+
+#[test]
+fn a_computer_without_ssh_keeps_the_name_in_the_remote() {
+    if !git_exists() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    repo(tmp.path(), Some("git@work:acme/portal.git"));
+    let mut r = RepoResolver::new(None).with_ssh("definitely-not-a-program-xyz".into());
+    let found = r.resolve(&tmp.path().to_string_lossy());
+    assert_eq!(found.as_deref(), Some("work/acme/portal"));
+}
+
 #[test]
 fn a_folder_without_origin_or_without_git_has_no_repository() {
     if !git_exists() {

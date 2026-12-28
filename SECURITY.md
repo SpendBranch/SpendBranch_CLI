@@ -52,8 +52,13 @@ These are the properties worth trying to break:
   in again. The file is not deleted for you; `logout` and `uninstall` remove it without using
   it, so they cannot revoke the device on the server and say to revoke it on the web.
 - **No shell, ever.** Reading your sessions starts no program except `git`, with fixed
-  arguments, a 2-second timeout and no shell, to learn a project's remote. Folder names that
-  come from a transcript are never interpreted, and network paths are never contacted.
+  arguments, a 2-second timeout and no shell, to learn a project's remote, and, when that remote
+  uses SSH on a host other than the well-known providers, `ssh -G <host>`, with half a second and
+  no shell, to learn which server a name in your SSH configuration stands for. `ssh -G` prints the
+  configuration and connects to nothing; as with any use of `ssh`, a `Match exec` line of your own
+  configuration runs. Only a plain host name (letters, digits, `.`, `_` and `-`, not starting with
+  `-`) is ever passed to it. Folder names that come from a transcript are never interpreted, and
+  network paths are never contacted.
   On macOS, `spendbranch relay` runs `/usr/sbin/lsof` (full path, fixed arguments, no shell,
   a 2-second limit) to check that a client connecting to it belongs to the same user; Linux
   reads the same answer from `/proc/net/tcp`. A client whose owner cannot be confirmed is

@@ -13,6 +13,28 @@ pub fn at_now() -> String {
     Iso::from_millis(now_ms() - HOUR).unwrap().to_string()
 }
 
+/// An `ssh` with a few names in its configuration, that notes each host it was asked about in `<path>.asked`.
+#[cfg(unix)]
+pub fn fake_ssh(path: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = r#"#!/bin/sh
+[ "$1 $2 $3" = "-o CanonicalizeHostname=no -G" ] || exit 9
+echo "$4" >> "$0.asked"
+case "$4" in
+  work|github.com-work) real=github.com;;
+  gitlab.example.com) real=gitlab-internal.example.com;;
+  git.example.com) real=ssh.github.com;;
+  corp) real=git.corp.example;;
+  box) real=10.0.0.7;;
+  slow) exec sleep 10;;
+  *) real="$4";;
+esac
+printf 'host %s\nuser git\nhostname %s\nport 22\n' "$4" "$real"
+"#;
+    std::fs::write(path, script).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 /// Later than any event: nothing waits for the clock.
 pub fn any_date() -> Iso {
     Iso::parse("9999-12-01T00:00:00Z").unwrap()

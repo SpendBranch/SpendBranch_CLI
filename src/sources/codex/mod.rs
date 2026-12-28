@@ -81,6 +81,10 @@ pub struct ReadResult {
     /// serialized.
     #[serde(skip)]
     pub begun_in: Option<String>,
+    /// The host of the repository when it may be a name of the SSH configuration. Never
+    /// serialized.
+    #[serde(skip)]
+    pub ssh_host: Option<String>,
     pub new_keys: Vec<String>,
     pub last_ordinal: i64,
     pub foreign_records: usize,
@@ -105,6 +109,7 @@ fn empty(format: Format, unsupported: Vec<UnsupportedLine>) -> ReadResult {
         folders: vec![],
         folder: None,
         begun_in: None,
+        ssh_host: None,
         new_keys: vec![],
         last_ordinal: -1,
         foreign_records: 0,
@@ -135,6 +140,9 @@ pub struct Meta {
     pub cli_version: Option<String>,
     pub account: Option<String>,
     pub repository: Option<String>,
+    /// The host of `repository` when it may be a name of the SSH configuration.
+    #[serde(default)]
+    pub ssh_host: Option<String>,
     pub branch: Option<String>,
     /// Where the session started. Local only.
     #[serde(default)]

@@ -37,6 +37,7 @@ impl Rig {
             root: self.root.path().to_path_buf(),
             max_line: 1 << 20,
             max_archive_output: self.max_archive_output,
+            ssh: self.root.path().join("fake-ssh").into(),
         }
     }
     fn session(&self, rel: &str) -> PathBuf {
@@ -124,6 +125,24 @@ fn rollout(thread: &str, n: usize, context_until: usize) -> String {
         );
     }
     lines.iter().map(|l| format!("{l}\n")).collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_remote_on_a_name_of_the_ssh_configuration_goes_to_the_real_server() {
+    let mut rig = Rig::new();
+    crate::uploads::fake_ssh(&rig.root.path().join("fake-ssh"));
+    let text = rollout(THREAD, 2, 2).replace("https://github.com/Acme/", "git@work:Acme/");
+    let (first, rest) = text.split_at(text.trim_end().rfind('\n').unwrap() + 1);
+    write(&rig.session("rollout-a.jsonl"), first);
+    let mut seen = rig.collect().observations;
+    write(&rig.session("rollout-a.jsonl"), &format!("{first}{rest}"));
+    seen.extend(rig.collect().observations);
+    assert_eq!(seen.len(), 2);
+    for o in &seen {
+        let repository = o.repository.as_ref().map(|r| r.as_str());
+        assert_eq!(repository, Some("github.com/acme/portal"));
+    }
 }
 
 fn write(path: &Path, text: &str) {

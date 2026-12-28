@@ -92,6 +92,7 @@ fn a_64_mib_transcript_with_huge_lines_is_read_in_a_few_mib() {
         root: dir.path().join("codex"),
         max_line: spendbranch::readers::lines::MAX_LINE,
         max_archive_output: codex::MAX_ARCHIVE_OUTPUT,
+        ssh: "ssh".into(),
     };
     let (peak, out) = extra_peak(|| codex::read(&codex_cfg, &ReaderState::default(), now));
     assert_eq!(out.observations.len(), 1);

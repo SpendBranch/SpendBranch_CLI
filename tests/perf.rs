@@ -148,6 +148,7 @@ fn reading_and_saving_stay_within_budget() {
         root: dir.path().join("codex"),
         max_line: 4 * MIB,
         max_archive_output: codex::MAX_ARCHIVE_OUTPUT,
+        ssh: "ssh".into(),
     };
     let started = Instant::now();
     let _ = codex::read(&config, &ReaderState::default(), now());

@@ -11,6 +11,7 @@ mod gather;
 pub mod git;
 pub mod hold;
 pub mod lines;
+pub mod ssh;
 
 use crate::sources::{fnv, folders::Folder};
 use std::path::{Path, PathBuf};

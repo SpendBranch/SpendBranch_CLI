@@ -316,6 +316,7 @@ impl<'a> Parser<'a> {
             folders,
             folder: self.current_folder,
             begun_in: meta.folder,
+            ssh_host: meta.ssh_host,
             new_keys,
             last_ordinal: self.last_ordinal,
             foreign_records: self.foreign,

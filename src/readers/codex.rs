@@ -3,6 +3,7 @@
 //! The cursor is per thread (so `codex archive`, which moves and compresses a file, does
 //! not resend anything) and per `.jsonl` file (an offset plus what the thread's first lines
 //! told us, so only the appended part is read). A `.zst` is read once, in full.
+use super::ssh::SshHosts;
 use super::{
     Folders, cursor_json,
     discover::{self, Rollout},
@@ -10,7 +11,7 @@ use super::{
     lines::{Lines, MAX_LINE, Next},
     mtime_ms, settle, tail_hash,
 };
-use crate::contract::{GapReason, Iso, Source};
+use crate::contract::{GapReason, Iso, Repository, Source};
 use crate::env::{Env, agent_dir};
 use crate::sources::{
     Format,
@@ -26,6 +27,7 @@ use ruzstd::decoding::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
+    ffi::OsString,
     fs::{self, File},
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -39,6 +41,8 @@ pub struct Config {
     pub root: PathBuf,
     pub max_line: usize,
     pub max_archive_output: u64,
+    /// The `ssh` that says which server a name in a session's remote is.
+    pub ssh: OsString,
 }
 
 impl Config {
@@ -48,6 +52,7 @@ impl Config {
             root: agent_dir(env, Source::Codex)?,
             max_line: MAX_LINE,
             max_archive_output: MAX_ARCHIVE_OUTPUT,
+            ssh: "ssh".into(),
         })
     }
 }
@@ -314,6 +319,7 @@ struct Scan<'a> {
     out: ReadOutcome,
     threads: HashMap<String, ThreadCursor>,
     folders: Folders,
+    ssh: SshHosts,
     cursors: HashMap<String, String>,
     unsupported: Vec<String>,
     untested: Option<String>,
@@ -343,6 +349,7 @@ impl<'a> Scan<'a> {
             },
             threads,
             folders: Folders::default(),
+            ssh: SshHosts::new(config.ssh.clone()),
             cursors: HashMap::new(),
             unsupported: Vec::new(),
             untested: state.untested_version.clone(),
@@ -483,6 +490,11 @@ impl<'a> Scan<'a> {
                 // recognises.
                 let key = key_hash(observation.external_event_id.as_str());
                 self.out.seen.push((key, observation.occurred_at));
+                if let Some(host) = &result.ssh_host {
+                    observation.repository = observation.repository.and_then(|key| {
+                        Repository::new(&self.ssh.repository(key.as_str().to_owned(), host))
+                    });
+                }
                 if let Some(begun_in) = &begun_in {
                     if !self.state.collects(Some(begun_in), observation.occurred_at) {
                         (observation.repository, observation.branch) = (None, None);
