@@ -63,6 +63,9 @@ struct FileCursor {
     tail: u64,
     thread_id: Option<String>,
     resume: Option<Resume>,
+    /// The limit a `.zst` was read under: one refused under another is tried again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    limit: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -299,6 +302,7 @@ fn blank(stat: &Stat) -> FileCursor {
         tail: 0,
         thread_id: None,
         resume: None,
+        limit: None,
     }
 }
 
@@ -364,12 +368,13 @@ impl<'a> Scan<'a> {
             .cursors
             .get(&key)
             .and_then(|j| serde_json::from_str(j).ok());
-        if let Some(k) = known
-            .as_ref()
-            .filter(|k| k.size == stat.size && k.mtime_ms == stat.mtime_ms)
-        {
+        let limit = rollout.archived.then_some(self.config.max_archive_output);
+        let refused = self.state.unsupported_files.contains(&path);
+        if let Some(k) = known.as_ref().filter(|k| {
+            k.size == stat.size && k.mtime_ms == stat.mtime_ms && !(refused && k.limit != limit)
+        }) {
             self.cursors.insert(key, cursor_json(k));
-            if self.state.unsupported_files.contains(&path) {
+            if refused {
                 self.unsupported.push(path); // already reported: no repeated gap
             }
             return;
@@ -382,12 +387,12 @@ impl<'a> Scan<'a> {
             known.as_ref(),
             &self.threads,
         ) {
-            Ok(file) => self.accept(file, key, path, &stat, known.as_ref()),
-            Err(_) => self.failed(rollout.archived, key, path, &stat),
+            Ok(file) => self.accept(file, key, path, &stat, known.as_ref(), limit),
+            Err(_) => self.failed(limit, key, path, &stat),
         }
     }
 
-    fn failed(&mut self, archived: bool, key: String, path: String, stat: &Stat) {
+    fn failed(&mut self, limit: Option<u64>, key: String, path: String, stat: &Stat) {
         // Whose it is cannot be told: it follows the mode of the filter.
         if !self.state.unsupported_files.contains(&path) && self.state.collects(None, self.now) {
             self.out.coverage.push(failure_now(
@@ -398,9 +403,15 @@ impl<'a> Scan<'a> {
         }
         // A plain rollout is tried again next time, from where it was (the failure may be passing). An archive
         // that cannot be decompressed stays as it is: trying again would repeat expensive work
-        // for the same result.
-        if archived {
-            self.cursors.insert(key, cursor_json(&blank(stat)));
+        // for the same result, until the limit changes.
+        if limit.is_some() {
+            self.cursors.insert(
+                key,
+                cursor_json(&FileCursor {
+                    limit,
+                    ..blank(stat)
+                }),
+            );
         } else if let Some(saved) = self.state.cursors.get(&key) {
             self.cursors.insert(key, saved.clone());
         }
@@ -414,6 +425,7 @@ impl<'a> Scan<'a> {
         path: String,
         stat: &Stat,
         known: Option<&FileCursor>,
+        limit: Option<u64>,
     ) {
         let FileRead {
             result,
@@ -427,6 +439,7 @@ impl<'a> Scan<'a> {
             offset,
             tail,
             resume,
+            limit,
             ..blank(stat)
         };
         let hard = result.format == Format::UnsupportedFormat;

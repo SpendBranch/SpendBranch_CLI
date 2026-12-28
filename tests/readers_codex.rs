@@ -393,6 +393,35 @@ fn an_archive_that_expands_too_much_is_a_gap_not_a_crash() {
     assert!(gaps(&rig.collect()).is_empty(), "reported once");
 }
 
+/// The cursors a version with a lower limit left, with or without the limit written in them.
+#[test]
+fn an_archive_refused_under_a_lower_limit_is_read_once_the_limit_grows() {
+    for older in [false, true] {
+        let mut rig = Rig::new();
+        rig.max_archive_output = 200;
+        fs::create_dir_all(rig.archived("x").parent().unwrap()).unwrap();
+        fs::write(
+            rig.archived("rollout-b.jsonl.zst"),
+            zst(&rollout(THREAD, 3, 3)),
+        )
+        .unwrap();
+        let mut refused = rig.collect();
+        if older {
+            for (_, cursor) in &mut refused.cursor_set {
+                let mut plain: Value = serde_json::from_str(cursor).unwrap();
+                plain.as_object_mut().unwrap().remove("limit");
+                *cursor = plain.to_string();
+            }
+            rig.store
+                .commit_read(&refused, SpoolLimits::default())
+                .unwrap();
+        }
+        rig.max_archive_output = 1 << 20;
+        assert_eq!(ids(&rig.collect()).len(), 3, "older: {older}");
+        assert!(rig.collect().observations.is_empty());
+    }
+}
+
 #[test]
 fn a_long_session_that_was_archived_is_read() {
     let mut rig = Rig::new();
