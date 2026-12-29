@@ -403,7 +403,7 @@ fn systemd_quoting_survives_percent_dollar_quote_and_backslash() {
         env: &[("SPENDBRANCH_HOME", "/d/50%".into())],
     });
     assert!(
-        service.contains("ExecStart=\"/opt/100%%/a$$b \\\"q\\\"/spendbranch\" sync\n"),
+        service.contains("ExecStart=\"/opt/100%%/a$b \\\"q\\\"/spendbranch\" sync\n"),
         "{service}"
     );
     assert!(

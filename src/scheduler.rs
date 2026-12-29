@@ -50,30 +50,25 @@ pub fn fits_a_command(text: &str, windows: bool) -> bool {
 }
 
 /// systemd: inside double quotes, `\` and `"` are escaped and `%` is doubled (a specifier
-/// everywhere). `$` is doubled only in a command line: `Environment=` does not expand variables,
-/// so there a doubled `$` would stay doubled.
-fn systemd(text: &str, command: bool) -> String {
+/// everywhere). `$` stays as it is: neither the program's path in `ExecStart=` nor `Environment=`
+/// expands variables, so a doubled `$` would stay doubled and name another folder.
+fn systemd(text: &str) -> String {
     let body = text
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('%', "%%");
-    let body = if command {
-        body.replace('$', "$$")
-    } else {
-        body
-    };
     format!("\"{body}\"")
 }
 
 pub fn systemd_service(job: &Job) -> String {
     let mut out = format!(
         "[Unit]\nDescription=SpendBranch usage sync\n\n[Service]\nType=oneshot\nExecStart={} sync\n",
-        systemd(job.exe, true)
+        systemd(job.exe)
     );
     for (name, value) in job.env {
         out.push_str(&format!(
             "Environment={}\n",
-            systemd(&format!("{name}={value}"), false)
+            systemd(&format!("{name}={value}"))
         ));
     }
     out
