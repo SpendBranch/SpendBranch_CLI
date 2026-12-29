@@ -365,7 +365,7 @@ function Install-SpendBranch {
         if ($LASTEXITCODE -ne 0 -and -not $noServer) {
             $code = $LASTEXITCODE
             Write-Host ''
-            Write-Host "$($ui.Warn) The CLI is installed; finish connecting with $(Format-Command $next)."
+            Write-Host "$($ui.Warn) The CLI is installed, but setup did not finish: see the marks above, then run $(Format-Command $next)."
             if ($reopen) { Write-Host $reopen }
             $global:LASTEXITCODE = $code
             return

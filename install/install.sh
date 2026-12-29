@@ -324,7 +324,7 @@ run_setup() {
     setup_code=0
   fi
   if [ "$setup_code" -ne 0 ]; then
-    printf '\n%s The CLI is installed; finish connecting with %s.\n' "$WARN" "$(cmd "$next")"
+    printf '\n%s The CLI is installed, but setup did not finish: see the marks above, then run %s.\n' "$WARN" "$(cmd "$next")"
   fi
 }
 
@@ -343,7 +343,8 @@ main() {
   dir=${SPENDBRANCH_INSTALL_DIR:-$HOME/.local/bin}
 
   tmp=$(mktemp -d 2> /dev/null || mktemp -d -t spendbranch) || fail "cannot create a temporary folder"
-  trap 'rm -rf "$tmp"' EXIT
+  staged=""
+  trap 'rm -rf "$tmp"; [ -z "$staged" ] || rm -f "$staged"' EXIT
   trap 'stop_spinner; exit 1' INT TERM HUP
 
   printf '%sSpendBranch CLI %s%s %s· %s%s\n' "$AMBER" "$version" "$RESET" "$DIM" "$target" "$RESET"
@@ -377,17 +378,24 @@ main() {
   step "$OK" Verify "checksum verified (SHA-256)"
   joint
 
-  tar -xzf "$tmp/$archive" -C "$tmp" || fail "could not extract $archive"
+  # -o: the files belong to who installs, also as root, who would otherwise keep the owner in it.
+  tar -xzof "$tmp/$archive" -C "$tmp" || fail "could not extract $archive"
   new="$tmp/spendbranch-$version-$target/spendbranch"
   [ -f "$new" ] || fail "$archive does not hold the program; nothing was installed"
-  chmod 755 "$new"
-  "$new" --version > /dev/null 2>&1 ||
-    fail "the downloaded program does not run on this system; nothing was installed"
 
   mkdir -p "$dir" || fail "cannot create $dir"
-  # Copy beside the target, then rename: atomic, and safe while the old program runs.
+  # Copy beside the target, then rename: atomic, and safe while the old program runs. It is tried
+  # there, not in the temporary folder, which may not be allowed to run programs (noexec).
   staged="$dir/.spendbranch.new.$$"
-  if ! { cp "$new" "$staged" && chmod 755 "$staged" && mv -f "$staged" "$dir/spendbranch"; }; then
+  if ! { cp "$new" "$staged" && chmod 755 "$staged"; }; then
+    rm -f "$staged"
+    fail "cannot write $dir/spendbranch"
+  fi
+  if ! "$staged" --version > /dev/null 2>&1; then
+    rm -f "$staged"
+    fail "the downloaded program does not run in $dir on this system; nothing was installed"
+  fi
+  if ! mv -f "$staged" "$dir/spendbranch"; then
     rm -f "$staged"
     fail "cannot write $dir/spendbranch"
   fi

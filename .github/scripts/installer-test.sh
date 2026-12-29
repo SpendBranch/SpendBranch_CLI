@@ -88,9 +88,9 @@ if script --version 2> /dev/null | grep -q util-linux; then
   }
   h="$work/tty"
   check "on a terminal, setup runs" "on_terminal '$h' 0 && grep -q 'setup ran' '$h/out.txt'"
-  check "a setup without any server is an install that worked" "on_terminal '$h' 2 && ! grep -q 'finish connecting' '$h/out.txt'"
+  check "a setup without any server is an install that worked" "on_terminal '$h' 2 && ! grep -q 'did not finish' '$h/out.txt'"
   check "a setup that failed is this run's result" "! on_terminal '$h' 1 SPENDBRANCH_SERVER=https://spend.example"
-  check "and the way back names the server" "grep -qF 'finish connecting with \`spendbranch setup --server https://spend.example\`' '$h/out.txt'"
+  check "and the way back names the server" "grep -qF 'then run \`spendbranch setup --server https://spend.example\`' '$h/out.txt'"
   check "a server that setup refuses is a failure" "! on_terminal '$h' 2 SPENDBRANCH_SERVER=nonsense"
 else
   echo "skip - setup on a terminal: no util-linux script(1) here"
@@ -101,6 +101,16 @@ h="$work/d"
 odd="$work/d/my bin's"
 check "installs into SPENDBRANCH_INSTALL_DIR" "run_installer '$h' \"SPENDBRANCH_INSTALL_DIR=$odd\" && [ -x \"$odd/spendbranch\" ]"
 check "that folder is on the new PATH, quoted" "env -i HOME='$h' PATH=/usr/bin:/bin sh -c '. \"\$HOME/.profile\"; command -v spendbranch' | grep -qxF \"$odd/spendbranch\""
+
+# A temporary folder that cannot run programs. Needs a mount of its own, so Linux with user
+# namespaces.
+if unshare -rm true 2> /dev/null; then
+  h="$work/noexec"
+  mkdir -p "$h/tmp"
+  check "a temporary folder mounted noexec still installs" "unshare -rm sh -c 'mount -t tmpfs -o noexec tmpfs \"\$1/tmp\" && env -i HOME=\"\$1\" TMPDIR=\"\$1/tmp\" SHELL=/bin/sh PATH=/usr/bin:/bin SPENDBRANCH_DOWNLOAD_URL=\"\$2\" SPENDBRANCH_VERSION=\"\$3\" SPENDBRANCH_NO_SETUP=1 sh < \"\$4\"' sh '$h' '$dist' '$version' '$script' > '$h/out.txt' 2>&1 && [ -x '$h/.local/bin/spendbranch' ]"
+else
+  echo "skip - a noexec temporary folder: no user namespaces here"
+fi
 
 # A shell file that cannot be written: said, and never taken for one that already has the line.
 h="$work/shut"
@@ -117,6 +127,20 @@ done
 printf '#!/bin/sh\n[ "$1" = --help ] && { echo "Usage: wget [-cqS] URL"; exit; }\n: > "$HOME/downloaded"\n' > "$h/bin/wget"
 chmod 755 "$h/bin/wget"
 check "a wget without --https-only is refused" "! run_installer '$h' PATH='$h/bin' SPENDBRANCH_DOWNLOAD_URL=https://example.invalid && grep -q 'install curl' '$h/out.txt' && [ ! -e '$h/downloaded' ]"
+
+# A program that does not run here, and an installer stopped while it tries it: nothing is left.
+release_of() { # folder, what the program does
+  mkdir -p "$1"
+  printf '#!/bin/sh\n%s\n' "$2" > "$1/program"
+  sh "$root/.github/scripts/package.sh" "$1/program" "$version" "$target" "$1/dist"
+  (cd "$1/dist" && if command -v sha256sum > /dev/null; then sha256sum -- * ; else shasum -a 256 -- * ; fi > ../SHA256SUMS && mv ../SHA256SUMS .)
+}
+release_of "$work/broken" 'exit 1'
+h="$work/f"
+check "a program that does not run is refused and leaves nothing" "! run_installer '$h' SPENDBRANCH_DOWNLOAD_URL='$work/broken/dist' && grep -q 'does not run' '$h/out.txt' && [ -z \"\$(ls -A '$h/.local/bin')\" ]"
+release_of "$work/stopped" 'kill -TERM "$PPID"'
+h="$work/g"
+check "an installer stopped halfway leaves nothing" "! run_installer '$h' SPENDBRANCH_DOWNLOAD_URL='$work/stopped/dist' && [ -d '$h/.local/bin' ] && [ -z \"\$(ls -A '$h/.local/bin')\" ]"
 
 # Refusals: nothing is installed.
 h="$work/e"
