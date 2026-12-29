@@ -1,6 +1,6 @@
 //! Finding the session files. Symbolic links are never followed.
 use crate::{
-    contract::{AgentRole, GapReason},
+    contract::GapReason,
     sources::{
         coverage::failure_now,
         outcome::{ReadOutcome, ReaderState},
@@ -95,26 +95,11 @@ pub(super) fn is_jsonl(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "jsonl")
 }
 
-/// `<projects>/**/*.jsonl` up to 6 levels deep. A `subagents` folder marks a subagent file.
-/// Also the folders that could not be listed.
-pub fn claude_transcripts(dir: &Path) -> (Vec<(PathBuf, AgentRole)>, Vec<PathBuf>) {
+/// `<projects>/**/*.jsonl` up to 6 levels deep, and the folders that could not be listed.
+pub fn claude_transcripts(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut found = Walked::default();
     walk(dir, 6, &is_jsonl, &mut found);
-    let transcripts = sorted(found.files)
-        .into_iter()
-        .map(|path| {
-            let in_subagents = path
-                .strip_prefix(dir)
-                .is_ok_and(|rel| rel.components().any(|c| c.as_os_str() == "subagents"));
-            let role = if in_subagents {
-                AgentRole::Subagent
-            } else {
-                AgentRole::Main
-            };
-            (path, role)
-        })
-        .collect();
-    (transcripts, found.unlisted)
+    (sorted(found.files), found.unlisted)
 }
 
 pub struct Rollout {

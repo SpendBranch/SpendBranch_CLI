@@ -1,7 +1,7 @@
 //! Claude Code reader, against temporary folders only (never the real ~/.claude).
 use serde_json::json;
 use spendbranch::contract::{
-    AgentRole, BillingMode, CoverageState, GapReason, Iso, PayerEvidence, UsageObservation,
+    BillingMode, CoverageState, GapReason, Iso, PayerEvidence, UsageObservation,
 };
 use spendbranch::infra::store::{Commit, SpoolLimits, Store};
 use spendbranch::readers::claude_code::{Config, read};
@@ -458,7 +458,7 @@ fn a_forked_session_does_not_send_the_copied_history_twice() {
 }
 
 #[test]
-fn files_under_subagents_are_subagent_work() {
+fn files_under_subagents_are_read_too() {
     let mut rig = Rig::new();
     write(
         &rig.path("p/s1.jsonl"),
@@ -469,17 +469,12 @@ fn files_under_subagents_are_subagent_work() {
         &[line("s1", "r2", "2026-06-01T10:00:01Z", 5)],
     );
     let out = rig.collect();
-    let role = |id: &str| {
-        out.observations
-            .iter()
-            .find(|o| o.external_event_id.as_str() == id)
-            .unwrap()
-            .agent_role
-    };
-    assert_eq!(
-        (role("r1"), role("r2")),
-        (AgentRole::Main, AgentRole::Subagent)
-    );
+    let events: Vec<_> = out
+        .observations
+        .iter()
+        .map(|o| o.external_event_id.as_str())
+        .collect();
+    assert_eq!(events, ["r1", "r2"]);
 }
 
 #[test]

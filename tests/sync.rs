@@ -312,7 +312,7 @@ fn the_buffer_reaches_the_server_from_real_session_files() {
     assert!(
         stored
             .iter()
-            .all(|o| o["source"] == "claude_code" && o["parserVersion"] == "claude-code/v3")
+            .all(|o| o["source"] == "claude_code" && o["parserVersion"] == "claude-code/v4")
     );
     assert!(
         !serde_json::to_string(&stored)

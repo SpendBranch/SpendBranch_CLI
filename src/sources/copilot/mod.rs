@@ -3,8 +3,8 @@
 use std::borrow::Cow;
 
 use crate::contract::{
-    AccountRef, AgentRole, Count, CounterOrigin, ExternalId, Iso, Model, ParserVersion,
-    PayerEvidence, Source, UsageCounters, UsageObservation,
+    AccountRef, Count, ExternalId, Iso, Model, ParserVersion, PayerEvidence, Source, UsageCounters,
+    UsageObservation,
 };
 use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -407,7 +407,6 @@ fn build_obs(
         external_event_id: ExternalId::new(event_id)?,
         occurred_at: Iso::from_millis(request.answered_at.or(request.asked_at)?)?,
         model: Model::new(raw_model.strip_prefix("copilot/").unwrap_or(raw_model))?,
-        agent_role: AgentRole::Main,
         counters: UsageCounters {
             input_tokens: input,
             output_tokens: output,
@@ -417,9 +416,7 @@ fn build_obs(
             cache_write_1h_tokens: None,
             web_search_requests: None,
         },
-        origin: CounterOrigin::ReportedDelta,
         parser_version: ParserVersion::new(PARSER)?,
-        source_version: None,
         payer_account_ref,
         payer_evidence,
         billing_mode: None,

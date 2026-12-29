@@ -3,8 +3,7 @@ type
 ordinal
 session_meta.id
 session_meta.session_id
-session_meta.parent_thread_id
-session_meta.cli_version
+local:session_meta.cli_version (only on the device, tells an untested version)
 session_meta.model_provider
 session_meta.creator_account_id
 session_meta.git.repository_url (becomes host/owner/name, without credentials)

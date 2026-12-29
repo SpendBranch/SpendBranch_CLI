@@ -1,6 +1,6 @@
 //! The shapes of a transcript line, naming only the allowlisted fields, and the small checks on
 //! their text. Nothing else of a line is ever stored.
-use crate::contract::{AgentRole, ExternalId};
+use crate::contract::ExternalId;
 use crate::sources::json::{Leaf, Obj};
 use serde::Deserialize;
 use std::sync::Arc;
@@ -16,8 +16,6 @@ pub(super) struct Line {
     pub(super) session_id: Leaf,
     pub(super) timestamp: Leaf,
     pub(super) version: Leaf,
-    #[serde(rename = "isSidechain")]
-    pub(super) is_sidechain: Leaf,
     #[serde(rename = "gitBranch")]
     pub(super) git_branch: Leaf,
     pub(super) cwd: Leaf,
@@ -77,12 +75,10 @@ pub(super) struct Pending {
     pub(super) session_id: String,
     pub(super) model: String,
     pub(super) at: i64,
-    pub(super) role: AgentRole,
     pub(super) counters: Counters,
     /// Served at fast speed, and run in the US.
     pub(super) fast: bool,
     pub(super) us: bool,
-    pub(super) version: Option<String>,
     pub(super) branch: Option<String>,
     pub(super) folder: Option<Arc<str>>,
     pub(super) broken: bool,

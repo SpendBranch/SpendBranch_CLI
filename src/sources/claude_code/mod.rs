@@ -1,24 +1,19 @@
-//! `claude-code/v3`: Claude Code transcript text to usage observations. Pure and
+//! `claude-code/v4`: Claude Code transcript text to usage observations. Pure and
 //! deterministic: the same text and options always give the same result.
-use super::{
-    Format,
-    json::{Leaf, Obj},
-    key_hash, version,
-};
-use crate::contract::{AccountRef, AgentRole, Branch, Iso, Model, SourceVersion, UsageObservation};
+use super::{Format, json::Obj, key_hash, version};
+use crate::contract::{AccountRef, Branch, Iso, Model, SourceVersion, UsageObservation};
 use serde::Serialize;
 use std::sync::Arc;
 
-pub const PARSER: &str = "claude-code/v3";
+pub const PARSER: &str = "claude-code/v4";
 
 /// Exactly what the company authorizes. Compared as plain strings with the authorization:
 /// changing a single character breaks `enable` (`FIELDS_NOT_AUTHORIZED`).
-pub const FIELDS: [&str; 35] = [
+pub const FIELDS: [&str; 33] = [
     "type",
     "sessionId",
     "timestamp",
-    "version",
-    "isSidechain",
+    "local:version (only on the device, tells an untested version)",
     "gitBranch",
     "requestId",
     "message.id",
@@ -47,14 +42,11 @@ pub const FIELDS: [&str; 35] = [
     "otlp:cache_creation_tokens",
     "otlp:cache_creation_1h_tokens",
     "otlp:speed",
-    "otlp:query_source",
     "otlp:organization.id",
 ];
 
 #[derive(Default)]
 pub struct ReadOptions<'a> {
-    /// The file lives under a `subagents` folder.
-    pub subagent_file: bool,
     /// Whether an event key (see `key_hash`) was already read: a forked session copies history.
     pub seen: Option<&'a dyn Fn(u64) -> bool>,
 }

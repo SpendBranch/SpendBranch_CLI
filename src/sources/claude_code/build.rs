@@ -2,8 +2,8 @@
 use super::PARSER;
 use super::raw::{Counters, Pending, Usage};
 use crate::contract::{
-    AccountRef, Branch, Count, CounterOrigin, ExternalId, InferenceRegion, Iso, Model,
-    ParserVersion, PayerEvidence, Source, SourceVersion, Speed, UsageCounters, UsageObservation,
+    AccountRef, Branch, Count, ExternalId, InferenceRegion, Iso, Model, ParserVersion,
+    PayerEvidence, Source, Speed, UsageCounters, UsageObservation,
 };
 use crate::sources::json::{Counter, Leaf, counter};
 
@@ -61,7 +61,6 @@ pub(super) fn observation_of(
         external_event_id: ExternalId::new(key)?,
         occurred_at: Iso::from_millis(m.at)?,
         model: Model::new(&m.model)?,
-        agent_role: m.role,
         counters: UsageCounters {
             input_tokens: count(input)?,
             output_tokens: count(output)?,
@@ -71,9 +70,7 @@ pub(super) fn observation_of(
             cache_write_1h_tokens: Some(count(cache_write_1h)?),
             web_search_requests: Some(count(web)?),
         },
-        origin: CounterOrigin::ReportedDelta,
         parser_version: ParserVersion::new(PARSER)?,
-        source_version: m.version.as_deref().and_then(SourceVersion::new),
         payer_account_ref: payer.and_then(AccountRef::new),
         payer_evidence: payer.map(|_| PayerEvidence::Transcript),
         billing_mode: None,

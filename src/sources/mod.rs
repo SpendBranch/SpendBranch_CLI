@@ -48,9 +48,10 @@ impl Source {
     /// server takes only the version of today, and the file is not read twice.
     pub fn renamed(self, read_by: &ParserVersion) -> Option<ParserVersion> {
         match (self, read_by.as_str()) {
-            (Source::Cursor, "cursor/v1") | (Source::Copilot, "copilot/v1") => {
-                ParserVersion::new(self.reader().0)
-            }
+            (Source::ClaudeCode, "claude-code/v3")
+            | (Source::Codex, "codex/v3")
+            | (Source::Cursor, "cursor/v1")
+            | (Source::Copilot, "copilot/v1") => ParserVersion::new(self.reader().0),
             _ => None,
         }
     }

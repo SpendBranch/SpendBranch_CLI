@@ -1,4 +1,4 @@
-//! `codex/v3`: Codex rollout text to usage observations. Pure and deterministic.
+//! `codex/v4`: Codex rollout text to usage observations. Pure and deterministic.
 //! Counters come from each response's `token_usage_record`, never from differences of
 //! the running total.
 use super::Format;
@@ -6,17 +6,16 @@ use crate::contract::{Speed, UsageObservation};
 use crate::sources::repository::SshRemote;
 use serde::{Deserialize, Serialize};
 
-pub const PARSER: &str = "codex/v3";
+pub const PARSER: &str = "codex/v4";
 
 /// Exactly what the company authorizes: see `claude_code::FIELDS`.
-pub const FIELDS: [&str; 28] = [
+pub const FIELDS: [&str; 27] = [
     "timestamp",
     "type",
     "ordinal",
     "session_meta.id",
     "session_meta.session_id",
-    "session_meta.parent_thread_id",
-    "session_meta.cli_version",
+    "local:session_meta.cli_version (only on the device, tells an untested version)",
     "session_meta.model_provider",
     "session_meta.creator_account_id",
     "session_meta.git.repository_url (becomes host/owner/name, without credentials)",
@@ -137,7 +136,6 @@ pub fn read(input: &str, options: &ReadOptions) -> ReadResult {
 pub struct Meta {
     pub thread_id: String,
     pub session_id: String,
-    pub subagent: bool,
     pub cli_version: Option<String>,
     pub account: Option<String>,
     pub repository: Option<String>,

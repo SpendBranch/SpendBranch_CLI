@@ -6,7 +6,6 @@
       "externalEventId": "req_null",
       "occurredAt": "2026-01-01T10:00:02.000Z",
       "model": "claude-test-1",
-      "agentRole": "main",
       "counters": {
         "inputTokens": null,
         "outputTokens": 3,
@@ -16,9 +15,7 @@
         "cacheWrite1hTokens": null,
         "webSearchRequests": null
       },
-      "counterOrigin": "reported_delta",
-      "parserVersion": "claude-code/v3",
-      "sourceVersion": "2.1.300",
+      "parserVersion": "claude-code/v4",
       "branch": "main"
     }
   ],

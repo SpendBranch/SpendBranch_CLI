@@ -140,7 +140,11 @@ fn text_is_kept_only_in_the_shape_its_key_promises() {
         ["output_tokens"],
         "only the counter that is a number"
     );
-    assert_eq!(keys(1).len(), 6, "{:?}", keys(1));
+    assert_eq!(keys(1).len(), 5, "{:?}", keys(1));
+    assert!(
+        !keys(1).contains(&"query_source".to_owned()),
+        "not declared: never forwarded"
+    );
     // past the contract's ceiling for one counter (10^12), as text or as a number
     let over = otlp::lenient(&payload(vec![record(
         "api_request",

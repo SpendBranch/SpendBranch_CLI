@@ -40,7 +40,6 @@ fn run_claude(dir: &Path) -> Value {
     let seen = seen_of(&options).unwrap_or_default();
     let is_seen = |h: u64| seen.contains(&h);
     let opts = claude_code::ReadOptions {
-        subagent_file: options["role"] == "subagent",
         seen: Some(&is_seen),
     };
     let first = claude_code::read(&text, &opts);
@@ -120,8 +119,8 @@ fn allowlists_are_byte_identical_to_the_authorized_lists() {
 
 #[test]
 fn parser_versions_match_the_contract() {
-    assert_eq!(claude_code::PARSER, "claude-code/v3");
-    assert_eq!(codex::PARSER, "codex/v3");
+    assert_eq!(claude_code::PARSER, "claude-code/v4");
+    assert_eq!(codex::PARSER, "codex/v4");
     assert_eq!(cursor::PARSER, "cursor/v2");
     assert_eq!(copilot::PARSER, "copilot/v2");
 }
@@ -176,7 +175,6 @@ fn reading_again_with_the_new_keys_as_seen_emits_nothing() {
         &text,
         &claude_code::ReadOptions {
             seen: Some(&is_seen),
-            ..Default::default()
         },
     );
     assert!(again.observations.is_empty() && again.new_keys.is_empty());

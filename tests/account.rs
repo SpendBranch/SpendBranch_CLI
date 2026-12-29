@@ -18,10 +18,10 @@ use spendbranch::sources::{claude_code, outcome::ReadOutcome};
 fn observation(id: &str) -> spendbranch::contract::UsageObservation {
     serde_json::from_value(json!({
         "source": "codex", "externalSessionId": "s", "externalEventId": id,
-        "occurredAt": "2026-06-01T10:00:00.000Z", "model": "m", "agentRole": "main",
+        "occurredAt": "2026-06-01T10:00:00.000Z", "model": "m",
         "counters": {"inputTokens": 1, "outputTokens": 1, "cacheReadTokens": 0,
                      "cacheWriteTokens": 0, "reasoningTokens": 0},
-        "counterOrigin": "reported_delta", "parserVersion": "codex/v2"
+        "parserVersion": "codex/v2"
     }))
     .unwrap()
 }

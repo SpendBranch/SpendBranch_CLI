@@ -43,13 +43,6 @@
             "type": "string",
             "pattern": "^[A-Za-z0-9<>._-]{1,64}$"
           },
-          "agentRole": {
-            "type": "string",
-            "enum": [
-              "main",
-              "subagent"
-            ]
-          },
           "counters": {
             "type": "object",
             "properties": {
@@ -147,24 +140,9 @@
             ],
             "additionalProperties": false
           },
-          "counterOrigin": {
-            "type": "string",
-            "enum": [
-              "reported_delta",
-              "derived_from_cumulative"
-            ]
-          },
-          "baseEventId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:-]{1,128}$"
-          },
           "parserVersion": {
             "type": "string",
             "pattern": "^[a-z0-9-]{1,48}\\/v[0-9]{1,4}$"
-          },
-          "sourceVersion": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9._+-]{1,32}$"
           },
           "payerAccountRef": {
             "type": "string",
@@ -218,9 +196,7 @@
           "externalEventId",
           "occurredAt",
           "model",
-          "agentRole",
           "counters",
-          "counterOrigin",
           "parserVersion"
         ],
         "additionalProperties": false

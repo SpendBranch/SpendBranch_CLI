@@ -1,8 +1,7 @@
 //! `cursor/v2`: Cursor Composer (`state.vscdb`) and `cursor-agent` metadata to usage observations.
 //! Pure and deterministic: only allowlisted metadata fields are deserialized.
 use crate::contract::{
-    AgentRole, Count, CounterOrigin, ExternalId, Iso, Model, ParserVersion, Source, UsageCounters,
-    UsageObservation,
+    Count, ExternalId, Iso, Model, ParserVersion, Source, UsageCounters, UsageObservation,
 };
 use serde::Deserialize;
 
@@ -102,11 +101,8 @@ pub fn parse_bubble(
         external_event_id: ext_event,
         occurred_at,
         model,
-        agent_role: AgentRole::Main,
         counters,
-        origin: CounterOrigin::ReportedDelta,
         parser_version: ParserVersion::new(PARSER)?,
-        source_version: None,
         payer_account_ref: None,
         payer_evidence: None,
         billing_mode: None,
@@ -186,7 +182,6 @@ pub fn parse_agent_line(line: &str) -> Option<(UsageObservation, Option<String>)
             external_event_id: ext_event,
             occurred_at,
             model,
-            agent_role: AgentRole::Main,
             counters: UsageCounters {
                 input_tokens: input,
                 output_tokens: output,
@@ -196,9 +191,7 @@ pub fn parse_agent_line(line: &str) -> Option<(UsageObservation, Option<String>)
                 cache_write_1h_tokens: None,
                 web_search_requests: None,
             },
-            origin: CounterOrigin::ReportedDelta,
             parser_version,
-            source_version: None,
             payer_account_ref: None,
             payer_evidence: None,
             billing_mode: None,

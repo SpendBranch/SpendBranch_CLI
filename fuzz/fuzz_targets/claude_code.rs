@@ -12,7 +12,6 @@ fuzz_target!(|data: &[u8]| {
     for options in [
         ReadOptions::default(),
         ReadOptions {
-            subagent_file: true,
             seen: Some(&seen),
         },
     ] {

@@ -4,7 +4,7 @@ Synthetic data only: never copy real transcripts, accounts, paths or tokens here
 
 | Directory | Case layout | What `expected.json` holds |
 | --- | --- | --- |
-| `claude-code/<case>/` | `input.jsonl`, optional `options.json` (`role`, `seen`) | parser result: `observations`, `newKeys`, `unsupportedLines`, `untestedVersion`, `format` |
+| `claude-code/<case>/` | `input.jsonl`, optional `options.json` (`seen`) | parser result: `observations`, `newKeys`, `unsupportedLines`, `untestedVersion`, `format` |
 | `codex/<case>/` | `input.jsonl`, optional `options.json` (`afterOrdinal`, `seen`) | the same, plus `threadId`, `sessionId`, `lastOrdinal`, `foreignRecords` |
 | `otlp/<case>/` | `input.json`, optional `options.json` (`strict`) | `observations`, `rejected`, `total`, and `relayPayload` (the lenient, rebuilt payload) |
 | `repository/cases.json` | list of `{ input, expected }` | `repositoryKeyOf` results |

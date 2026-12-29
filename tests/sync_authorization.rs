@@ -484,3 +484,23 @@ fn an_older_version_that_read_other_things_is_not_renamed() {
     let stored = rig.server.state.lock().unwrap().stored.clone();
     assert_eq!(stored[0]["parserVersion"], json!("codex/v1"));
 }
+
+#[test]
+fn what_an_older_version_left_in_the_buffer_goes_without_the_four_fields_and_as_the_version_of_today()
+ {
+    for (source, before, now) in [
+        ("claude_code", "claude-code/v3", "claude-code/v4"),
+        ("codex", "codex/v3", "codex/v4"),
+    ] {
+        let good = serde_json::to_value(observation(source, "s1", "e1", &at_now())).unwrap();
+        let mut old = good.clone();
+        old["parserVersion"] = json!(before);
+        old["agentRole"] = json!("main");
+        old["counterOrigin"] = json!("reported_delta");
+        old["sourceVersion"] = json!("2.1.300");
+        let (items, invalid) = spendbranch::sync::parse_items([(1, old.to_string(), now_ms())]);
+        assert!(invalid.is_empty(), "{source}");
+        assert_eq!(items[0].observation.parser_version.as_str(), now);
+        assert_eq!(serde_json::to_value(&items[0].observation).unwrap(), good);
+    }
+}

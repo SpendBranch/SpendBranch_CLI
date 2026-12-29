@@ -8,7 +8,6 @@
       "externalEventId": "resp_1",
       "occurredAt": "2026-01-01T10:00:02.000Z",
       "model": "gpt-test-1",
-      "agentRole": "main",
       "counters": {
         "inputTokens": 500,
         "outputTokens": 200,
@@ -16,9 +15,7 @@
         "cacheWriteTokens": 100,
         "reasoningTokens": 50
       },
-      "counterOrigin": "reported_delta",
-      "parserVersion": "codex/v3",
-      "sourceVersion": "0.160.0"
+      "parserVersion": "codex/v4"
     },
     {
       "source": "codex",
@@ -26,7 +23,6 @@
       "externalEventId": "resp_2",
       "occurredAt": "2026-01-01T10:00:03.000Z",
       "model": "gpt-test-1",
-      "agentRole": "main",
       "counters": {
         "inputTokens": 500,
         "outputTokens": 300,
@@ -34,9 +30,7 @@
         "cacheWriteTokens": 0,
         "reasoningTokens": 0
       },
-      "counterOrigin": "reported_delta",
-      "parserVersion": "codex/v3",
-      "sourceVersion": "0.160.0"
+      "parserVersion": "codex/v4"
     }
   ],
   "newKeys": [

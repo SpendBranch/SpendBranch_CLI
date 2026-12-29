@@ -6,7 +6,6 @@
       "externalEventId": "req_otlp_1",
       "occurredAt": "2026-01-01T13:00:00.000Z",
       "model": "claude-test-1",
-      "agentRole": "main",
       "counters": {
         "inputTokens": 10,
         "outputTokens": 20,
@@ -14,8 +13,7 @@
         "cacheWriteTokens": 40,
         "reasoningTokens": null
       },
-      "counterOrigin": "reported_delta",
-      "parserVersion": "claude-code-otlp/v2"
+      "parserVersion": "claude-code-otlp/v3"
     }
   ],
   "rejected": 0,

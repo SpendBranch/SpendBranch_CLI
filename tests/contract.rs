@@ -17,7 +17,6 @@ fn observation() -> UsageObservation {
         external_event_id: ExternalId::new("resp_1").unwrap(),
         occurred_at: Iso::parse("2026-01-01T10:00:00-03:00").unwrap(),
         model: Model::new("gpt-test-1").unwrap(),
-        agent_role: AgentRole::Main,
         counters: UsageCounters {
             input_tokens: Count::new(1).unwrap(),
             output_tokens: Count::UNKNOWN,
@@ -27,9 +26,7 @@ fn observation() -> UsageObservation {
             cache_write_1h_tokens: None,
             web_search_requests: None,
         },
-        origin: CounterOrigin::ReportedDelta,
         parser_version: ParserVersion::new("codex/v2").unwrap(),
-        source_version: None,
         payer_account_ref: None,
         payer_evidence: None,
         billing_mode: None,
@@ -53,9 +50,9 @@ fn text_types_enforce_their_patterns() {
     assert!(SourceVersion::new("2.1.300+build-1").is_some() && SourceVersion::new("1/2").is_none());
     assert!(AccountRef::new("org_1:a.b").is_some() && AccountRef::new("a b").is_none());
     for ok in [
-        "claude-code/v3",
-        "codex/v3",
-        "claude-code-otlp/v2",
+        "claude-code/v4",
+        "codex/v4",
+        "claude-code-otlp/v3",
         "a/v9999",
     ] {
         assert!(ParserVersion::new(ok).is_some(), "{ok}");
@@ -172,27 +169,8 @@ fn an_observation_fits_the_schema_and_keeps_optional_fields_out() {
     let batch = json!({"contractVersion": "ingest/v1", "installationId": Uuid::new_v4().to_string(), "observations": [value.clone()]});
     assert!(schema().is_valid(&batch), "{value}");
     assert_eq!(value["occurredAt"], "2026-01-01T13:00:00.000Z");
-    assert_eq!(value["counterOrigin"], "reported_delta");
-    assert!(value.get("baseEventId").is_none() && value.get("sourceVersion").is_none());
+    assert!(value.get("repository").is_some() && value.get("payerAccountRef").is_none());
     assert!(value["counters"].get("cacheWrite1hTokens").is_none());
-}
-
-#[test]
-fn a_derived_counter_carries_its_base_event() {
-    let mut o = observation();
-    o.origin = CounterOrigin::DerivedFromCumulative {
-        base_event_id: ExternalId::new("base_1").unwrap(),
-    };
-    let value = serde_json::to_value(&o).unwrap();
-    assert_eq!(
-        (
-            value["counterOrigin"].as_str(),
-            value["baseEventId"].as_str()
-        ),
-        (Some("derived_from_cumulative"), Some("base_1"))
-    );
-    let batch = json!({"contractVersion": "ingest/v1", "installationId": Uuid::new_v4().to_string(), "observations": [value]});
-    assert!(schema().is_valid(&batch));
 }
 
 #[test]
@@ -362,7 +340,6 @@ fn a_tampered_observation_is_refused_and_its_text_is_never_echoed() {
     assert!(with("externalEventId", json!("has space")).is_err());
     assert!(with("model", json!("x".repeat(65))).is_err());
     assert!(with("occurredAt", json!("yesterday")).is_err());
-    assert!(with("agentRole", json!("owner")).is_err());
     assert!(with("source", json!("gemini")).is_err());
     assert!(with("branch", json!("a b")).is_err());
     assert!(
@@ -384,22 +361,15 @@ fn a_tampered_observation_is_refused_and_its_text_is_never_echoed() {
 }
 
 #[test]
-fn the_base_event_and_the_origin_must_come_together() {
+fn the_four_fields_an_older_version_wrote_are_read_and_never_written_again() {
     let good = serde_json::to_value(observation()).unwrap();
-    let mut derived_alone = good.clone();
-    derived_alone["counterOrigin"] = json!("derived_from_cumulative");
-    assert!(serde_json::from_value::<UsageObservation>(derived_alone).is_err());
-    let mut base_alone = good.clone();
-    base_alone["baseEventId"] = json!("base_1");
-    assert!(serde_json::from_value::<UsageObservation>(base_alone).is_err());
-    let mut both = good;
-    both["counterOrigin"] = json!("derived_from_cumulative");
-    both["baseEventId"] = json!("base_1");
-    let read: UsageObservation = serde_json::from_value(both).unwrap();
-    assert!(matches!(
-        read.origin,
-        CounterOrigin::DerivedFromCumulative { .. }
-    ));
+    let mut old = good.clone();
+    old["agentRole"] = json!("subagent");
+    old["counterOrigin"] = json!("derived_from_cumulative");
+    old["baseEventId"] = json!("base_1");
+    old["sourceVersion"] = json!("2.1.300");
+    let read: UsageObservation = serde_json::from_value(old).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), good);
 }
 
 #[test]

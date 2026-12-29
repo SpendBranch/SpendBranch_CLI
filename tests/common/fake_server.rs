@@ -648,7 +648,7 @@ fn authenticate(s: &mut State, req: &Seen) -> Result<String, Reply> {
 /// or gzip) up to 1 MiB, and the strict filter: a record with an attribute outside the declared
 /// ones, or with a key given twice, is refused whole.
 fn otlp_logs(s: &mut State, req: &Seen, device: &str) -> Reply {
-    const ALLOWED: [&str; 13] = [
+    const ALLOWED: [&str; 12] = [
         "event.name",
         "event.timestamp",
         "session.id",
@@ -660,7 +660,6 @@ fn otlp_logs(s: &mut State, req: &Seen, device: &str) -> Reply {
         "cache_creation_tokens",
         "cache_creation_1h_tokens",
         "speed",
-        "query_source",
         "organization.id",
     ];
     let now = std::time::Instant::now();

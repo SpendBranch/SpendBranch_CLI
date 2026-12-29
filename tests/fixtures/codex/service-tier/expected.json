@@ -8,7 +8,6 @@
       "externalEventId": "resp_1",
       "occurredAt": "2026-01-01T10:00:03.000Z",
       "model": "gpt-test-1",
-      "agentRole": "main",
       "counters": {
         "inputTokens": 100,
         "outputTokens": 10,
@@ -16,9 +15,7 @@
         "cacheWriteTokens": 0,
         "reasoningTokens": 0
       },
-      "counterOrigin": "reported_delta",
-      "parserVersion": "codex/v3",
-      "sourceVersion": "0.160.0",
+      "parserVersion": "codex/v4",
       "speed": "fast"
     },
     {
@@ -27,7 +24,6 @@
       "externalEventId": "resp_2",
       "occurredAt": "2026-01-01T10:00:05.000Z",
       "model": "gpt-test-1",
-      "agentRole": "main",
       "counters": {
         "inputTokens": 100,
         "outputTokens": 10,
@@ -35,9 +31,7 @@
         "cacheWriteTokens": 0,
         "reasoningTokens": 0
       },
-      "counterOrigin": "reported_delta",
-      "parserVersion": "codex/v3",
-      "sourceVersion": "0.160.0",
+      "parserVersion": "codex/v4",
       "speed": "fast"
     },
     {
@@ -46,7 +40,6 @@
       "externalEventId": "resp_3",
       "occurredAt": "2026-01-01T10:00:07.000Z",
       "model": "gpt-test-1",
-      "agentRole": "main",
       "counters": {
         "inputTokens": 100,
         "outputTokens": 10,
@@ -54,9 +47,7 @@
         "cacheWriteTokens": 0,
         "reasoningTokens": 0
       },
-      "counterOrigin": "reported_delta",
-      "parserVersion": "codex/v3",
-      "sourceVersion": "0.160.0"
+      "parserVersion": "codex/v4"
     },
     {
       "source": "codex",
@@ -64,7 +55,6 @@
       "externalEventId": "resp_4",
       "occurredAt": "2026-01-01T10:00:10.000Z",
       "model": "gpt-test-1",
-      "agentRole": "main",
       "counters": {
         "inputTokens": 100,
         "outputTokens": 10,
@@ -72,9 +62,7 @@
         "cacheWriteTokens": 0,
         "reasoningTokens": 0
       },
-      "counterOrigin": "reported_delta",
-      "parserVersion": "codex/v3",
-      "sourceVersion": "0.160.0",
+      "parserVersion": "codex/v4",
       "speed": "fast"
     },
     {
@@ -83,7 +71,6 @@
       "externalEventId": "resp_5",
       "occurredAt": "2026-01-01T10:00:13.000Z",
       "model": "gpt-test-1",
-      "agentRole": "main",
       "counters": {
         "inputTokens": 100,
         "outputTokens": 10,
@@ -91,9 +78,7 @@
         "cacheWriteTokens": 0,
         "reasoningTokens": 0
       },
-      "counterOrigin": "reported_delta",
-      "parserVersion": "codex/v3",
-      "sourceVersion": "0.160.0",
+      "parserVersion": "codex/v4",
       "speed": "ultrafast"
     },
     {
@@ -102,7 +87,6 @@
       "externalEventId": "resp_6",
       "occurredAt": "2026-01-01T10:00:16.000Z",
       "model": "gpt-test-1",
-      "agentRole": "main",
       "counters": {
         "inputTokens": 100,
         "outputTokens": 10,
@@ -110,9 +94,7 @@
         "cacheWriteTokens": 0,
         "reasoningTokens": 0
       },
-      "counterOrigin": "reported_delta",
-      "parserVersion": "codex/v3",
-      "sourceVersion": "0.160.0"
+      "parserVersion": "codex/v4"
     },
     {
       "source": "codex",
@@ -120,7 +102,6 @@
       "externalEventId": "resp_7",
       "occurredAt": "2026-01-01T10:00:20.000Z",
       "model": "gpt-test-1",
-      "agentRole": "main",
       "counters": {
         "inputTokens": 100,
         "outputTokens": 10,
@@ -128,9 +109,7 @@
         "cacheWriteTokens": 0,
         "reasoningTokens": 0
       },
-      "counterOrigin": "reported_delta",
-      "parserVersion": "codex/v3",
-      "sourceVersion": "0.160.0"
+      "parserVersion": "codex/v4"
     },
     {
       "source": "codex",
@@ -138,7 +117,6 @@
       "externalEventId": "resp_8",
       "occurredAt": "2026-01-01T10:00:24.000Z",
       "model": "gpt-test-1",
-      "agentRole": "main",
       "counters": {
         "inputTokens": 100,
         "outputTokens": 10,
@@ -146,9 +124,7 @@
         "cacheWriteTokens": 0,
         "reasoningTokens": 0
       },
-      "counterOrigin": "reported_delta",
-      "parserVersion": "codex/v3",
-      "sourceVersion": "0.160.0"
+      "parserVersion": "codex/v4"
     },
     {
       "source": "codex",
@@ -156,7 +132,6 @@
       "externalEventId": "resp_9",
       "occurredAt": "2026-01-01T10:00:27.000Z",
       "model": "gpt-test-1",
-      "agentRole": "main",
       "counters": {
         "inputTokens": 100,
         "outputTokens": 10,
@@ -164,9 +139,7 @@
         "cacheWriteTokens": 0,
         "reasoningTokens": 0
       },
-      "counterOrigin": "reported_delta",
-      "parserVersion": "codex/v3",
-      "sourceVersion": "0.160.0"
+      "parserVersion": "codex/v4"
     },
     {
       "source": "codex",
@@ -174,7 +147,6 @@
       "externalEventId": "resp_10",
       "occurredAt": "2026-01-01T10:00:30.000Z",
       "model": "gpt-test-1",
-      "agentRole": "main",
       "counters": {
         "inputTokens": 100,
         "outputTokens": 10,
@@ -182,9 +154,7 @@
         "cacheWriteTokens": 0,
         "reasoningTokens": 0
       },
-      "counterOrigin": "reported_delta",
-      "parserVersion": "codex/v3",
-      "sourceVersion": "0.160.0",
+      "parserVersion": "codex/v4",
       "speed": "fast"
     },
     {
@@ -193,7 +163,6 @@
       "externalEventId": "resp_11",
       "occurredAt": "2026-01-01T10:00:33.000Z",
       "model": "gpt-test-1",
-      "agentRole": "main",
       "counters": {
         "inputTokens": 100,
         "outputTokens": 10,
@@ -201,9 +170,7 @@
         "cacheWriteTokens": 0,
         "reasoningTokens": 0
       },
-      "counterOrigin": "reported_delta",
-      "parserVersion": "codex/v3",
-      "sourceVersion": "0.160.0",
+      "parserVersion": "codex/v4",
       "speed": "fast"
     },
     {
@@ -212,7 +179,6 @@
       "externalEventId": "resp_12",
       "occurredAt": "2026-01-01T10:00:35.000Z",
       "model": "gpt-test-1",
-      "agentRole": "main",
       "counters": {
         "inputTokens": 100,
         "outputTokens": 10,
@@ -220,9 +186,7 @@
         "cacheWriteTokens": 0,
         "reasoningTokens": 0
       },
-      "counterOrigin": "reported_delta",
-      "parserVersion": "codex/v3",
-      "sourceVersion": "0.160.0",
+      "parserVersion": "codex/v4",
       "speed": "ultrafast"
     },
     {
@@ -231,7 +195,6 @@
       "externalEventId": "resp_13",
       "occurredAt": "2026-01-01T10:00:40.000Z",
       "model": "gpt-test-1",
-      "agentRole": "main",
       "counters": {
         "inputTokens": 100,
         "outputTokens": 10,
@@ -239,9 +202,7 @@
         "cacheWriteTokens": 0,
         "reasoningTokens": 0
       },
-      "counterOrigin": "reported_delta",
-      "parserVersion": "codex/v3",
-      "sourceVersion": "0.160.0",
+      "parserVersion": "codex/v4",
       "speed": "fast"
     }
   ],

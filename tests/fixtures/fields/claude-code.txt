@@ -1,8 +1,7 @@
 type
 sessionId
 timestamp
-version
-isSidechain
+local:version (only on the device, tells an untested version)
 gitBranch
 requestId
 message.id
@@ -31,5 +30,4 @@ otlp:cache_read_tokens
 otlp:cache_creation_tokens
 otlp:cache_creation_1h_tokens
 otlp:speed
-otlp:query_source
 otlp:organization.id

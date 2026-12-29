@@ -8,10 +8,10 @@ use std::time::Duration;
 fn observation(event: &str, session: &str, at: &str) -> UsageObservation {
     serde_json::from_value(json!({
         "source": "codex", "externalSessionId": session, "externalEventId": event,
-        "occurredAt": at, "model": "m", "agentRole": "main",
+        "occurredAt": at, "model": "m",
         "counters": {"inputTokens": 1, "outputTokens": 1, "cacheReadTokens": 0,
                      "cacheWriteTokens": 0, "reasoningTokens": 0},
-        "counterOrigin": "reported_delta", "parserVersion": "codex/v2"
+        "parserVersion": "codex/v2"
     }))
     .unwrap()
 }

@@ -83,7 +83,7 @@ impl<'a> Parser<'a> {
             self.untested = Some(v.to_owned());
         }
         if line.kind.str() == Some("assistant") {
-            self.assistant(n, &line, session_id, line_version);
+            self.assistant(n, &line, session_id);
         }
     }
 
@@ -100,7 +100,7 @@ impl<'a> Parser<'a> {
     }
 
     /// An answer of the assistant: the counters of one request (streamed copies merge later).
-    fn assistant(&mut self, n: usize, line: &Line, session_id: &str, line_version: Option<&str>) {
+    fn assistant(&mut self, n: usize, line: &Line, session_id: &str) {
         let (Some(message), Some(usage)) = (
             line.message.0.as_ref(),
             line.message.0.as_ref().and_then(|m| m.usage.0.as_ref()),
@@ -125,20 +125,13 @@ impl<'a> Parser<'a> {
             self.unsupported.push(n);
             return;
         };
-        let role = if self.options.subagent_file || line.is_sidechain == Leaf::Bool(true) {
-            AgentRole::Subagent
-        } else {
-            AgentRole::Main
-        };
         let pending = Pending {
             session_id: session_id.to_owned(),
             model: model.to_owned(),
             at: at.millis(),
-            role,
             counters,
             fast: usage.speed.str() == Some("fast"),
             us: usage.inference_geo.str() == Some("us"),
-            version: line_version.map(str::to_owned),
             branch: line
                 .git_branch
                 .str()
@@ -170,7 +163,6 @@ impl<'a> Parser<'a> {
                 known.us |= new.us;
                 known.branch = known.branch.take().or(new.branch);
                 known.folder = known.folder.take().or(new.folder);
-                known.version = known.version.take().or(new.version);
                 for (slot, add) in known.counters.iter_mut().zip(new.counters) {
                     *slot = max(*slot, add);
                 }

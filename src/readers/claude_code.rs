@@ -8,8 +8,8 @@ use super::{
     mtime_ms, settle, tail_hash,
 };
 use crate::contract::{
-    AccountRef, AgentRole, BillingMode, CoverageReport, CoverageState, GapReason, Iso,
-    PayerEvidence, Source, UsageObservation,
+    AccountRef, BillingMode, CoverageReport, CoverageState, GapReason, Iso, PayerEvidence, Source,
+    UsageObservation,
 };
 use crate::env::{Env, agent_dir, user_home};
 use crate::sources::{
@@ -137,7 +137,6 @@ fn start_of(file: &mut File, known: Option<&FileCursor>, same_file: bool, size: 
 
 /// How a read goes on once there is something new.
 struct Pass<'a> {
-    role: AgentRole,
     seen: &'a dyn Fn(u64) -> bool,
     /// The last message may still be growing: it is held back.
     recent: bool,
@@ -149,7 +148,6 @@ struct Pass<'a> {
 fn read_file(
     path: &std::path::Path,
     known: Option<&FileCursor>,
-    role: AgentRole,
     seen: &dyn Fn(u64) -> bool,
     now: Iso,
     max_line: usize,
@@ -193,7 +191,6 @@ fn read_file(
         age => age < OPEN_MESSAGE_MS,
     };
     let pass = Pass {
-        role,
         seen,
         recent,
         max_line,
@@ -206,7 +203,6 @@ fn read_file(
 fn stream_new(mut file: File, start: u64, stat: &Stat, pass: &Pass) -> io::Result<FileRead> {
     file.seek(SeekFrom::Start(start))?;
     let options = ReadOptions {
-        subagent_file: pass.role == AgentRole::Subagent,
         seen: Some(pass.seen),
     };
     let mut parser = Parser::new(&options).paid_by(pass.payer.clone());
@@ -262,7 +258,7 @@ struct Scan<'a> {
     state: &'a ReaderState<'a>,
     now: Iso,
     /// The transcripts there are.
-    listed: &'a [(PathBuf, AgentRole)],
+    listed: &'a [PathBuf],
     out: ReadOutcome,
     /// Events found in this very read: a forked session copies history into other files.
     fresh: HashSet<u64>,
@@ -281,7 +277,7 @@ impl<'a> Scan<'a> {
         config: &'a Config,
         state: &'a ReaderState<'a>,
         now: Iso,
-        listed: &'a [(PathBuf, AgentRole)],
+        listed: &'a [PathBuf],
     ) -> Self {
         // Logged out, or a file that cannot be read: what is remembered stays as it is.
         let local = account::read_local_account(&config.account_file).map(|local| {
@@ -313,7 +309,7 @@ impl<'a> Scan<'a> {
         }
     }
 
-    fn transcript(&mut self, path: &std::path::Path, role: AgentRole) {
+    fn transcript(&mut self, path: &std::path::Path) {
         let key = path.to_string_lossy().into_owned();
         let known: Option<FileCursor> = self
             .state
@@ -325,7 +321,6 @@ impl<'a> Scan<'a> {
         let file = match read_file(
             path,
             known.as_ref(),
-            role,
             &is_seen,
             self.now,
             self.config.max_line,
@@ -455,7 +450,7 @@ impl<'a> Scan<'a> {
         let present: HashSet<String> = self
             .listed
             .iter()
-            .map(|(p, _)| p.to_string_lossy().into_owned())
+            .map(|p| p.to_string_lossy().into_owned())
             .collect();
         for path in &self.state.unsupported_files {
             if present.contains(path)
@@ -477,8 +472,8 @@ impl<'a> Scan<'a> {
 pub fn read(config: &Config, state: &ReaderState, now: Iso) -> ReadOutcome {
     let (listed, unlisted) = discover::claude_transcripts(&config.projects_dir);
     let mut scan = Scan::new(config, state, now, &listed);
-    for (path, role) in &listed {
-        scan.transcript(path, *role);
+    for path in &listed {
+        scan.transcript(path);
     }
     discover::hold(
         &unlisted,
@@ -491,22 +486,17 @@ pub fn read(config: &Config, state: &ReaderState, now: Iso) -> ReadOutcome {
 }
 
 /// One transcript kept outside the agent's folder (a copy, a backup), for `sync --path`: read
-/// from its start, under the same folder filter and pause as the folder. A file under a
-/// `subagents` folder is a subagent's. `None` when it could not be read.
+/// from its start, under the same folder filter and pause as the folder.
+/// `None` when it could not be read.
 pub fn read_one(
     config: &Config,
     state: &ReaderState,
     path: &Path,
     now: Iso,
 ) -> Option<ReadOutcome> {
-    let role = if path.components().any(|c| c.as_os_str() == "subagents") {
-        AgentRole::Subagent
-    } else {
-        AgentRole::Main
-    };
-    let listed = [(path.to_path_buf(), role)];
+    let listed = [path.to_path_buf()];
     let mut scan = Scan::new(config, state, now, &listed);
-    scan.transcript(path, role);
+    scan.transcript(path);
     let unreadable = scan.unsupported.iter().any(|k| Path::new(k) == path);
     super::imported(scan.finish(), state, unreadable)
 }

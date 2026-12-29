@@ -1,4 +1,4 @@
-//! The lenient filter of Claude Code's OTLP log export (`claude-code-otlp/v2`): what the local
+//! The lenient filter of Claude Code's OTLP log export (`claude-code-otlp/v3`): what the local
 //! relay lets through. Pure. It exists so that what
 //! leaves the machine is only what the company authorized, even if the agent exports more.
 //!
@@ -24,7 +24,7 @@ const EVENTS: [&str; 2] = ["api_request", "claude_code.api_request"];
 /// What the `speed` attribute of a request says.
 const SPEEDS: [&str; 2] = ["fast", "normal"];
 /// The declared attributes: the `otlp:` entries of `claude_code::FIELDS`.
-pub const KEYS: [&str; 13] = [
+pub const KEYS: [&str; 12] = [
     "event.name",
     "event.timestamp",
     "session.id",
@@ -36,7 +36,6 @@ pub const KEYS: [&str; 13] = [
     "cache_creation_tokens",
     "cache_creation_1h_tokens",
     "speed",
-    "query_source",
     "organization.id",
 ];
 
@@ -148,7 +147,7 @@ fn clean_value(key: &str, value: &Lite) -> Option<Value> {
             "model" => Model::new(text).is_some(),
             "speed" => SPEEDS.contains(&text),
             "organization.id" => AccountRef::new(text).is_some(),
-            _ => ExternalId::new(text).is_some(), // session.id, request_id, query_source
+            _ => ExternalId::new(text).is_some(), // session.id, request_id
         };
         if !fine || text.chars().count() > MAX_TEXT {
             return None;

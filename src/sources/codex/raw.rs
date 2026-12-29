@@ -22,7 +22,6 @@ pub(super) struct Payload {
     // session_meta
     pub(super) id: Leaf,
     pub(super) session_id: Leaf,
-    pub(super) parent_thread_id: Leaf,
     pub(super) cli_version: Leaf,
     pub(super) model_provider: Leaf,
     pub(super) creator_account_id: Leaf,

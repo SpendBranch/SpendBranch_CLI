@@ -293,16 +293,16 @@ pub fn observation(
     at: &str,
 ) -> spendbranch::contract::UsageObservation {
     let parser = if source == "codex" {
-        "codex/v3"
+        "codex/v4"
     } else {
-        "claude-code/v3"
+        "claude-code/v4"
     };
     serde_json::from_value(json!({
         "source": source, "externalSessionId": session, "externalEventId": event,
-        "occurredAt": at, "model": "m", "agentRole": "main",
+        "occurredAt": at, "model": "m",
         "counters": {"inputTokens": 1, "outputTokens": 1, "cacheReadTokens": 0,
                      "cacheWriteTokens": 0, "reasoningTokens": 0},
-        "counterOrigin": "reported_delta", "parserVersion": parser
+        "parserVersion": parser
     }))
     .unwrap()
 }
