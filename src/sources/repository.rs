@@ -34,6 +34,9 @@ fn key_of(host: &str, path: &str) -> Option<String> {
 pub struct SshRemote {
     /// A plain host name: it goes on a command line.
     pub host: String,
+    /// Who signs in there, when it is a plain name: the configuration may depend on it.
+    #[serde(default)]
+    pub user: Option<String>,
     /// `owner/name`.
     path: String,
 }
@@ -48,15 +51,15 @@ impl SshRemote {
             None => scp(url).map(|(h, p)| (h.to_owned(), p.to_owned()))?,
         };
         let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
-        let ok = !host.is_empty()
-            && host.len() <= 253
-            && !host.starts_with('-')
-            && host.chars().all(plain)
-            && !is_provider(&host);
+        let argument = |s: &str| {
+            !s.is_empty() && s.len() <= 253 && !s.starts_with('-') && s.chars().all(plain)
+        };
+        let ok = argument(&host) && !is_provider(&host);
         // Checked on a host that passes: the one here may be a name that would not.
         let key = key_of("host", &path).filter(|_| ok)?;
         let path = key.strip_prefix("host/")?.to_owned();
-        Some(Self { host, path })
+        let user = user_of(url).filter(|u| argument(u)).map(str::to_owned);
+        Some(Self { host, user, path })
     }
 
     /// The repository on this host.
@@ -98,6 +101,15 @@ fn plain_host(host: &str) -> &str {
         "altssh.bitbucket.org" => "bitbucket.org",
         _ => host,
     }
+}
+
+/// The user of a remote over SSH, with no password: `git` in both `git@host:a/b` and
+/// `ssh://git@host/a/b`.
+fn user_of(url: &str) -> Option<&str> {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split('/').next().unwrap_or(rest);
+    let (user, _) = authority.split_once('@')?;
+    Some(user.split(':').next().unwrap_or(user))
 }
 
 /// `^[^@\s]+@([^:\s]+):(.+)$`

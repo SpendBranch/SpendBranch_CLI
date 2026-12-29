@@ -12,7 +12,8 @@ const SLOW: u8 = 3;
 
 pub struct SshHosts {
     program: OsString,
-    cache: HashMap<String, Host>,
+    /// By host and user.
+    cache: HashMap<(String, Option<String>), Host>,
     slow: u8,
 }
 
@@ -43,14 +44,15 @@ impl SshHosts {
     }
 
     /// The repository on the real server, or on the name as it is when `ssh` is not installed,
-    /// takes too long or knows nothing better. Each host is asked once.
+    /// takes too long or knows nothing better. Each host is asked once for each user.
     pub fn repository(&mut self, remote: &SshRemote) -> Found {
-        let host = match self.cache.get(&remote.host) {
+        let asked = (remote.host.clone(), remote.user.clone());
+        let host = match self.cache.get(&asked) {
             Some(known) => known.clone(),
             None => {
-                let asked = self.ask(&remote.host);
-                self.cache.insert(remote.host.clone(), asked.clone());
-                asked
+                let found = self.ask(&remote.host, remote.user.as_deref());
+                self.cache.insert(asked, found.clone());
+                found
             }
         };
         let named = match &host {
@@ -65,18 +67,22 @@ impl SshHosts {
 
     /// The command that prints the configuration of `host`, without running it: `-G` connects to
     /// nothing, and no name is looked up.
-    pub fn build_command(&self, host: &str) -> Command {
+    pub fn build_command(&self, host: &str, user: Option<&str>) -> Command {
         let mut command = Command::new(&self.program);
-        command.args(["-o", "CanonicalizeHostname=no", "-G", host]);
+        command.args(["-o", "CanonicalizeHostname=no", "-G"]);
+        if let Some(user) = user {
+            command.args(["-l", user]);
+        }
+        command.arg(host);
         quiet(&mut command);
         command
     }
 
-    fn ask(&mut self, host: &str) -> Host {
+    fn ask(&mut self, host: &str, user: Option<&str>) -> Host {
         if self.slow >= SLOW {
             return Host::Unknown;
         }
-        let said = match answer(self.build_command(host), WAIT) {
+        let said = match answer(self.build_command(host, user), WAIT) {
             Ok(said) => said,
             Err(NoAnswer::NotStarted) => return Host::Itself,
             Err(NoAnswer::TooSlow) => {

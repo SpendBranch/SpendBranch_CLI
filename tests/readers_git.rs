@@ -63,6 +63,10 @@ fn a_name_of_the_ssh_configuration_becomes_the_server_it_stands_for() {
         ("git@work:Acme/Portal.git", "github.com/acme/portal"),
         ("git@github.com-work:acme/api.git", "github.com/acme/api"),
         ("ssh://git@work/acme/web.git", "github.com/acme/web"),
+        // The configuration may depend on who signs in.
+        ("deploy@work:acme/web.git", "git.corp.example/acme/web"),
+        ("ssh://deploy:pw@work/acme/api", "git.corp.example/acme/api"),
+        ("ssh://work/acme/api.git", "github.com/acme/api"),
         ("git@corp:acme/api.git", "git.corp.example/acme/api"),
         // One that leads to a provider is that provider's, whatever it looks like.
         ("git@git.example.com:acme/api.git", "github.com/acme/api"),
@@ -95,18 +99,20 @@ fn a_name_of_the_ssh_configuration_becomes_the_server_it_stands_for() {
     assert_eq!(
         asked,
         [
+            "git@work",
+            "git@github.com-work",
+            "deploy@work",
             "work",
-            "github.com-work",
-            "corp",
-            "git.example.com",
-            "gitlab.example.com",
-            "git_work",
-            "odd",
-            "box",
-            "slow",
-            "unknown"
+            "git@corp",
+            "git@git.example.com",
+            "git@gitlab.example.com",
+            "git@git_work",
+            "git@odd",
+            "git@box",
+            "git@slow",
+            "git@unknown"
         ],
-        "each host once"
+        "each host once for each user"
     );
 }
 

@@ -35,8 +35,8 @@ These are the properties worth trying to break:
   more than one account, a session whose account was not seen is sent without one.
   The accounts are forgotten at the same moments as the repositories.
 - **Where a transcript was left is kept on the device.** To go on from the last line it read of a
-  Codex session, the local database keeps the folder, the repository and the branch the session
-  began in, even of a folder left out: that is how the next lines are left out too. None of it is
+  Codex session, the local database keeps the folder, the repository (with the user name of an SSH
+  remote) and the branch the session began in, even of a folder left out: that is how the next lines are left out too. None of it is
   sent for a folder left out.
 - **Nothing is trusted from the transcripts.** They are read as untrusted text: every field
   is validated against the contract before it is kept, and everything else is skipped without
@@ -53,11 +53,11 @@ These are the properties worth trying to break:
   it, so they cannot revoke the device on the server and say to revoke it on the web.
 - **No shell, ever.** Reading your sessions starts no program except `git`, with fixed
   arguments, a 2-second timeout and no shell, to learn a project's remote, and, when that remote
-  uses SSH on a host other than the well-known providers, `ssh -G <host>`, with half a second and
+  uses SSH on a host other than the well-known providers, `ssh -G -l <user> <host>`, with half a second and
   no shell, to learn which server a name in your SSH configuration stands for. `ssh -G` prints the
   configuration and connects to nothing; as with any use of `ssh`, a `Match exec` line of your own
-  configuration runs, on a sync and on an agent's hook. Only a plain host name (letters, digits, `.`, `_` and `-`, not starting with
-  `-`) is ever passed to it. Folder names that come from a transcript are never interpreted, and
+  configuration runs, on a sync and on an agent's hook. Only a plain host name and a plain user name (letters, digits, `.`, `_`
+  and `-`, not starting with `-`) are ever passed to it, never a password. Folder names that come from a transcript are never interpreted, and
   network paths are never contacted.
   On macOS, `spendbranch relay` runs `/usr/sbin/lsof` (full path, fixed arguments, no shell,
   a 2-second limit) to check that a client connecting to it belongs to the same user; Linux

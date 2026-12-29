@@ -19,8 +19,12 @@ pub fn fake_ssh(path: &std::path::Path) {
     use std::os::unix::fs::PermissionsExt;
     let script = r#"#!/bin/sh
 [ "$1 $2 $3" = "-o CanonicalizeHostname=no -G" ] || exit 9
-echo "$4" >> "$0.asked"
-case "$4" in
+shift 3
+user=
+[ "$1" = -l ] && { user=$2; shift 2; }
+echo "${user:+$user@}$1" >> "$0.asked"
+case "$user@$1" in deploy@work) set -- corp;; esac
+case "$1" in
   work|github.com-work|git_work) real=github.com;;
   gitlab.example.com) real=gitlab-internal.example.com;;
   git.example.com) real=ssh.github.com;;
@@ -28,9 +32,9 @@ case "$4" in
   odd) real=git.corp.example; port=2201;;
   box) real=10.0.0.7;;
   slow) exec sleep 10;;
-  *) real="$4";;
+  *) real="$1";;
 esac
-printf 'host %s\nuser git\nhostname %s\nport %s\n' "$4" "$real" "${port:-22}"
+printf 'host %s\nuser git\nhostname %s\nport %s\n' "$1" "$real" "${port:-22}"
 "#;
     std::fs::write(path, script).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
