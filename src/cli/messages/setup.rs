@@ -73,6 +73,9 @@ pub fn schedule_every(method: &str) -> String {
 }
 
 pub const SETUP_SYNC_LATER: &str = "The scheduled sync tries again by itself.";
+pub const SETUP_SYNC_YOURSELF: &str =
+    "There is no scheduled sync here: run `spendbranch sync` in a while.";
+pub const NO_SCHEDULE: &str = "No scheduled sync: run `spendbranch setup`. Where this system cannot schedule it, run `spendbranch sync` yourself.";
 pub const SETUP_READY: &str = "Ready. Run `spendbranch status` anytime.";
 pub const SETUP_PROBLEMS: &str =
     "Finished with problems: see the marks above, then run `spendbranch status`.";

@@ -38,7 +38,7 @@ pub(super) fn run(ctx: &mut Ctx, action: Option<&str>, typed: &[String]) -> Resu
             Change::Done => {}
             Change::Already if include => unchanged.push(m::already_collected(&path)),
             Change::Already => unchanged.push(m::already_left_out(&path)),
-            Change::Under => return say(ctx, &m::folder_under_listed(&path), 1),
+            Change::Under => return say(ctx, &m::folder_under_listed(&path, next.mode), 1),
         }
     }
     if !whole {

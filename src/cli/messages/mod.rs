@@ -85,6 +85,9 @@ pub const LOGIN_NOT_SERVER: &str = "What answered at this address is not a Spend
 pub const LOGIN_DENIED: &str = "Sign-in was denied in the browser, or your role does not allow collection, or the company has not authorized collection.";
 pub const LOGIN_EXPIRED: &str = "The code expired before approval. Run `spendbranch setup` again. If the browser refused the approval, the company may not have authorized collection yet.";
 pub const LOGIN_CANCELLED: &str = "Cancelled. This device was not connected.";
+/// After [`LOGIN_CANCELLED`], when the input ended before an answer.
+pub const NO_ANSWER: &str =
+    "Nobody answered the question above: run this in a terminal, where you can type the answer.";
 pub const LOGIN_LOCK_BUSY: &str = "The new access was approved, but another `spendbranch sync` kept running and it was not saved. Run `spendbranch setup` again after the sync ends.";
 pub const OLD_DEVICE_NOT_REVOKED: &str = "The previous device could not be revoked on the server. Revoke it in \"My devices\" on the web.";
 pub const BUFFER_DISCARDED: &str = "This is a different organization or server: what was read for the previous one and not sent was discarded, and collection was turned off.";

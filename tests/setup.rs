@@ -427,6 +427,52 @@ fn a_first_sync_that_fails_is_left_to_the_schedule_and_setup_is_still_done() {
 }
 
 #[test]
+fn a_first_sync_that_fails_with_no_schedule_does_not_promise_another_try() {
+    let rig = Rig::new();
+    authorize(&rig);
+    a_session(&rig);
+    rig.system
+        .missing
+        .borrow_mut()
+        .extend(["systemctl".to_string(), "crontab".to_string()]);
+    rig.server.configure(|s| {
+        s.ingest
+            .fail_next
+            .push_back((429, "RATE_LIMITED".into(), Some(600)));
+    });
+    let out = rig.run(&["setup"]);
+    assert!(
+        out.text.contains("Schedule    not installed"),
+        "{}",
+        out.text
+    );
+    assert!(out.text.contains(m::SETUP_SYNC_YOURSELF), "{}", out.text);
+    assert!(!out.text.contains(m::SETUP_SYNC_LATER), "{}", out.text);
+}
+
+#[test]
+fn status_tells_a_schedule_turned_off_from_one_that_is_missing() {
+    let rig = Rig::ready();
+    let schedule = |rig: &Rig| {
+        let text = rig.run(&["status"]).text;
+        let line = text.lines().find(|l| l.contains("Schedule ")).unwrap();
+        (line.to_owned(), text.contains(m::NO_SCHEDULE))
+    };
+    let (line, warned) = schedule(&rig);
+    assert!(line.contains("not installed") && warned, "{line}");
+    rig.install_schedule(Platform::Linux, &[]).unwrap();
+    let (line, warned) = schedule(&rig);
+    assert!(line.contains("[ok] installed") && !warned, "{line}");
+    rig.system.answer(
+        "systemctl --user is-enabled spendbranch-sync.timer",
+        0,
+        "disabled\n",
+    );
+    let (line, warned) = schedule(&rig);
+    assert!(line.contains("turned off") && !warned, "{line}");
+}
+
+#[test]
 fn login_on_a_terminal_goes_on_to_the_steps_of_setup() {
     let rig = Rig::new();
     authorize(&rig);

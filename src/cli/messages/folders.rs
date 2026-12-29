@@ -72,9 +72,12 @@ pub fn already_left_out(path: &str) -> String {
     format!("{path} is already left out.")
 }
 
-pub fn folder_under_listed(path: &str) -> String {
+/// The way out keeps the mode of the list: `except` offered to who has an `only` list would
+/// collect more than they chose.
+pub fn folder_under_listed(path: &str, mode: Mode) -> String {
+    let mode = if mode == Mode::Only { "only" } else { "except" };
     format!(
-        "{path} is inside a listed folder, which covers everything under it, so nothing changed. Name the whole list again with `spendbranch projects only|except <folder>...`."
+        "{path} is inside a listed folder, which covers everything under it, so nothing changed. Name the whole list again with `spendbranch projects {mode} <folder>...`."
     )
 }
 

@@ -104,6 +104,12 @@ fn projects_shows_and_changes_the_filter() {
     // A folder under a listed one cannot be left out on its own.
     let under = projects(&rig, &["exclude", &api]);
     assert_eq!(under.code, 1, "{}", under.text);
+    // `except` would collect everything else.
+    assert!(
+        under.text.contains("projects only <folder>") && !under.text.contains("except"),
+        "{}",
+        under.text
+    );
     assert_eq!(chosen(&rig), Some((Mode::Only, vec![work.clone()])));
     ok(&["include", &play]);
     assert_eq!(

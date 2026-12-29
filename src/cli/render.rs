@@ -3,6 +3,7 @@ use super::messages as m;
 use super::screen::{DIVIDER, Style, WIDTH, boxed, fit, fit_end, pad, section, width, wrap};
 use crate::api::{SourceState, StatusView, UsageSum, UsageView};
 use crate::contract::{Iso, Source};
+use crate::scheduler::Schedule;
 use crate::sources::{folders::Rule, outcome::SourceFacts};
 use crate::update::Version;
 
@@ -76,7 +77,7 @@ pub struct Local {
     pub stuck: Option<(u64, String)>,
     pub sources: Vec<LocalSource>,
     /// The system runs `sync` on a schedule.
-    pub scheduled: bool,
+    pub schedule: Schedule,
     /// Git is on this machine: without it no session has its repository.
     pub git: bool,
     /// Which folders are collected: shown here, never sent.
@@ -281,7 +282,7 @@ fn agent_lines(
         });
         if reading && granted.is_none_or(|g| g.state != SourceState::Active) {
             warnings.push(format!(
-                "{name} is on here but the company has not authorized it; nothing will be accepted."
+                "{name} is on here but the company has not authorized it; nothing will be accepted. To stop keeping its usage here, run `spendbranch disable {arg}`."
             ));
         }
         if outdated {
@@ -422,14 +423,14 @@ fn upload_lines(st: Style, local: &Local, now: Iso, warnings: &mut Vec<String>) 
     }
     out.push(row(
         "Schedule",
-        &if local.scheduled {
-            format!("{} installed", st.ok())
-        } else {
-            format!("{} not installed", st.warn())
+        &match local.schedule {
+            Schedule::On => format!("{} installed", st.ok()),
+            Schedule::TurnedOff => format!("{} turned off on this computer", st.warn()),
+            Schedule::Missing => format!("{} not installed", st.warn()),
         },
     ));
-    if !local.scheduled {
-        warnings.push("No scheduled sync: run `spendbranch setup`.".into());
+    if local.schedule == Schedule::Missing {
+        warnings.push(m::NO_SCHEDULE.into());
     }
     if local.ahead > 0 {
         warnings.push(m::events_ahead(local.ahead));

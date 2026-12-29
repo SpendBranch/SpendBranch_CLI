@@ -109,6 +109,15 @@ pub fn has_cron(existing: &str) -> bool {
     existing.lines().any(|l| l.trim_end().ends_with(CRON_TAG))
 }
 
+/// The schedule as `status` shows it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Schedule {
+    On,
+    /// Installed, and turned off with the system's own tools.
+    TurnedOff,
+    Missing,
+}
+
 /// Every crontab line of ours is commented out: the person turned the schedule off.
 pub fn cron_off(existing: &str) -> bool {
     has_cron(existing)

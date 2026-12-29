@@ -20,6 +20,7 @@ use spendbranch::cli::{
 };
 use spendbranch::contract::{Iso, Source};
 use spendbranch::hooks::State;
+use spendbranch::scheduler::Schedule;
 use spendbranch::sources::{claude_code, codex, folders::Rule, outcome::SourceFacts};
 use std::io::{BufRead, IsTerminal, Write};
 use std::time::Duration;
@@ -393,7 +394,11 @@ fn local(codex_hook: State, scheduled: bool, problems: bool) -> Local {
                 },
             },
         ],
-        scheduled,
+        schedule: if scheduled {
+            Schedule::On
+        } else {
+            Schedule::Missing
+        },
         folders: Rule::default(),
     }
 }

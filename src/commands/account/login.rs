@@ -116,10 +116,15 @@ fn connect(
     let member = raw.as_ref().and_then(|r| r.member().map(str::to_owned));
     let view = raw.and_then(crate::api::CliStatus::checked);
     note_time_away(ctx, &account.store, &approval, server)?;
-    if !confirmed(ctx, &approval.organization_name, member.as_deref())? {
+    let answer = confirmed(ctx, &approval.organization_name, member.as_deref())?;
+    if answer != Some(true) {
         let _ = revoke(&new); // the server already made the device: take it back
         account.store.meta_delete(LAST_SERVER)?; // nor is this address the next default
-        return say(ctx, m::LOGIN_CANCELLED, 1);
+        say(ctx, m::LOGIN_CANCELLED, 1)?;
+        if answer.is_none() {
+            say(ctx, m::NO_ANSWER, 1)?;
+        }
+        return Ok(1);
     }
     // Saving changes the database the `sync` works on: wait for it to finish.
     let Some(_lock) = wait_for_lock(ctx, &account.dir)? else {
@@ -169,7 +174,7 @@ fn note_time_away(
 
 /// Phishing of the code (RFC 8628 5.4): the person says whether this is their organization, and
 /// sees whose membership the device is paired to (the approver may be someone else).
-fn confirmed(ctx: &mut Ctx, organization: &str, member: Option<&str>) -> Result<bool> {
+fn confirmed(ctx: &mut Ctx, organization: &str, member: Option<&str>) -> Result<Option<bool>> {
     writeln!(ctx.out, "Organization: {organization}")?;
     match member {
         Some(member) => writeln!(ctx.out, "Member: {member}")?,

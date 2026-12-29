@@ -180,6 +180,8 @@ fn a_person_who_does_not_confirm_the_organization_leaves_nothing_behind() {
         let out = rig.run_with(&["login"], answer, false, &[]);
         assert_eq!(out.code, 1, "{answer:?}: {}", out.text);
         assert!(out.text.contains(messages::LOGIN_CANCELLED));
+        let nobody = out.text.contains(messages::NO_ANSWER);
+        assert_eq!(nobody, answer.is_empty(), "{answer:?}: {}", out.text);
         assert!(!rig.store().is_connected().unwrap());
         assert!(!rig.key_file(Slot::Active) && !rig.key_file(Slot::Pending));
         assert_eq!(
@@ -863,6 +865,8 @@ fn status_warns_about_a_source_that_is_on_here_but_not_authorized() {
         "{}",
         out.text
     );
+    let way_out = "run `spendbranch disable claude-code`";
+    assert!(out.text.contains(way_out), "{}", out.text);
 }
 
 #[test]

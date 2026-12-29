@@ -198,7 +198,7 @@ pub(super) fn run(
             &m::scheduler_failed(why),
         )?,
     };
-    let (mark, detail, said) = sync::first(ctx);
+    let (mark, detail, said) = sync::first(ctx, scheduled.is_ok());
     show_step(ctx, mark, "Sync", &detail, &said, false)?;
     finish(
         ctx,

@@ -299,16 +299,16 @@ impl Write for Held<'_> {
 /// answer that is neither yes, no nor empty is asked again, up to three times in all; anywhere
 /// else, and at the end of input, it is no.
 pub(super) fn confirm(ctx: &mut Ctx, text: &str) -> Result<bool> {
-    ask_yes_no(ctx, text, true)
+    Ok(ask_yes_no(ctx, text, true)?.unwrap_or(false))
 }
 
 /// [`confirm`], where a lone Enter on a terminal is asked again instead of taken as no: for a
-/// no that undoes what the person just did. It is never a yes.
-pub(super) fn confirm_typed(ctx: &mut Ctx, text: &str) -> Result<bool> {
+/// no that undoes what the person just did. It is never a yes. `None` when the input ended first.
+pub(super) fn confirm_typed(ctx: &mut Ctx, text: &str) -> Result<Option<bool>> {
     ask_yes_no(ctx, text, false)
 }
 
-fn ask_yes_no(ctx: &mut Ctx, text: &str, enter_is_no: bool) -> Result<bool> {
+fn ask_yes_no(ctx: &mut Ctx, text: &str, enter_is_no: bool) -> Result<Option<bool>> {
     const TRIES: usize = 3;
     let st = ctx.style;
     let mut asking = screen::question(st, text);
@@ -317,20 +317,20 @@ fn ask_yes_no(ctx: &mut Ctx, text: &str, enter_is_no: bool) -> Result<bool> {
         ctx.out.flush()?;
         let mut answer = String::new();
         if ctx.input.read_line(&mut answer)? == 0 {
-            return Ok(false);
+            return Ok(None);
         }
         match answer.trim().to_ascii_lowercase().as_str() {
-            "y" | "yes" => return Ok(true),
-            "n" | "no" => return Ok(false),
-            "" if enter_is_no => return Ok(false),
-            _ if !ctx.interactive => return Ok(false),
+            "y" | "yes" => return Ok(Some(true)),
+            "n" | "no" => return Ok(Some(false)),
+            "" if enter_is_no => return Ok(Some(false)),
+            _ if !ctx.interactive => return Ok(Some(false)),
             _ => {}
         }
         writeln!(ctx.out, "{}", screen::answer_hint(st, enter_is_no))?;
         // Again, the question line alone.
         asking = screen::question(st, text.rsplit('\n').next().unwrap_or(text));
     }
-    Ok(false)
+    Ok(Some(false))
 }
 
 /// Whether git runs. A Mac without the developer tools has a `git` that only ends with an error.

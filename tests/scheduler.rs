@@ -577,14 +577,14 @@ fn a_line_break_or_an_expanding_character_never_reaches_a_scheduler_or_hook_line
 }
 
 #[test]
-fn a_home_with_a_dollar_is_written_as_it_is_in_the_systemd_environment() {
+fn a_dollar_is_written_as_it_is_in_the_systemd_unit() {
     let unit = spendbranch::scheduler::systemd_service(&spendbranch::scheduler::Job {
         exe: "/opt/a$b/spendbranch",
         env: &[("SPENDBRANCH_HOME", "/data/$HOME-ish".into())],
     });
     assert!(
-        unit.contains("ExecStart=\"/opt/a$$b/spendbranch\" sync"),
-        "{unit}"
+        unit.contains("ExecStart=\"/opt/a$b/spendbranch\" sync"),
+        "systemd does not undo a doubled `$` in the path of the program\n{unit}"
     );
     assert!(
         unit.contains("Environment=\"SPENDBRANCH_HOME=/data/$HOME-ish\""),

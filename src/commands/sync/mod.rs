@@ -223,8 +223,9 @@ pub fn run(ctx: &mut Ctx, import: Option<&Import>) -> Result<i32> {
 }
 
 /// The first run, as the last step of `setup`: how it ended, its line, and what to nest under
-/// it. Nothing here fails `setup`: the schedule sends what this run did not.
-pub(super) fn first(ctx: &mut Ctx) -> (Mark, String, String) {
+/// it. Nothing here fails `setup`: the schedule, if there is one (`scheduled`), sends what this
+/// run did not.
+pub(super) fn first(ctx: &mut Ctx, scheduled: bool) -> (Mark, String, String) {
     let mut tally = Tally::default();
     let ran = captured(ctx, |ctx| match start(ctx)? {
         Ok(mut opened) => read_and_send(ctx, &mut opened, &mut tally),
@@ -241,7 +242,11 @@ pub(super) fn first(ctx: &mut Ctx) -> (Mark, String, String) {
     if done {
         return (mark, detail, said);
     }
-    said.push_str(m::SETUP_SYNC_LATER);
+    said.push_str(if scheduled {
+        m::SETUP_SYNC_LATER
+    } else {
+        m::SETUP_SYNC_YOURSELF
+    });
     (Mark::Warn, "not sent yet".into(), said)
 }
 

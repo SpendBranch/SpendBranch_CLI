@@ -5,7 +5,7 @@ use super::system::System;
 use super::{clock::now_ms, paths::data_dir};
 use crate::contract::Iso;
 use crate::env::{Env, user_home};
-use crate::scheduler::{self as text, Job};
+use crate::scheduler::{self as text, Job, Schedule};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -343,6 +343,16 @@ fn remove_launchd(sys: &dyn System, env: Env) -> Result<bool> {
 
 fn has_timer(env: Env) -> bool {
     systemd_dir(env).is_ok_and(|d| d.join(format!("{}.timer", text::SYSTEMD_UNIT)).exists())
+}
+
+pub fn state(sys: &dyn System, env: Env, platform: Platform) -> Schedule {
+    if !installed(sys, env, platform) {
+        Schedule::Missing
+    } else if turned_off(sys, env, platform) {
+        Schedule::TurnedOff
+    } else {
+        Schedule::On
+    }
 }
 
 /// What is installed was turned off by the person, with the system's own tools. When the system
