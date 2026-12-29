@@ -1000,3 +1000,36 @@ fn a_damaged_state_says_that_the_program_goes_and_the_device_stays() {
     assert!(said.contains("My devices"), "{said}");
     assert!(said.contains("install again"), "{said}");
 }
+
+#[test]
+fn what_was_refused_goes_a_week_after_the_last_refusal() {
+    use spendbranch::contract::Iso;
+    use spendbranch::infra::store::Change;
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let refused = Change {
+        rejected: vec![("VALIDATION_FAILED".into(), 2)],
+        ..Change::default()
+    };
+    store.apply(&refused).unwrap();
+    let now = spendbranch::infra::clock::now_ms();
+    // What every upload does first.
+    let upload = |store: &mut Store, at: i64| {
+        store
+            .drop_ahead(Iso::from_millis(at).unwrap(), at, DAY)
+            .unwrap();
+        store.rejected_counts().unwrap()
+    };
+    let two = [("VALIDATION_FAILED".to_owned(), 2)];
+    assert_eq!(upload(&mut store, now + 6 * DAY), two);
+    assert!(upload(&mut store, now + 8 * DAY).is_empty());
+    // It starts from zero, not from what was forgotten.
+    store.apply(&refused).unwrap();
+    assert_eq!(upload(&mut store, now), two);
+    // Counted by a version that did not say when: a week from the first upload that sees it.
+    store.sync_delete(&["rejectedAt"]).unwrap();
+    assert_eq!(upload(&mut store, now + 30 * DAY), two);
+    assert_eq!(upload(&mut store, now + 36 * DAY), two);
+    assert!(upload(&mut store, now + 38 * DAY).is_empty());
+}

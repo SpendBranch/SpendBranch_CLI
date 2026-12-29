@@ -1,8 +1,53 @@
 //! The send side of `state.db`: what is waiting, and what one answer from the server changes.
 use super::{Result, Store};
 use crate::contract::Iso;
-use rusqlite::{TransactionBehavior, params};
+use crate::infra::clock::now_ms;
+use rusqlite::{Transaction, TransactionBehavior, params};
 use std::collections::BTreeSet;
+
+/// How long `status` shows what was refused: nothing can be done about it, so after this long
+/// with nothing new it goes. In `sync_state`, the unix ms of the last refusal.
+pub const REFUSED_KEEP_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+const REFUSED_AT: &str = "rejectedAt";
+
+/// Counts what was refused, and when.
+fn note_refused(tx: &Transaction, refused: &[(String, u64)], now_ms: i64) -> Result<()> {
+    if refused.is_empty() {
+        return Ok(());
+    }
+    let mut count = tx.prepare_cached(
+        "INSERT INTO rejected(code, count) VALUES(?1, ?2)
+         ON CONFLICT(code) DO UPDATE SET count = count + excluded.count",
+    )?;
+    for (code, n) in refused {
+        count.execute(params![code, *n as i64])?;
+    }
+    tx.execute(
+        "INSERT INTO sync_state(key, value) VALUES(?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![REFUSED_AT, now_ms.to_string()],
+    )?;
+    Ok(())
+}
+
+/// Takes the refusals off once the last one is old. One counted before its time was kept, or by a
+/// clock that ran ahead, is taken as of now.
+fn forget_old_refusals(tx: &Transaction, now_ms: i64) -> Result<()> {
+    tx.execute(
+        "INSERT INTO sync_state(key, value) SELECT ?1, ?2 WHERE EXISTS(SELECT 1 FROM rejected)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value
+             WHERE CAST(value AS INTEGER) > CAST(excluded.value AS INTEGER)",
+        params![REFUSED_AT, now_ms.to_string()],
+    )?;
+    let old = tx.execute(
+        "DELETE FROM sync_state WHERE key = ?1 AND CAST(value AS INTEGER) < ?2",
+        params![REFUSED_AT, now_ms - REFUSED_KEEP_MS],
+    )?;
+    if old > 0 {
+        tx.execute("DELETE FROM rejected", [])?;
+    }
+    Ok(())
+}
 
 /// One buffered observation, as stored.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,12 +186,9 @@ impl Store {
              WHERE queued_at < ?2 AND json_extract(payload, '$.occurredAt') > ?1",
             params![latest.to_string(), now_ms - keep_ms],
         )? as u64;
+        forget_old_refusals(&tx, now_ms)?;
         if dropped > 0 {
-            tx.execute(
-                "INSERT INTO rejected(code, count) VALUES('INVALID_LOCAL', ?1)
-                 ON CONFLICT(code) DO UPDATE SET count = count + excluded.count",
-                [dropped as i64],
-            )?;
+            note_refused(&tx, &[("INVALID_LOCAL".into(), dropped)], now_ms)?;
         }
         tx.commit()?;
         Ok(dropped)
@@ -201,14 +243,8 @@ impl Store {
             for id in &change.remove_coverage {
                 delete.execute([id])?;
             }
-            let mut count = tx.prepare_cached(
-                "INSERT INTO rejected(code, count) VALUES(?1, ?2)
-                 ON CONFLICT(code) DO UPDATE SET count = count + excluded.count",
-            )?;
-            for (code, n) in &change.rejected {
-                count.execute(params![code, *n as i64])?;
-            }
         }
+        note_refused(&tx, &change.rejected, now_ms())?;
         for (source, session) in &change.discard_sessions {
             tx.execute(
                 "DELETE FROM spool WHERE json_extract(payload, '$.source') = ?1
