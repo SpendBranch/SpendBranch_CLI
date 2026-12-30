@@ -348,7 +348,7 @@ fn a_folder_left_out_under_a_clock_that_ran_ahead_counts_from_the_next_sync() {
 fn a_folder_left_out_under_a_clock_that_ran_ahead_and_taken_back_before_a_sync_stays_out() {
     let rig = Rig::ready();
     choose(&rig, Mode::Except, &[PERSONAL], -5 * 60 * MINUTE);
-    work_and_play(&rig, 0);
+    work_and_play(&rig, MINUTE);
     choose(&rig, Mode::All, &[], 0);
     sync(&rig);
     assert_eq!(
@@ -377,4 +377,20 @@ fn a_clock_that_ran_behind_does_not_rewrite_when_the_rules_began() {
     let filter = store.folder_filter().unwrap();
     assert!(!filter.takes(Some(&personal), now_ms() - 45 * MINUTE));
     assert!(filter.takes(Some(&personal), now_ms() - 10 * MINUTE));
+}
+
+#[test]
+fn a_list_made_in_steps_under_a_clock_that_ran_ahead_holds_nothing_once_it_is_settled() {
+    let rig = Rig::ready();
+    choose(&rig, Mode::Only, &[WORK], -5 * 60 * MINUTE);
+    choose(&rig, Mode::Only, &[WORK, PERSONAL], -301 * MINUTE);
+    let store = rig.store();
+    store.settle_folder_rules(now_ms()).unwrap();
+    let personal = Folder {
+        path: PERSONAL.into(),
+        real: None,
+    };
+    let filter = store.folder_filter().unwrap();
+    assert!(filter.takes(Some(&personal), now_ms() + MINUTE));
+    assert!(!filter.takes(Some(&personal), now_ms() - MINUTE));
 }

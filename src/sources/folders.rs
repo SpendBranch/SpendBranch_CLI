@@ -168,7 +168,8 @@ impl Filter {
     }
 
     /// The rules a later one was dated before: the clock ran ahead when they were saved. Since
-    /// when they really counted is not known, so they count from the rule before them.
+    /// when they really counted is not known, so they count from the rule before them to the one
+    /// after.
     fn misdated(&self, at_ms: i64) -> impl Iterator<Item = &Rule> {
         self.revisions
             .iter()
@@ -180,7 +181,7 @@ impl Filter {
                     .min()?;
                 let before = self.revisions[..i].iter().map(|(from, _)| *from);
                 let since = before.filter(|b| *b < next).max().unwrap_or(i64::MIN);
-                (next < *from && (since..*from).contains(&at_ms)).then_some(rule)
+                (next < *from && (since..next).contains(&at_ms)).then_some(rule)
             })
     }
 }
