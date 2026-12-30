@@ -94,7 +94,7 @@ impl Rig {
             &self.config(),
             &self.store.reader_state(Source::Cursor).unwrap(),
             now(),
-            |db| read_state_db(db).ok(),
+            |db, bubble| read_state_db(db, bubble).ok(),
         );
         assert_eq!(
             self.store
@@ -292,7 +292,7 @@ fn skips_old_db_rows_rejects_out_of_range_counters_and_reports_db_errors() {
         &rig.config(),
         &rig.store.reader_state(Source::Cursor).unwrap(),
         now(),
-        |_| None,
+        |_, _| None,
     );
     assert!(err_out.coverage.iter().any(|c| c.state()
         == CoverageState::Unavailable {
@@ -306,7 +306,7 @@ fn skips_old_db_rows_rejects_out_of_range_counters_and_reports_db_errors() {
         &rig.config(),
         &rig.store.reader_state(Source::Cursor).unwrap(),
         now(),
-        |_| panic!("a database that did not change is not read again"),
+        |_, _| panic!("a database that did not change is not read again"),
     );
     assert!(quiet.unsupported_files.is_empty() && quiet.cursor_remove.is_empty());
 }
@@ -328,6 +328,35 @@ fn a_folder_with_an_accent_in_its_name_is_read() {
     }
 }
 
+type Pairs = Vec<(String, String)>;
+
+/// The messages and the conversations of the database, as key and fields.
+fn rows_of(rig: &Rig) -> (Pairs, Pairs) {
+    let mut bubbles = Vec::new();
+    let composers = read_state_db(&rig.db_path(), &mut |key, fields| {
+        bubbles.push((key.to_owned(), fields.to_owned()));
+    });
+    (bubbles, composers.unwrap())
+}
+
+#[test]
+fn a_message_without_counters_is_never_handed_over() {
+    let rig = Rig::new();
+    let without = |tokens: serde_json::Value| {
+        json!({"createdAt": "2026-06-01T11:00:00Z", "tokenCount": tokens}).to_string()
+    };
+    rig.write_db(&[
+        ("bubbleId:c1:b1", bubble("b1")),
+        ("bubbleId:c1:b2", without(json!(null))),
+        ("bubbleId:c1:b3", without(json!("x"))),
+        ("bubbleId:c1:b4", "{}".into()),
+        ("bubbleId:c1:b5", "[]".into()),
+    ]);
+    let (bubbles, _) = rows_of(&rig);
+    let keys: Vec<_> = bubbles.iter().map(|(key, _)| key.as_str()).collect();
+    assert_eq!(keys, ["bubbleId:c1:b1"]);
+}
+
 #[test]
 fn the_text_of_a_conversation_is_never_loaded() {
     let rig = Rig::new();
@@ -347,9 +376,9 @@ fn the_text_of_a_conversation_is_never_loaded() {
         ("bubbleIdOld:c1:b1", json!({"text": "SECRET"}).to_string()),
         ("composerDataOld:c1", json!({"text": "SECRET"}).to_string()),
     ]);
-    let data = read_state_db(&rig.db_path()).unwrap();
-    assert_eq!((data.bubbles.len(), data.composers.len()), (1, 1));
-    assert!(!format!("{:?}{:?}", data.bubbles, data.composers).contains("SECRET"));
+    let (bubbles, composers) = rows_of(&rig);
+    assert_eq!((bubbles.len(), composers.len()), (1, 1));
+    assert!(!format!("{bubbles:?}{composers:?}").contains("SECRET"));
 }
 
 #[test]
@@ -366,7 +395,7 @@ fn values_kept_as_bytes_are_read() {
     )
     .unwrap();
     drop(conn);
-    assert_eq!(read_state_db(&rig.db_path()).unwrap().bubbles.len(), 1);
+    assert_eq!(rows_of(&rig).0.len(), 1);
 }
 
 fn bubble(id: &str) -> String {
@@ -391,8 +420,8 @@ fn what_cursor_writes_while_it_is_being_read_is_found_by_the_next_read() {
         &rig.config(),
         &rig.store.reader_state(Source::Cursor).unwrap(),
         now(),
-        |db| {
-            let rows = read_state_db(db).ok();
+        |db, each| {
+            let rows = read_state_db(db, each).ok();
             rig.write_db(&[("bubbleId:c1:b2", bubble("b2") + &" ".repeat(64 * 1024))]);
             rows
         },

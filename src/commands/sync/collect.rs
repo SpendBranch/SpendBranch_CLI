@@ -55,8 +55,11 @@ pub(super) fn collect(
                 Source::Codex => {
                     codex::Config::from_env(ctx.env).map(|c| codex::read(&c, &state, at))
                 }
-                Source::Cursor => cursor::Config::from_env(ctx.env)
-                    .map(|c| cursor::read(&c, &state, at, |db| cursor_db::read_state_db(db).ok())),
+                Source::Cursor => cursor::Config::from_env(ctx.env).map(|c| {
+                    cursor::read(&c, &state, at, |db, bubble| {
+                        cursor_db::read_state_db(db, bubble).ok()
+                    })
+                }),
                 Source::Copilot => {
                     copilot::Config::from_env(ctx.env).map(|c| copilot::read(&c, &state, at))
                 }

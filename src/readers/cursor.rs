@@ -12,7 +12,7 @@ use crate::contract::{GapReason, Iso, Source};
 use crate::env::{Env, agent_dir, user_home};
 use crate::sources::{
     coverage::too_many_unsupported,
-    cursor::{self, Rows},
+    cursor,
     outcome::{ReadOutcome, ReaderState, SEEN_KEEP_MS},
 };
 use serde::{Deserialize, Serialize};
@@ -86,13 +86,14 @@ fn current_db_cursor(db: &Path) -> Option<DbCursor> {
     })
 }
 
-/// Everything new since `state`. `load` reads the rows of `state.vscdb`; it is only asked when that
-/// file changed, and answers `None` when it could not be read.
+/// Everything new since `state`. `load` reads `state.vscdb`: it hands over the key and the fields
+/// of each message, and answers with those of the conversations. It is only asked when that file
+/// changed, and answers `None` when it could not be read.
 pub fn read(
     cfg: &Config,
     state: &ReaderState,
     now: Iso,
-    load: impl FnOnce(&Path) -> Option<Rows>,
+    load: impl FnOnce(&Path, &mut dyn FnMut(&str, &str)) -> Option<Vec<(String, String)>>,
 ) -> ReadOutcome {
     let mut found = Gather::new(Source::Cursor, cfg.home.clone(), state, now);
     if let Some(db) = &cfg.state_db {
@@ -112,20 +113,34 @@ pub fn read(
     found.finish()
 }
 
-fn read_db(found: &mut Gather, db: &Path, load: impl FnOnce(&Path) -> Option<Rows>) {
+fn read_db(
+    found: &mut Gather,
+    db: &Path,
+    load: impl FnOnce(&Path, &mut dyn FnMut(&str, &str)) -> Option<Vec<(String, String)>>,
+) {
     let key = db.to_string_lossy().into_owned();
     // Before the rows: what is written while they are read is still new to the next read.
     let current = current_db_cursor(db);
     if current.is_some() && current == found.known(&key) {
         return found.stay(&key);
     }
-    let (Some(current), Some(rows)) = (current, load(db)) else {
+    // Seen keys are retained for SEEN_KEEP_MS; skip older SQLite rows so changed DBs do not re-upload them.
+    let oldest = found.now.millis() - SEEN_KEEP_MS;
+    let mut events = Vec::new();
+    let composers = load(db, &mut |key, fields| {
+        let mut parts = key.splitn(3, ':').skip(1);
+        let (Some(composer), Some(bubble)) = (parts.next(), parts.next()) else {
+            return;
+        };
+        let event = cursor::parse_bubble(composer, bubble, fields);
+        events.extend(event.filter(|event| event.occurred_at.millis() >= oldest));
+    });
+    let (Some(current), Some(composers)) = (current, composers) else {
         found.stay(&key);
         return found.unreadable(&key, None, GapReason::AdapterError);
     };
     found.advance(&key, &current);
-    let composer_dirs: HashMap<&str, String> = rows
-        .composers
+    let composer_dirs: HashMap<&str, String> = composers
         .iter()
         .filter_map(|(key, val)| {
             let cid = key.strip_prefix("composerData:")?;
@@ -133,18 +148,10 @@ fn read_db(found: &mut Gather, db: &Path, load: impl FnOnce(&Path) -> Option<Row
             Some((cid, uri_to_folder(&raw)?))
         })
         .collect();
-    for (key, val) in &rows.bubbles {
-        let mut parts = key.splitn(3, ':').skip(1);
-        let (Some(composer), Some(bubble)) = (parts.next(), parts.next()) else {
-            continue;
-        };
-        let Some(event) = cursor::parse_bubble(composer, bubble, val) else {
-            continue;
-        };
-        // Seen keys are retained for SEEN_KEEP_MS; skip older SQLite rows so changed DBs do not re-upload them.
-        if event.occurred_at.millis() >= found.now.millis() - SEEN_KEEP_MS {
-            found.accept(event, composer_dirs.get(composer).map(String::as_str));
-        }
+    for event in events {
+        let folder = composer_dirs.get(event.external_session_id.as_str());
+        let folder = folder.map(String::as_str);
+        found.accept(event, folder);
     }
 }
 

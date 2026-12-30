@@ -28,12 +28,6 @@ pub const FIELDS: [&str; 18] = [
     "local:cursor_agent.cwd (only on the device, becomes the repository key)",
 ];
 
-/// What `state.vscdb` holds of the conversations, as key and value.
-pub struct Rows {
-    pub bubbles: Vec<(String, String)>,
-    pub composers: Vec<(String, String)>,
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BubbleRecord {
