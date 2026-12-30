@@ -518,7 +518,9 @@ pub fn read_one(
 ) -> Option<ReadOutcome> {
     let listed = [path.to_path_buf()];
     let mut scan = Scan::new(config, state, now, &listed);
-    if !path.starts_with(&config.projects_dir) {
+    // Compared as they are on disk: the person may name it from where they are, or by a link.
+    let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    if !real(path).starts_with(real(&config.projects_dir)) {
         scan.growing_ms = OPEN_MESSAGE_MS;
     }
     scan.transcript(path);

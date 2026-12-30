@@ -4,7 +4,7 @@ use spendbranch::contract::{
     BillingMode, CoverageState, GapReason, Iso, PayerEvidence, UsageObservation,
 };
 use spendbranch::infra::store::{Commit, SpoolLimits, Store};
-use spendbranch::readers::claude_code::{Config, read};
+use spendbranch::readers::claude_code::{Config, read, read_one};
 use spendbranch::sources::{
     Source,
     outcome::{LocalAccount, ReadOutcome},
@@ -1475,7 +1475,10 @@ fn a_file_of_the_agent_named_to_be_read_waits_as_the_folder_does() {
     write(&file, &[line("s1", "r1", "2026-06-01T11:58:00Z", 1)]);
     set_age(&file, 60);
     let state = rig.store.reader_state(Source::ClaudeCode).unwrap();
-    let read =
-        spendbranch::readers::claude_code::read_one(&rig.config(), &state, &file, now()).unwrap();
-    assert!(ids(&read).is_empty(), "the answer may go on");
+    fs::create_dir_all(rig.root.path().join("elsewhere")).unwrap();
+    let by_another_name = rig.root.path().join("elsewhere/../projects/p/s1.jsonl");
+    for named in [file, by_another_name] {
+        let read = read_one(&rig.config(), &state, &named, now()).unwrap();
+        assert!(ids(&read).is_empty(), "the answer may go on: {named:?}");
+    }
 }
