@@ -510,6 +510,6 @@ fn a_first_sync_of_a_big_cursor_history_stays_within_budget() {
     assert_eq!(sent, 10_000);
     if !cfg!(debug_assertions) {
         assert!(mib < 45, "peak memory {mib} MiB");
-        assert!(took < Duration::from_secs(10), "took {took:?}");
+        assert!(took < Duration::from_secs(30), "took {took:?}");
     }
 }

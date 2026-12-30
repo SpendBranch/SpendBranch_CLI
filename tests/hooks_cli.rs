@@ -619,11 +619,13 @@ fn a_file_changed_since_it_was_read_is_not_written_over() {
 
 #[test]
 fn a_write_that_fails_leaves_no_temporary_file() {
-    use spendbranch::infra::agent_files::write;
+    use spendbranch::infra::agent_files::write_with;
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("settings.json");
-    // A folder in its place: the swap is what fails.
-    fs::create_dir_all(file.join("x")).unwrap();
-    assert!(write(&file, None, "ours").is_err());
+    let refused = |new: &std::path::Path, _: &std::path::Path| {
+        assert_eq!(fs::read_to_string(new).unwrap(), "ours");
+        Err(std::io::Error::other("the swap fails"))
+    };
+    assert!(write_with(&file, None, "ours", &refused).is_err());
     assert!(beside(&file).is_empty(), "{:?}", beside(&file));
 }

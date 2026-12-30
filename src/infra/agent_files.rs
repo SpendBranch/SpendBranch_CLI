@@ -81,6 +81,16 @@ pub enum Written {
 /// permissions; a new one is owner-only. A symlink (a dotfiles manager) is followed, so the
 /// link stays a link.
 pub fn write(path: &Path, read: Option<&str>, text: &str) -> io::Result<Written> {
+    write_with(path, read, text, &|new, target| fs::rename(new, target))
+}
+
+/// `write`, with the swap given.
+pub fn write_with(
+    path: &Path,
+    read: Option<&str>,
+    text: &str,
+    swap: &dyn Fn(&Path, &Path) -> io::Result<()>,
+) -> io::Result<Written> {
     let target = followed(path);
     if let Some(dir) = target.parent() {
         fs::create_dir_all(dir)?;
@@ -106,7 +116,7 @@ pub fn write(path: &Path, read: Option<&str>, text: &str) -> io::Result<Written>
     if changed()? {
         return Ok(Written::Changed);
     }
-    fs::rename(&tmp.0, &target)?;
+    swap(&tmp.0, &target)?;
     Ok(Written::Done)
 }
 
