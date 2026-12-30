@@ -45,7 +45,7 @@ pub fn failure_message(code: &str) -> String {
         "COLLECTION_NOT_AUTHORIZED" => "The company has not authorized collection. Ask the organization owner.".into(),
         "FIELDS_NOT_AUTHORIZED" => "The company authorized a different field list for this source. Run `spendbranch update`; if this stays, ask the owner to renew authorization.".into(),
         "PLAN_REQUIRED" => "The organization has no active plan. Ask the organization owner to choose one.".into(),
-        "PLAN_USER_PAUSED" => "Your access to this organization is paused. Ask the organization owner to restore it. Usage not sent yet stays on this computer.".into(),
+        "PLAN_USER_PAUSED" => "Your access to this organization is paused. Ask the owner or an admin to resume it, under Members. Usage not sent yet stays on this computer.".into(),
         "FORBIDDEN" => "Your role does not allow collection. Ask an organization admin for the developer role.".into(),
         "RATE_LIMITED" => "The server requested a pause (rate limit).".into(),
         "CLOCK_SKEW" => "Your computer's clock is out of step with the server's. Fix the date and time, then try again.".into(),
@@ -84,7 +84,7 @@ pub const LOGIN_BAD_PAIRING: &str = "The server's pairing answer was not valid (
 pub const LOGIN_NOT_SERVER: &str = "What answered at this address is not a SpendBranch server: another site, or the sign-in page of the network. Check your connection and the address. To use another address, run `spendbranch setup --server <URL>`.";
 pub const AGENT_FILE_BUSY: &str =
     "the agent keeps saving its settings: close it and run this again";
-pub const LOGIN_DENIED: &str = "Sign-in was denied in the browser, or your role does not allow collection, or the company has not authorized collection.";
+pub const LOGIN_DENIED: &str = "This device was not connected. If you denied it in the browser by mistake, run `spendbranch setup` again. If you approved it, your role may not allow collection (ask an admin for the developer role) or the company may not have authorized collection yet (ask the organization owner).";
 pub const LOGIN_EXPIRED: &str = "The code expired before approval. Run `spendbranch setup` again. If the browser refused the approval, the company may not have authorized collection yet.";
 pub const LOGIN_CANCELLED: &str = "Cancelled. This device was not connected.";
 /// After [`LOGIN_CANCELLED`], when the input ended before an answer.

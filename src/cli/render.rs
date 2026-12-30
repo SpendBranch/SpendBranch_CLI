@@ -223,7 +223,9 @@ fn device_lines(st: Style, r: &Remote, now: Iso, warnings: &mut Vec<String>) -> 
         ));
     }
     if view.sources.is_empty() {
-        warnings.push("The company has not authorized collection yet.".into());
+        warnings.push(
+            "The company has not authorized collection yet. Ask the organization owner.".into(),
+        );
     }
     out
 }
