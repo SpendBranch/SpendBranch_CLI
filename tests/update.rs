@@ -170,6 +170,47 @@ fn the_program_of_the_schedule_is_updated_too() {
     }
 }
 
+/// An update cut short (the computer turned off) leaves its folder; one that runs now has its own.
+#[test]
+fn what_an_update_cut_short_left_behind_goes_with_the_next_one() {
+    let r = Release::of(NEW);
+    let bin = r.rig.system.exe.parent().unwrap().to_owned();
+    let left = |name: &str, hours: u64| {
+        let folder = bin.join(name);
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("half"), "x").unwrap();
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3600);
+        #[cfg(unix)]
+        fs::File::open(&folder).unwrap().set_modified(then).unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                .open(&folder)
+                .unwrap()
+                .set_modified(then)
+                .unwrap();
+        }
+    };
+    left(".spendbranch-update-1", 48);
+    left(".spendbranch-update-2", 0);
+    left(".spendbranch-update-mine", 48);
+    assert_eq!(r.update().code, 0);
+    let mut beside = r.beside();
+    beside.sort();
+    assert_eq!(
+        beside,
+        [
+            ".spendbranch-update-2",
+            ".spendbranch-update-mine",
+            exe_name()
+        ]
+    );
+}
+
 #[test]
 fn a_wrong_checksum_changes_nothing() {
     let r = Release::of(NEW);

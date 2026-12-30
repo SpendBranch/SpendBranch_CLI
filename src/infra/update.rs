@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 /// The archives are a few megabytes: anything past this is not one.
@@ -74,7 +75,8 @@ pub fn install(
 ) -> Result<(), String> {
     let dir = exe.parent().ok_or("the program has no folder")?;
     // In the program's own folder: the swap is then a rename, and nobody else can write there.
-    let work = Work(dir.join(format!(".spendbranch-update-{}", std::process::id())));
+    clear_leftovers(dir);
+    let work = Work(dir.join(format!("{WORK}{}", std::process::id())));
     let failed = |e: io::Error| format!("cannot write {}: {e}", dir.display());
     fs::create_dir(&work.0).map_err(failed)?;
     let file = work.0.join(&archive.name);
@@ -103,16 +105,54 @@ pub fn install(
     if !runs {
         return Err("the downloaded program does not run on this computer".into());
     }
+    // On the disk before the swap: a computer that stops right after must not find it empty.
+    synced(&new).map_err(failed)?;
     // The schedule's program first: it only starts the other one, so either version of it works.
     let (new_helper, helper) = (
         new.with_file_name(WINDOWS_HELPER),
         exe.with_file_name(WINDOWS_HELPER),
     );
     if new_helper.is_file() {
+        synced(&new_helper).map_err(failed)?;
         swap(&new_helper, &helper)
             .map_err(|e| format!("cannot write {}: {e}", helper.display()))?;
     }
     swap(&new, exe).map_err(|e| format!("cannot write {}: {e}", exe.display()))
+}
+
+/// The start of the unpacking folder's name; the number of the process ends it.
+const WORK: &str = ".spendbranch-update-";
+/// An unpacking folder this old belongs to no update that still runs.
+const LEFTOVER_AGE: Duration = Duration::from_secs(60 * 60);
+
+/// Deletes the unpacking folders of updates that were cut short.
+fn clear_leftovers(dir: &Path) {
+    let ours = |entry: &fs::DirEntry| {
+        let name = entry.file_name();
+        let number = name.to_str().and_then(|name| name.strip_prefix(WORK));
+        let old = |meta: fs::Metadata| {
+            let age = meta.modified().ok().and_then(|then| then.elapsed().ok());
+            meta.is_dir() && age.is_some_and(|age| age > LEFTOVER_AGE)
+        };
+        number.is_some_and(|n| n.parse::<u32>().is_ok()) && entry.metadata().is_ok_and(old)
+    };
+    for entry in fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(ours)
+    {
+        let _ = fs::remove_dir_all(entry.path());
+    }
+}
+
+fn synced(file: &Path) -> io::Result<()> {
+    // Windows only syncs a file open for writing.
+    let open = fs::OpenOptions::new()
+        .read(true)
+        .write(cfg!(windows))
+        .open(file);
+    open?.sync_all()
 }
 
 /// The unpacking folder, gone when the update ends, however it ends.
@@ -138,7 +178,12 @@ pub fn tar(env: Env) -> String {
 /// Puts `new` where `exe` is. The hooks and the schedule keep working: the path is the same.
 #[cfg(not(windows))]
 pub fn swap(new: &Path, exe: &Path) -> io::Result<()> {
-    fs::rename(new, exe)
+    fs::rename(new, exe)?;
+    // The new name too. It is in place either way: a folder that cannot be synced is no failure.
+    if let Some(dir) = exe.parent() {
+        let _ = fs::File::open(dir).and_then(|dir| dir.sync_all());
+    }
+    Ok(())
 }
 
 /// Puts `new` where `exe` is, or will be. A running .exe cannot be overwritten, but it can be renamed: it is
