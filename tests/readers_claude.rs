@@ -1447,3 +1447,35 @@ fn a_disk_with_another_number_after_a_boot_does_not_send_an_old_file_again() {
     assert_eq!(rig.store.seen_count(Source::ClaudeCode).unwrap(), 0);
     assert!(rig.collect_at(later).observations.is_empty());
 }
+
+#[test]
+fn an_answer_held_after_a_line_that_cannot_be_read_is_sent_once_it_settles() {
+    let mut rig = Rig::new();
+    let file = rig.path("p/s1.jsonl");
+    settled(&file, &[line("s1", "r1", "2026-06-01T10:00:00Z", 1)]);
+    assert_eq!(ids(&rig.collect()), ["r1"]);
+    append(
+        &file,
+        &[
+            "garbage".into(),
+            line("s1", "r2", "2026-06-01T11:58:00Z", 7),
+        ],
+    );
+    set_age(&file, 60);
+    let waiting = rig.collect();
+    assert!(ids(&waiting).is_empty() && gaps(&waiting).is_empty());
+    set_age(&file, 11 * 60);
+    assert_eq!(ids(&rig.collect()), ["r2"]);
+}
+
+#[test]
+fn a_file_of_the_agent_named_to_be_read_waits_as_the_folder_does() {
+    let rig = Rig::new();
+    let file = rig.path("p/s1.jsonl");
+    write(&file, &[line("s1", "r1", "2026-06-01T11:58:00Z", 1)]);
+    set_age(&file, 60);
+    let state = rig.store.reader_state(Source::ClaudeCode).unwrap();
+    let read =
+        spendbranch::readers::claude_code::read_one(&rig.config(), &state, &file, now()).unwrap();
+    assert!(ids(&read).is_empty(), "the answer may go on");
+}

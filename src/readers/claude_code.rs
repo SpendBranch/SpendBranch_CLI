@@ -243,11 +243,16 @@ fn stream_new(mut file: File, start: u64, stat: &Stat, pass: &Pass) -> io::Resul
         let key = if too_long { None } else { message_key(&text) };
         open_message.push(&buf, too_long, line_start, key, &mut feed);
     }
-    let mut end = open_message
-        .finish(pass.recent, &mut feed)
-        .unwrap_or(reader.complete_end);
+    let held = open_message.finish(pass.recent, &mut feed);
+    let mut end = held.unwrap_or(reader.complete_end);
     let mut file = reader.into_inner().into_inner();
     let result = parser.finish();
+    if held.is_some() && result.format == Format::UnsupportedFormat {
+        // The message still held may be the one that is understood: nothing is said until it
+        // settles, and the next read begins at the same place.
+        let tail = tail_at(&mut file, start)?;
+        return Ok(stat.quiet(start, tail, pass.payer.clone()));
+    }
     // Nothing in it was understood: a version that knows the format reads it from here.
     let refused = result.format == Format::UnsupportedFormat;
     if refused {
@@ -513,7 +518,9 @@ pub fn read_one(
 ) -> Option<ReadOutcome> {
     let listed = [path.to_path_buf()];
     let mut scan = Scan::new(config, state, now, &listed);
-    scan.growing_ms = OPEN_MESSAGE_MS;
+    if !path.starts_with(&config.projects_dir) {
+        scan.growing_ms = OPEN_MESSAGE_MS;
+    }
     scan.transcript(path);
     let unreadable = scan.unsupported.iter().any(|k| Path::new(k) == path);
     super::imported(scan.finish(), state, unreadable)
