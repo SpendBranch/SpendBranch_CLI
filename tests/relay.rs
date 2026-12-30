@@ -87,9 +87,9 @@ impl Relay {
                 )
                 .unwrap(),
                 Some(slow) => {
-                    let slow = move |_: &TcpStream, _: std::net::SocketAddr| slow();
+                    let slow = move |_: &TcpStream, _: std::net::SocketAddr| Ok(slow());
                     let checks = PeerChecks {
-                        at_accept: &|_, _| true,
+                        at_accept: &|_, _| Ok(true),
                         on_connection: &slow,
                     };
                     relay_server::serve_with(
@@ -422,7 +422,7 @@ fn on_macos_a_client_of_this_user_is_recognised() {
     let _client = TcpStream::connect(("127.0.0.1", port)).unwrap();
     let (stream, peer) = listener.accept().unwrap();
     let started = Instant::now();
-    assert!(spendbranch::infra::peer::same_user(&stream, peer));
+    assert!(spendbranch::infra::peer::same_user(&stream, peer).unwrap());
     assert!(
         started.elapsed() < Duration::from_secs(2),
         "{:?}",
@@ -570,6 +570,45 @@ fn connections_waiting_for_the_user_check_count_against_the_limit() {
     assert_eq!(waiting.load(Ordering::SeqCst), 32);
     open.store(true, Ordering::SeqCst);
     drop(held);
+}
+
+#[test]
+fn a_client_whose_user_cannot_be_found_out_is_told_to_come_back() {
+    let yes = |_: &TcpStream, _: std::net::SocketAddr| Ok(true);
+    let starved =
+        |_: &TcpStream, _: std::net::SocketAddr| Err(std::io::Error::other("no file left"));
+    let checks = [
+        PeerChecks {
+            at_accept: &starved,
+            on_connection: &yes,
+        },
+        PeerChecks {
+            at_accept: &yes,
+            on_connection: &starved,
+        },
+    ];
+    for checks in checks {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let stop = AtomicBool::new(false);
+        let (tx, events) = mpsc::channel();
+        thread::scope(|scope| {
+            let forward = |_: &Value| panic!("nothing goes on");
+            let (listener, stop) = (&listener, &stop);
+            scope.spawn(move || {
+                let wait = Timeouts::default();
+                relay_server::serve_with(listener, stop, TOKEN, &forward, &tx, checks, wait)
+            });
+            let (status, _) = post_to(port, TOKEN, &sample());
+            stop.store(true, Ordering::SeqCst);
+            relay_server::wake(port);
+            assert_eq!(status, 503);
+        });
+        let said = events
+            .try_iter()
+            .any(|e| matches!(e, Event::Dropped(why) if why.contains("no file left")));
+        assert!(said, "and the screen says so");
+    }
 }
 
 // --- the real program -----------------------------------------------------------------
@@ -1050,5 +1089,32 @@ fn running_out_of_open_files_does_not_end_the_relay() {
     assert!(child.0.try_wait().unwrap().is_none(), "the relay ended");
     drop(waiting);
     may_open("256");
+    assert_eq!(post_to(port, &token, &sample()).0, 200);
+}
+
+/// The system gives no thread for one more connection: the batch goes back, and the relay goes on.
+#[cfg(target_os = "linux")]
+#[test]
+fn running_out_of_threads_does_not_end_the_relay() {
+    let rig = Rig::new();
+    authorize(&rig);
+    assert_eq!(rig.run(&["login"]).code, 0);
+    let (port, token) = agent_endpoint(&rig);
+    let mut child = start_program(&rig, port);
+    let pid = child.0.id().to_string();
+    let may_start = |threads: &str| {
+        let set = Command::new("prlimit")
+            .args(["--pid", &pid, &format!("--nproc={threads}:")])
+            .status();
+        assert!(set.unwrap().success());
+    };
+    may_start("1");
+    let (status, _) = post_to(port, &token, &sample());
+    if status == 200 {
+        return; // running as root: the limit does not apply
+    }
+    assert!(child.0.try_wait().unwrap().is_none(), "the relay ended");
+    assert_eq!(status, 503);
+    may_start("4096");
     assert_eq!(post_to(port, &token, &sample()).0, 200);
 }

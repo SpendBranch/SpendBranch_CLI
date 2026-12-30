@@ -8,7 +8,7 @@ use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     sync::{
-        Mutex, PoisonError,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::Sender,
     },
@@ -55,13 +55,13 @@ pub fn wake(port: u16) {
     let _ = TcpStream::connect((Ipv4Addr::LOCALHOST, port));
 }
 
-/// Whether a client runs as this user.
-pub type PeerCheck<'a> = &'a (dyn Fn(&TcpStream, SocketAddr) -> bool + Sync);
+/// Whether a client runs as this user. An error when it cannot be found out now.
+pub type PeerCheck<'a> = &'a (dyn Fn(&TcpStream, SocketAddr) -> io::Result<bool> + Sync);
 
 /// The user checks, split by cost: `at_accept` is quick and runs before a connection takes a
 /// slot; `on_connection` may take seconds and runs on the connection's own thread, holding its
 /// slot, so a slow answer never holds up the next connection. A refused client is closed on
-/// before a byte is read or written.
+/// before a byte is read or written; one that could not be checked is told to come back.
 #[derive(Clone, Copy)]
 pub struct PeerChecks<'a> {
     pub at_accept: PeerCheck<'a>,
@@ -136,8 +136,13 @@ pub fn serve_with(
                     if stop.load(Ordering::Relaxed) {
                         break;
                     }
-                    if !(checks.at_accept)(&stream, peer) {
-                        continue; // another account: closed before a byte is read
+                    match (checks.at_accept)(&stream, peer) {
+                        Ok(true) => {}
+                        Ok(false) => continue, // another account: closed before a byte is read
+                        Err(e) => {
+                            not_served(&stream, events, &e);
+                            continue;
+                        }
                     }
                     // Counted from here: a connection still being checked holds its slot.
                     if active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
@@ -145,14 +150,25 @@ pub fn serve_with(
                         let _ = reply(&stream, 503);
                         continue;
                     }
-                    let (limit, active, events) = (&limit, &active, events.clone());
-                    scope.spawn(move || {
-                        // Another account: closed before a byte is read.
-                        if (checks.on_connection)(&stream, peer) {
-                            let _ = handle(stream, peer, token, limit, forward, &events, timeouts);
+                    // Shared: when no thread starts, the client still has to hear it.
+                    let stream = Arc::new(stream);
+                    let (client, sender) = (stream.clone(), events.clone());
+                    let (limit, active) = (&limit, &active);
+                    let started = thread::Builder::new().spawn_scoped(scope, move || {
+                        match (checks.on_connection)(&client, peer) {
+                            Ok(true) => {
+                                let _ =
+                                    handle(&client, peer, token, limit, forward, &sender, timeouts);
+                            }
+                            Ok(false) => {} // another account: closed before a byte is read
+                            Err(e) => not_served(&client, &sender, &e),
                         }
                         active.fetch_sub(1, Ordering::SeqCst);
                     });
+                    if let Err(e) = started {
+                        active.fetch_sub(1, Ordering::SeqCst);
+                        not_served(&stream, events, &e);
+                    }
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 // A connection that died before it was accepted is not the listener's problem.
@@ -165,6 +181,14 @@ pub fn serve_with(
         }
         Ok(())
     })
+}
+
+/// The system had nothing left to check or serve this client with: it is told to come back, and
+/// the screen that its batch did not go on.
+fn not_served(stream: &TcpStream, events: &Sender<Event>, why: &io::Error) {
+    let why = format!("the system could not take the connection ({why})");
+    let _ = events.send(Event::Dropped(why));
+    let _ = reply_early(stream, 503, None, 0);
 }
 
 /// The system has no more open files or memory for one more connection.
@@ -346,7 +370,7 @@ fn read_body(
 }
 
 fn handle(
-    stream: TcpStream,
+    stream: &TcpStream,
     peer: SocketAddr,
     token: &str,
     limit: &Mutex<RateLimit>,
@@ -357,48 +381,48 @@ fn handle(
     stream.set_write_timeout(Some(timeouts.read))?;
     let started = Instant::now();
     let deadline = started + timeouts.request;
-    let (head, body) = match read_head(&stream, started + timeouts.head, timeouts.read) {
+    let (head, body) = match read_head(stream, started + timeouts.head, timeouts.read) {
         Ok(h) => h,
         Err(0) => return Ok(()),
-        Err(status) => return reply_early(&stream, status, None, 0),
+        Err(status) => return reply_early(stream, status, None, 0),
     };
     let Some(request) = Request::parse(&head) else {
-        return reply_early(&stream, 400, None, body.len());
+        return reply_early(stream, 400, None, body.len());
     };
     let announced = content_length(&request).ok().flatten();
     // The token is checked here, before the rate limit counts anything.
     let wanted = match screen(&request, peer, token) {
         Ok(n) => n,
-        Err(status) => return reply_early(&stream, status, announced, body.len()),
+        Err(status) => return reply_early(stream, status, announced, body.len()),
     };
     if !limit
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .allow(clock::now_ms())
     {
-        return reply_early(&stream, 429, announced, body.len());
+        return reply_early(stream, 429, announced, body.len());
     }
-    let Some(body) = read_body(&stream, body, wanted, deadline, timeouts.read) else {
+    let Some(body) = read_body(stream, body, wanted, deadline, timeouts.read) else {
         return Ok(()); // gone or too slow: nothing to answer
     };
     let prepared = match relay::prepare(&body) {
         Ok(p) => p,
-        Err(status) => return reply(&stream, status),
+        Err(status) => return reply(stream, status),
     };
     drop(body);
     if prepared.kept == 0 {
-        return reply_with(&stream, 200, &relay::answer(prepared.refused));
+        return reply_with(stream, 200, &relay::answer(prepared.refused));
     }
     match forward(&prepared.payload) {
         Ok(by_server) => {
             let _ = events.send(Event::Forwarded {
                 malformed: prepared.malformed,
             });
-            reply_with(&stream, 200, &relay::answer(prepared.refused + by_server))
+            reply_with(stream, 200, &relay::answer(prepared.refused + by_server))
         }
         Err(why) => {
             let _ = events.send(Event::Dropped(why));
-            reply(&stream, 502)
+            reply(stream, 502)
         }
     }
 }
