@@ -118,7 +118,7 @@ fn connect(
     note_time_away(ctx, &account.store, &approval, server)?;
     let answer = confirmed(ctx, &approval.organization_name, member.as_deref())?;
     if answer != Some(true) {
-        let gone = revoke(&new).is_ok(); // the server already made the device: take it back
+        let gone = taken_back(&new); // the server already made the device: take it back
         account.store.meta_delete(LAST_SERVER)?; // nor is this address the next default
         say(ctx, m::LOGIN_CANCELLED, 1)?;
         if !gone {
@@ -131,7 +131,7 @@ fn connect(
     }
     // Saving changes the database the `sync` works on: wait for it to finish.
     let Some(_lock) = wait_for_lock(ctx, &account.dir)? else {
-        if revoke(&new).is_err() {
+        if !taken_back(&new) {
             say(ctx, m::NEW_DEVICE_NOT_REVOKED, 1)?;
         }
         return say(ctx, m::LOGIN_LOCK_BUSY, 1);
@@ -419,5 +419,13 @@ fn poll(
             Ok(Step::Again)
         }
         Err(f) => stop(failure(ctx, &f)?),
+    }
+}
+
+/// The server no longer takes this new device, because it was asked or because it already did not.
+fn taken_back(new: &Connection) -> bool {
+    match revoke(new) {
+        Ok(()) => true,
+        Err(failure) => failure.code == "UNAUTHENTICATED",
     }
 }
