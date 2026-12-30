@@ -138,6 +138,7 @@ release_of() { # folder, what the program does
 release_of "$work/broken" 'exit 1'
 h="$work/f"
 check "a program that does not run is refused and leaves nothing" "! run_installer '$h' SPENDBRANCH_DOWNLOAD_URL='$work/broken/dist' && grep -q 'does not run' '$h/out.txt' && [ -z \"\$(ls -A '$h/.local/bin')\" ]"
+# shellcheck disable=SC2016 # the program's own variable
 release_of "$work/stopped" 'kill -TERM "$PPID"'
 h="$work/g"
 check "an installer stopped halfway leaves nothing" "! run_installer '$h' SPENDBRANCH_DOWNLOAD_URL='$work/stopped/dist' && [ -d '$h/.local/bin' ] && [ -z \"\$(ls -A '$h/.local/bin')\" ]"
