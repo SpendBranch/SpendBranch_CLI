@@ -63,18 +63,21 @@ fn agents_again(ctx: &Ctx, store: &Store) -> Vec<scheduler::AgentFolder> {
             .find_map(|l| l.strip_prefix(var)?.strip_prefix('='));
         line.map(str::to_owned)
     };
-    moved_agents(&|var| {
+    let agents = moved_agents(&|var| {
         if moves_an_agent(var) {
             noted(var)
         } else {
             (ctx.env)(var)
         }
-    })
+    });
+    let path = noted("PATH").map(|path| ("PATH", path));
+    agents.into_iter().chain(path).collect()
 }
 
 pub(super) fn install_schedule(ctx: &Ctx) -> std::result::Result<scheduler::Method, String> {
     let exe = hooks::exe_text(ctx).map_err(|e| e.to_string())?;
-    let agents = moved_agents(ctx.env);
+    let mut agents = moved_agents(ctx.env);
+    agents.extend(scheduler::path_to_git(ctx.env, ctx.system.platform()));
     let method = scheduler::install(ctx.system, ctx.env, ctx.system.platform(), &exe, &agents)?;
     note(ctx, SCHEDULE, &schedule_note(&exe));
     note(ctx, SCHEDULE_AGENTS, &agents_note(&agents));

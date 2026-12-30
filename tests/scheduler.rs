@@ -601,8 +601,7 @@ fn the_schedule_finds_the_data_folder_of_this_terminal() {
     let text = xdg.to_str().unwrap();
     rig.install_schedule(Platform::Linux, &[("XDG_CONFIG_HOME", text)])
         .unwrap();
-    let service =
-        std::fs::read_to_string(xdg.join("systemd/user/spendbranch-sync.service")).unwrap();
+    let service = std::fs::read_to_string(rig.unit_dir().join("spendbranch-sync.service")).unwrap();
     let data = xdg.join("spendbranch");
     assert!(
         service.contains(&format!("SPENDBRANCH_HOME={}", data.display())),
@@ -614,4 +613,54 @@ fn the_schedule_finds_the_data_folder_of_this_terminal() {
     let service =
         std::fs::read_to_string(plain.unit_dir().join("spendbranch-sync.service")).unwrap();
     assert!(!service.contains("SPENDBRANCH_HOME"), "{service}");
+}
+
+#[cfg(unix)] // The folders are paths of the pretend system.
+#[test]
+fn the_unit_goes_where_systemd_looks_and_not_where_only_the_shell_does() {
+    let rig = Rig::new();
+    let shell = rig.dir.path().join("shell");
+    let env = [("XDG_CONFIG_HOME", shell.to_str().unwrap())];
+    let timer = "systemd/user/spendbranch-sync.timer";
+
+    rig.install_schedule(Platform::Linux, &env).unwrap();
+    assert!(rig.unit_dir().join("spendbranch-sync.timer").exists());
+    assert!(!shell.join(timer).exists());
+
+    let its = format!("LANG=C\nXDG_CONFIG_HOME={}\n", shell.display());
+    rig.system
+        .answer("systemctl --user show-environment", 0, &its);
+    rig.install_schedule(Platform::Linux, &env).unwrap();
+    assert!(shell.join(timer).exists());
+
+    let env = rig.env_of(&env);
+    let env = |k: &str| env.get(k).cloned();
+    assert_eq!(
+        scheduler::remove(&rig.system, &env, Platform::Linux),
+        Ok(true)
+    );
+    assert!(!shell.join(timer).exists());
+    assert!(!rig.unit_dir().join("spendbranch-sync.timer").exists());
+}
+
+#[cfg(unix)] // The folders are paths of the pretend system.
+#[test]
+fn the_schedule_is_told_where_git_is_when_it_is_out_of_the_usual_folders() {
+    let rig = Rig::new();
+    let bin = rig.dir.path().join("brew/bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("git"), "").unwrap();
+    let bin = bin.to_str().unwrap();
+    let told = |path: String, platform| {
+        scheduler::path_to_git(&|k| (k == "PATH").then(|| path.clone()), platform)
+    };
+    let expected = format!("{bin}:/usr/local/bin:/usr/bin:/bin");
+    for platform in [Platform::Linux, Platform::MacOs] {
+        assert_eq!(
+            told(format!("relative:/nonexistent:{bin}"), platform),
+            Some(("PATH", expected.clone()))
+        );
+        assert_eq!(told("/nonexistent".into(), platform), None);
+    }
+    assert_eq!(told(bin.into(), Platform::Windows), None);
 }

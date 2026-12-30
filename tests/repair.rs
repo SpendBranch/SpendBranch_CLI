@@ -382,3 +382,24 @@ fn on_macos_an_agent_the_person_disabled_is_not_loaded_after_an_update() {
         assert_eq!(calls.iter().any(|c| c[0] == "load"), loaded, "{calls:?}");
     }
 }
+
+#[cfg(unix)] // The folders are paths of the pretend system.
+#[test]
+fn the_schedule_put_back_still_knows_where_git_is() {
+    let rig = Rig::new();
+    authorize(&rig);
+    fs::create_dir_all(rig.dir.path().join(".claude")).unwrap();
+    let bin = rig.dir.path().join("brew/bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("git"), "").unwrap();
+    let bin = bin.to_str().unwrap();
+    let out = rig.run_with(&["setup"], "y\n", false, &[("PATH", bin)]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    let unit = rig.unit_dir().join("spendbranch-sync.service");
+    let before = fs::read_to_string(&unit).unwrap();
+    assert!(before.contains(&format!("PATH={bin}:")), "{before}");
+
+    fs::remove_dir_all(rig.unit_dir()).unwrap();
+    sync(&rig);
+    assert_eq!(fs::read_to_string(&unit).unwrap(), before);
+}

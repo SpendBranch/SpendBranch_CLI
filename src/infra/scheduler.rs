@@ -42,15 +42,49 @@ fn home(env: Env) -> Result<PathBuf> {
     user_home(env).ok_or_else(|| "cannot locate the home folder".to_owned())
 }
 
-fn systemd_dir(env: Env) -> Result<PathBuf> {
+/// Where a unit of ours may be: the usual folder, and the one `XDG_CONFIG_HOME` names here.
+fn systemd_dirs(env: Env) -> Result<Vec<PathBuf>> {
     let xdg = env("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute());
-    let base = match xdg {
-        Some(x) => x,
-        None => home(env)?.join(".config"),
+    let usual = home(env).map(|home| home.join(".config"));
+    let bases: Vec<PathBuf> = match (xdg, usual) {
+        (Some(xdg), Ok(usual)) if xdg != usual => vec![usual, xdg],
+        (Some(xdg), _) => vec![xdg],
+        (None, usual) => vec![usual?],
     };
-    Ok(base.join("systemd").join("user"))
+    let units = |base: PathBuf| base.join("systemd").join("user");
+    Ok(bases.into_iter().map(units).collect())
+}
+
+/// Where systemd looks: it has its own environment, and a variable only the person's shell sets
+/// is not in it.
+fn systemd_dir(sys: &dyn System, env: Env) -> Result<PathBuf> {
+    let dirs = systemd_dirs(env)?;
+    let its = sys
+        .run("systemctl", &["--user", "show-environment"], None)
+        .map(|ran| ran.stdout)
+        .unwrap_or_default();
+    let its = its.lines().find_map(|l| l.strip_prefix("XDG_CONFIG_HOME="));
+    let its = its.map(|v| v.trim_start_matches("$'").trim_end_matches('\''));
+    let named = its.map(|base| Path::new(base).join("systemd").join("user"));
+    let known = dirs.iter().find(|dir| Some(*dir) == named.as_ref());
+    known.or(dirs.first()).cloned().ok_or(BAD_PATH.to_owned())
+}
+
+/// Where the schedule finds `git`, when it is not in a folder it already looks in: without git,
+/// a session goes without its repository.
+pub fn path_to_git(env: Env, platform: Platform) -> Option<AgentFolder> {
+    const USUAL: [&str; 3] = ["/usr/local/bin", "/usr/bin", "/bin"];
+    if platform == Platform::Windows {
+        return None;
+    }
+    let path = env("PATH")?;
+    let dir =
+        std::env::split_paths(&path).find(|dir| dir.is_absolute() && dir.join("git").is_file())?;
+    let dir = dir.to_str().filter(|dir| !dir.contains(':'))?;
+    // cron and launchd look in the last two alone.
+    (!USUAL[1..].contains(&dir)).then(|| ("PATH", format!("{dir}:{}", USUAL.join(":"))))
 }
 
 fn plist_path(env: Env) -> Result<PathBuf> {
@@ -187,7 +221,7 @@ pub fn reinstall(
 }
 
 fn install_systemd(sys: &dyn System, env: Env, job: &Job) -> Result<Method> {
-    let dir = systemd_dir(env)?;
+    let dir = systemd_dir(sys, env)?;
     let timer = format!("{}.timer", text::SYSTEMD_UNIT);
     let had_one = has_timer(env);
     write(
@@ -292,12 +326,12 @@ pub fn remove(sys: &dyn System, env: Env, platform: Platform) -> Result<bool> {
 }
 
 fn remove_systemd(sys: &dyn System, env: Env) -> Result<bool> {
-    let dir = systemd_dir(env)?;
     let name = format!("{}.timer", text::SYSTEMD_UNIT);
-    let files = [
-        dir.join(&name),
-        dir.join(format!("{}.service", text::SYSTEMD_UNIT)),
-    ];
+    let service = format!("{}.service", text::SYSTEMD_UNIT);
+    let files: Vec<PathBuf> = systemd_dirs(env)?
+        .iter()
+        .flat_map(|dir| [dir.join(&name), dir.join(&service)])
+        .collect();
     if !files.iter().any(|f| f.exists()) {
         return Ok(false);
     }
@@ -342,7 +376,8 @@ fn remove_launchd(sys: &dyn System, env: Env) -> Result<bool> {
 }
 
 fn has_timer(env: Env) -> bool {
-    systemd_dir(env).is_ok_and(|d| d.join(format!("{}.timer", text::SYSTEMD_UNIT)).exists())
+    let timer = format!("{}.timer", text::SYSTEMD_UNIT);
+    systemd_dirs(env).is_ok_and(|dirs| dirs.iter().any(|dir| dir.join(&timer).exists()))
 }
 
 pub fn state(sys: &dyn System, env: Env, platform: Platform) -> Schedule {
