@@ -20,6 +20,7 @@ pub(super) fn collect(
     authorized: Option<&Answer>,
 ) -> Result<()> {
     let at = now();
+    store.settle_folder_rules(at.millis())?;
     let mut any_on = false;
     // On a terminal, which agent is being read (reading cannot leave this thread to spin).
     let mut shown = 0;

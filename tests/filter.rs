@@ -328,3 +328,18 @@ fn a_real_link_on_disk_is_followed() {
 }
 
 // --- choosing: `setup`, `projects`, `status` -----------------------------------------------
+
+#[test]
+fn a_folder_left_out_under_a_clock_that_ran_ahead_counts_from_the_next_sync() {
+    let rig = Rig::ready();
+    choose(&rig, Mode::Except, &[PERSONAL], -5 * 60 * MINUTE);
+    sync(&rig);
+    work_and_play(&rig, 0);
+    choose(&rig, Mode::All, &[], 0);
+    sync(&rig);
+    assert_eq!(
+        sent(&rig),
+        ["claude-w", "claude-wsub", "codex-w", "codex-wsub"],
+        "what was done while it was left out does not come back with it"
+    );
+}

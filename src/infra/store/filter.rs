@@ -36,6 +36,16 @@ impl Store {
         Ok(Filter::new(revisions, version))
     }
 
+    /// A rule from a time that has not come was saved under a clock that ran ahead: it is in
+    /// force from now, or until that time comes the one before it would count too.
+    pub fn settle_folder_rules(&self, now_ms: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE folder_rule SET since_ms = ?1 WHERE since_ms > ?1",
+            [now_ms],
+        )?;
+        Ok(())
+    }
+
     /// Puts `rule` in force from `since_ms` and, in the same transaction, takes out of the
     /// buffer what it leaves out. Returns how many observations were dropped.
     pub fn set_folder_rule(&mut self, rule: &Rule, since_ms: i64) -> Result<u64> {
