@@ -1,6 +1,7 @@
 //! The folder filter in `state.db`: every version of the rule, and the cleaning of the buffer
 //! when it changes.
 use super::{Result, Store, repositories};
+use crate::contract::Iso;
 use crate::sources::folders::{Filter, Folder, Rule};
 use rusqlite::{Connection, TransactionBehavior, params};
 
@@ -36,11 +37,17 @@ impl Store {
         Ok(Filter::new(revisions, version))
     }
 
-    /// A rule from a time that has not come was saved under a clock that ran ahead: it is in
-    /// force from now, or until that time comes the one before it would count too.
+    /// The rule in force, when it is from a time that has not come, was saved under a clock that
+    /// ran ahead: it counts from now. A clock behind the last `sync` is itself the wrong one, and
+    /// changes nothing.
     pub fn settle_folder_rules(&self, now_ms: i64) -> Result<()> {
+        let last = self.sync_get("lastSyncAt")?;
+        if last.is_some_and(|at| Iso::parse(&at).is_some_and(|at| at.millis() > now_ms)) {
+            return Ok(());
+        }
         self.conn.execute(
-            "UPDATE folder_rule SET since_ms = ?1 WHERE since_ms > ?1",
+            "UPDATE folder_rule SET since_ms = ?1
+             WHERE since_ms > ?1 AND id = (SELECT MAX(id) FROM folder_rule)",
             [now_ms],
         )?;
         Ok(())

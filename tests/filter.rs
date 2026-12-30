@@ -343,3 +343,38 @@ fn a_folder_left_out_under_a_clock_that_ran_ahead_counts_from_the_next_sync() {
         "what was done while it was left out does not come back with it"
     );
 }
+
+#[test]
+fn a_folder_left_out_under_a_clock_that_ran_ahead_and_taken_back_before_a_sync_stays_out() {
+    let rig = Rig::ready();
+    choose(&rig, Mode::Except, &[PERSONAL], -5 * 60 * MINUTE);
+    work_and_play(&rig, 0);
+    choose(&rig, Mode::All, &[], 0);
+    sync(&rig);
+    assert_eq!(
+        sent(&rig),
+        ["claude-w", "claude-wsub", "codex-w", "codex-wsub"]
+    );
+}
+
+#[test]
+fn a_clock_that_ran_behind_does_not_rewrite_when_the_rules_began() {
+    let rig = Rig::ready();
+    choose(&rig, Mode::Except, &[PERSONAL], 60 * MINUTE);
+    choose(&rig, Mode::All, &[], 30 * MINUTE);
+    let store = rig.store();
+    store
+        .sync_set(
+            "lastSyncAt",
+            &Iso::from_millis(now_ms()).unwrap().to_string(),
+        )
+        .unwrap();
+    store.settle_folder_rules(now_ms() - 90 * MINUTE).unwrap();
+    let personal = Folder {
+        path: PERSONAL.into(),
+        real: None,
+    };
+    let filter = store.folder_filter().unwrap();
+    assert!(!filter.takes(Some(&personal), now_ms() - 45 * MINUTE));
+    assert!(filter.takes(Some(&personal), now_ms() - 10 * MINUTE));
+}
