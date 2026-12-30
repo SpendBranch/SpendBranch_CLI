@@ -382,7 +382,9 @@ fn a_first_sync_over_500_repositories_stays_within_budget() {
     let took = started.elapsed();
     println!("first sync over 500 repositories: {took:?}");
     if !cfg!(debug_assertions) {
-        assert!(took < Duration::from_secs(10), "took {took:?}");
+        // Each folder starts a git process, which costs tens of times more on Windows.
+        let budget = if cfg!(windows) { 30 } else { 10 };
+        assert!(took < Duration::from_secs(budget), "took {took:?}");
     }
 }
 
