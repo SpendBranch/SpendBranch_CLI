@@ -3,8 +3,9 @@
 use crate::rig;
 
 use flate2::read::GzDecoder;
-use rig::Rig;
+use rig::{Rig, now_ms};
 use serde_json::{Value, json};
+use spendbranch::contract::Iso;
 use spendbranch::sources::Source;
 use std::{
     collections::BTreeMap,
@@ -18,8 +19,6 @@ use std::{
 const SECRET: &str = "SECRET-TEXT";
 /// The project's folder: its name stays on the computer too.
 const FOLDER: &str = "PRIVATE-FOLDER";
-const AT: &str = "2026-11-15T10:00:00Z";
-const AT_MS: i64 = 1_794_736_800_000;
 
 fn write(path: &Path, lines: &[Value]) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -36,6 +35,9 @@ fn write(path: &Path, lines: &[Value]) {
 
 /// One answer in each agent's own files, inside this rig's home.
 fn all_agents(rig: &Rig) {
+    // A day ago: a fixed date would one day be older than what the readers go back to.
+    let at_ms = now_ms() - 24 * 60 * 60 * 1000;
+    let at = Iso::from_millis(at_ms).unwrap().to_string();
     let home = rig.dir.path();
     let project = home.join(FOLDER);
     fs::create_dir_all(&project).unwrap();
@@ -51,10 +53,10 @@ fn all_agents(rig: &Rig) {
     write(
         &home.join(".claude/projects/p/claude-s.jsonl"),
         &[
-            json!({"type": "user", "sessionId": "claude-s", "timestamp": AT, "cwd": project,
+            json!({"type": "user", "sessionId": "claude-s", "timestamp": at, "cwd": project,
                    "message": {"role": "user", "content": SECRET}}),
             json!({"type": "assistant", "sessionId": "claude-s", "uuid": "u1", "requestId": "r1",
-                   "timestamp": AT, "cwd": project, "version": "2.1.300",
+                   "timestamp": at, "cwd": project, "version": "2.1.300",
                    "message": {"id": "m1", "model": "claude-sonnet-4-5", "stop_reason": "end_turn",
                                "content": [{"type": "text", "text": SECRET}],
                                "usage": {"input_tokens": 10, "output_tokens": 5}}}),
@@ -64,7 +66,7 @@ fn all_agents(rig: &Rig) {
     let thread = "0193a2b4-c5d6-7e8f-9a0b-1c2d3e4f5a6b";
     let usage = json!({"input_tokens": 20, "cached_input_tokens": 0, "cache_write_input_tokens": 0,
                        "output_tokens": 6, "reasoning_output_tokens": 0, "total_tokens": 26});
-    let line = |ordinal: u32, kind: &str, payload: Value| json!({"timestamp": AT, "ordinal": ordinal, "type": kind, "payload": payload});
+    let line = |ordinal: u32, kind: &str, payload: Value| json!({"timestamp": at, "ordinal": ordinal, "type": kind, "payload": payload});
     write(
         &home.join(format!(
             ".codex/sessions/2026/11/15/rollout-2026-11-15T10-00-00-{thread}.jsonl"
@@ -106,7 +108,7 @@ fn all_agents(rig: &Rig) {
         ),
         (
             "bubbleId:cursor-s:b1",
-            json!({"bubbleId": "b1", "createdAt": AT_MS, "text": SECRET,
+            json!({"bubbleId": "b1", "createdAt": at_ms, "text": SECRET,
                    "modelInfo": {"modelName": "gpt-5"},
                    "tokenCount": {"inputTokens": 30, "outputTokens": 7}}),
         ),
@@ -125,8 +127,8 @@ fn all_agents(rig: &Rig) {
         &[
             json!({"kind": 0, "v": {"sessionId": "copilot-s", "requests": []}}),
             json!({"kind": 2, "k": ["requests"], "v": [{
-                "requestId": "q1", "responseId": "a1", "timestamp": AT_MS,
-                "responseTimestamp": AT_MS + 1000, "modelId": "copilot/gpt-5",
+                "requestId": "q1", "responseId": "a1", "timestamp": at_ms,
+                "responseTimestamp": at_ms + 1000, "modelId": "copilot/gpt-5",
                 "message": {"text": SECRET}, "response": [{"value": SECRET}],
                 "result": {"metadata": {"resolvedModel": "gpt-5", "promptTokens": 40,
                                         "outputTokens": 8}}}]}),
