@@ -808,17 +808,105 @@ fn a_workspace_file_that_is_gone_goes_by_the_folder_it_was_in() {
     );
 }
 
+/// One window whose `.code-workspace` holds `text`, with a chat of one answer.
+fn window(rig: &Rig, text: &str) -> PathBuf {
+    let file = rig.root.path().join("home/files/w.code-workspace");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, text).unwrap();
+    let ws_dir = rig.ws_root().join("w");
+    let answer = json!({ "requestId": "r", "responseId": "r", "timestamp": 1780310000000_i64,
+        "modelId": "gpt-4o", "promptTokens": 10, "completionTokens": 5 });
+    rig.write_chat(
+        &ws_dir.join("chatSessions/s.jsonl"),
+        &[
+            json!({ "kind": 0, "v": { "sessionId": "w" } }),
+            json!({ "kind": 2, "v": [answer] }),
+        ],
+    );
+    fs::write(
+        ws_dir.join("workspace.json"),
+        json!({ "workspace": path_to_uri(&file) }).to_string(),
+    )
+    .unwrap();
+    file
+}
+
+fn leave_out(rig: &mut Rig, mode: Mode, name: &str) {
+    let folder = rig.root.path().join("home").join(name);
+    fs::create_dir_all(&folder).unwrap();
+    let folders = vec![named_folder(&folder.to_string_lossy(), None).0];
+    let rule = Rule { mode, folders };
+    rig.store.set_folder_rule(&rule, 0).unwrap();
+}
+
+const LISTED: &str = r#"{ "folders": [{ "path": "../work" }] }"#;
+
 #[test]
-fn a_workspace_file_of_an_absurd_size_is_not_loaded() {
-    let huge = json!(format!(
-        "{{ \"folders\": [{{ \"path\": \"../personal\" }}] }}{}",
-        " ".repeat(2 << 20)
-    ));
-    // As one that is gone: the folder it is in is all that is known.
-    let windows = [("one", Some(huge)), ("two", None)];
-    assert!(sent_of_windows(Mode::Except, "files", windows.clone()).is_empty());
-    assert_eq!(
-        sent_of_windows(Mode::Except, "personal", windows),
-        ["one", "two"]
+fn a_workspace_file_of_an_absurd_size_holds_its_window_while_a_folder_is_left_out() {
+    let huge = format!("{LISTED}{}", " ".repeat(2 << 20));
+    for mode in [Mode::Except, Mode::Only] {
+        let mut rig = Rig::new();
+        leave_out(&mut rig, mode, "personal");
+        let file = window(&rig, &huge);
+        let first = rig.collect();
+        assert!(first.observations.is_empty() && first.seen.is_empty());
+        assert_eq!(gaps(&first), [GapReason::UnsupportedFormat], "{mode:?}");
+        let again = rig.collect();
+        assert!(gaps(&again).is_empty(), "told once");
+        assert_eq!(again.unsupported_files.len(), 1, "but still counted");
+        // Readable again: what waited goes by the folders it names.
+        fs::write(&file, LISTED).unwrap();
+        let sent = rig.collect();
+        let expected = usize::from(mode == Mode::Except);
+        assert_eq!(sent.observations.len(), expected, "{mode:?}");
+        assert!(sent.unsupported_files.is_empty());
+        assert!(rig.collect().observations.is_empty());
+    }
+    // With no folder left out there is nothing to wait for.
+    let mut rig = Rig::new();
+    window(&rig, &huge);
+    let all = rig.collect();
+    assert_eq!((all.observations.len(), gaps(&all).len()), (1, 0));
+}
+
+#[test]
+fn what_says_the_folders_of_a_window_and_is_not_understood_holds_it() {
+    let mut rig = Rig::new();
+    leave_out(&mut rig, Mode::Except, "personal");
+    let file = window(&rig, "{ \"folders\": [{ \"path\": \"../wo");
+    let held = |rig: &mut Rig| {
+        let read = rig.collect();
+        read.observations.is_empty() && read.unsupported_files.len() == 1
+    };
+    assert!(held(&mut rig), "cut short");
+    fs::write(&file, [0xff, 0xfe, b'{']).unwrap();
+    assert!(held(&mut rig), "not text");
+    fs::write(&file, LISTED).unwrap();
+    let settings = rig.ws_root().join("w/workspace.json");
+    let good = fs::read(&settings).unwrap();
+    fs::write(&settings, "{ \"fol").unwrap();
+    assert!(held(&mut rig), "the window's own file");
+    fs::remove_file(&settings).unwrap();
+    fs::create_dir(&settings).unwrap();
+    assert!(held(&mut rig), "not a file");
+    fs::remove_dir(&settings).unwrap();
+    fs::write(&settings, good).unwrap();
+    assert_eq!(rig.collect().observations.len(), 1);
+}
+
+#[test]
+fn a_window_held_under_a_rule_stays_held_when_the_folder_is_taken_back() {
+    let mut rig = Rig::new();
+    leave_out(&mut rig, Mode::Except, "personal");
+    let personal = r#"{ "folders": [{ "path": "../personal" }] }"#;
+    let file = window(&rig, &personal[..20]);
+    assert!(rig.collect().observations.is_empty());
+    let back = now().millis() + 60_000;
+    rig.store.set_folder_rule(&Rule::default(), back).unwrap();
+    assert!(rig.collect().observations.is_empty());
+    fs::write(&file, personal).unwrap();
+    assert!(
+        rig.collect().observations.is_empty(),
+        "made while it was out"
     );
 }

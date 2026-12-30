@@ -4,7 +4,7 @@ use super::{
     gather::Gather,
     git::is_network_path,
     incremental::{OPEN_MESSAGE_MS, OffsetCursor, read_jsonl_incremental},
-    is_real_dir, is_real_file, uri_to_folder,
+    is_real_dir, uri_to_folder,
 };
 use crate::contract::{GapReason, Iso, Source};
 use crate::env::{Env, user_home};
@@ -14,7 +14,7 @@ use crate::sources::{
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::Read;
+use std::io::{self, ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 
 /// Longest line of a chat we keep. The first one is the whole chat as it was, with its texts,
@@ -93,6 +93,8 @@ enum Place {
     /// Which one a chat is about is not said: it is left out when any of them is, and is of no
     /// known folder otherwise.
     Several(Vec<String>),
+    /// What says it is there and could not be read.
+    Unread,
 }
 
 impl Place {
@@ -103,6 +105,7 @@ impl Place {
                 .iter()
                 .find(|folder| !found.collects(folder, at))
                 .map(String::as_str),
+            Self::Unread => None,
         }
     }
 }
@@ -164,6 +167,11 @@ fn read_chat(found: &mut Gather, path: &Path, place: &Place) {
     let events = if settled { chat.take_new() } else { Vec::new() };
     found.advance(&key, &CopilotCursor { file, chat });
     for event in events {
+        if matches!(place, Place::Unread) && found.holds(&event) {
+            found.stay(&key);
+            found.holding(&key, GapReason::UnsupportedFormat);
+            continue;
+        }
         let folder = place.at(found, event.occurred_at);
         found.accept(event, folder);
     }
@@ -197,30 +205,45 @@ pub fn read(cfg: &Config, state: &ReaderState, now: Iso) -> ReadOutcome {
 }
 
 fn read_workspace_place(ws_dir: &Path) -> Place {
-    let read = || -> Option<Place> {
-        let ws: WorkspaceJson = json_of(&ws_dir.join("workspace.json"))?;
-        if let Some(folder) = ws.folder {
-            return Some(Place::Folder(uri_to_folder(&folder)));
-        }
-        let file = PathBuf::from(uri_to_folder(&ws.workspace?)?);
-        let beside = file.parent()?;
-        // A file on another machine is not opened: it would contact that machine.
-        let list = (!is_network_path(&file.to_string_lossy()))
-            .then(|| commented_json_of::<CodeWorkspace>(&file))
-            .flatten();
-        let Some(list) = list else {
-            // Not read, gone or not understood: the folder the file is in is all that is known.
-            return Some(Place::Several(vec![beside.to_str()?.to_owned()]));
-        };
-        let folders = list.folders.into_iter().filter_map(|open| match open {
-            OpenFolder {
-                path: Some(path), ..
-            } => plain(&beside.join(path)),
-            OpenFolder { uri, .. } => uri_to_folder(&uri?),
-        });
-        Some(Place::Several(folders.collect()))
+    let nowhere = Place::Folder(None);
+    let ws: WorkspaceJson = match json_of(&ws_dir.join("workspace.json"), str::to_owned) {
+        Ok(Some(ws)) => ws,
+        Ok(None) => return nowhere,
+        Err(Unread) => return Place::Unread,
     };
-    read().unwrap_or(Place::Folder(None))
+    if let Some(folder) = ws.folder {
+        return Place::Folder(uri_to_folder(&folder));
+    }
+    let file = ws.workspace.as_deref().and_then(uri_to_folder);
+    let Some(file) = file.map(PathBuf::from) else {
+        return nowhere;
+    };
+    let Some(beside) = file.parent() else {
+        return nowhere;
+    };
+    // A file on another machine is not opened: it would contact that machine.
+    let list = if is_network_path(&file.to_string_lossy()) {
+        None
+    } else {
+        // A person edits this one: it takes comments and a comma after the last item.
+        match json_of::<CodeWorkspace>(&file, plain_json) {
+            Ok(list) => list,
+            Err(Unread) => return Place::Unread,
+        }
+    };
+    let Some(list) = list else {
+        // Gone, or not opened: the folder the file is in is all that is known.
+        return beside
+            .to_str()
+            .map_or(nowhere, |beside| Place::Several(vec![beside.to_owned()]));
+    };
+    let folders = list.folders.into_iter().filter_map(|open| match open {
+        OpenFolder {
+            path: Some(path), ..
+        } => plain(&beside.join(path)),
+        OpenFolder { uri, .. } => uri_to_folder(&uri?),
+    });
+    Place::Several(folders.collect())
 }
 
 /// The path without its `.` and `..`, which a folder that is gone would keep.
@@ -238,24 +261,39 @@ fn plain(path: &Path) -> Option<String> {
     plain.to_str().map(str::to_owned)
 }
 
-fn json_of<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
-    serde_json::from_str(&text_of(path)?).ok()
+/// A file that is there and could not be read: too long, not allowed or not understood.
+struct Unread;
+
+/// `None` when there is no such file. `plain` makes JSON of its text.
+fn json_of<T: serde::de::DeserializeOwned>(
+    path: &Path,
+    plain: fn(&str) -> String,
+) -> Result<Option<T>, Unread> {
+    let text = match text_of(path) {
+        Ok(text) => text,
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(None);
+        }
+        Err(_) => return Err(Unread),
+    };
+    serde_json::from_str(&plain(&text))
+        .map(Some)
+        .map_err(|_| Unread)
 }
 
-/// The files of VS Code a person edits take comments and a comma after the last item.
-fn commented_json_of<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
-    serde_json::from_str(&plain_json(&text_of(path)?)).ok()
-}
-
-/// `None` also for one longer than `MAX_SETTINGS`: it is as one that is gone.
-fn text_of(path: &Path) -> Option<String> {
-    if !is_real_file(path) {
-        return None;
+/// An error also for one longer than `MAX_SETTINGS`, which is not loaded, and for a link.
+fn text_of(path: &Path) -> io::Result<String> {
+    let odd = || io::Error::from(ErrorKind::InvalidData);
+    if !fs::symlink_metadata(path)?.is_file() {
+        return Err(odd());
     }
     let mut text = String::new();
-    let file = fs::File::open(path).ok()?;
-    file.take(MAX_SETTINGS + 1).read_to_string(&mut text).ok()?;
-    (text.len() as u64 <= MAX_SETTINGS).then_some(text)
+    let file = fs::File::open(path)?;
+    file.take(MAX_SETTINGS + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > MAX_SETTINGS {
+        return Err(odd());
+    }
+    Ok(text)
 }
 
 /// The text without its comments and the commas before a closing bracket.

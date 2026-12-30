@@ -336,7 +336,9 @@ fn rows_of(rig: &Rig) -> (Pairs, Pairs) {
     let composers = read_state_db(&rig.db_path(), &mut |key, fields| {
         bubbles.push((key.to_owned(), fields.to_owned()));
     });
-    (bubbles, composers.unwrap())
+    let composers = composers.unwrap().into_iter();
+    let read = composers.filter_map(|(key, fields)| Some((key, fields?)));
+    (bubbles, read.collect())
 }
 
 #[test]
@@ -469,4 +471,103 @@ fn a_transcript_line_too_long_to_read_is_a_gap_told_once() {
     );
     let grown = rig.collect();
     assert!(grown.coverage.iter().any(|c| c.state() == gap));
+}
+
+fn unavailable(outcome: &ReadOutcome) -> Vec<GapReason> {
+    let reason = |state| match state {
+        CoverageState::Unavailable { reason } => Some(reason),
+        _ => None,
+    };
+    let reports = outcome.coverage.iter();
+    reports.filter_map(|c| reason(c.state())).collect()
+}
+
+fn choose(rig: &mut Rig, mode: Mode, folder: &str) {
+    let folders = vec![named_folder(folder, None).0];
+    let rule = Rule { mode, folders };
+    rig.store.set_folder_rule(&rule, 0).unwrap();
+}
+
+fn conversation(cwd: &str) -> String {
+    json!({ "cwd": cwd }).to_string()
+}
+
+#[test]
+fn a_conversation_whose_record_cannot_be_read_waits_while_a_folder_is_left_out() {
+    let huge = json!({"cwd": "/synthetic/personal", "text": "x".repeat(17 << 20)}).to_string();
+    let odd = json!({"workspace": {"id": 1}}).to_string();
+    for (record, mode) in [
+        (huge.as_str(), Mode::Except),
+        (huge.as_str(), Mode::Only),
+        ("{\"cwd\": \"/synth", Mode::Except),
+        ("[]", Mode::Except),
+        (odd.as_str(), Mode::Except),
+    ] {
+        let mut rig = Rig::new();
+        choose(&mut rig, mode, "/synthetic/personal");
+        rig.write_db(&[
+            ("bubbleId:c1:b1", bubble("b1")),
+            ("composerData:c1", record.to_owned()),
+            // Read well, and of no conversation: they go by the rule, as ever.
+            ("bubbleId:c2:b2", bubble("b2")),
+            ("composerData:c2", conversation("/synthetic/work")),
+            ("bubbleId:c3:b3", bubble("b3")),
+        ]);
+        let except = mode == Mode::Except;
+        let first = rig.collect();
+        let others = if except { vec!["b2", "b3"] } else { vec![] };
+        assert_eq!(ids(&first), others);
+        assert_eq!(unavailable(&first), [GapReason::UnsupportedFormat]);
+        let again = rig.collect();
+        assert!(again.observations.is_empty() && again.coverage.is_empty());
+        assert_eq!(again.unsupported_files.len(), 1, "told once, still counted");
+        // Readable again: sent, or left out, by its folder.
+        let folder = ["/synthetic/personal", "/synthetic/work"][usize::from(except)];
+        rig.write_db(&[("composerData:c1", conversation(folder))]);
+        let read = rig.collect();
+        assert_eq!(ids(&read), ["b1"], "{mode:?}");
+        assert!(read.unsupported_files.is_empty());
+        assert!(rig.collect().observations.is_empty());
+    }
+}
+
+#[test]
+fn with_every_folder_collected_a_record_that_cannot_be_read_holds_nothing() {
+    let mut rig = Rig::new();
+    rig.write_db(&[
+        ("bubbleId:c1:b1", bubble("b1")),
+        ("composerData:c1", "{".into()),
+    ]);
+    let read = rig.collect();
+    assert_eq!(ids(&read), ["b1"]);
+    assert!(read.unsupported_files.is_empty());
+}
+
+#[test]
+fn a_transcript_that_names_no_folder_waits_for_the_record_of_its_conversation() {
+    let line = json!({"session_id": "c1", "event_id": "b1", "timestamp": "2026-06-01T11:00:00Z",
+        "model": "gpt-4o", "usage": {"input_tokens": 8, "output_tokens": 2}});
+    let mut rig = Rig::new();
+    choose(&mut rig, Mode::Except, "/synthetic/personal");
+    rig.write_agent_jsonl("projects/a/session.jsonl", &[line]);
+    rig.write_db(&[
+        ("bubbleId:c1:b1", bubble("b1")),
+        ("composerData:c1", "{".into()),
+    ]);
+    // The database cannot be opened now: it may say whose folder this is.
+    let locked = read(
+        &rig.config(),
+        &rig.store.reader_state(Source::Cursor).unwrap(),
+        now(),
+        |_, _| None,
+    );
+    assert!(locked.observations.is_empty() && locked.seen.is_empty());
+    rig.store
+        .commit_read(&locked, SpoolLimits::default())
+        .unwrap();
+    // Opened, and the record is not understood.
+    assert!(rig.collect().observations.is_empty());
+    rig.write_db(&[("composerData:c1", conversation("/synthetic/personal"))]);
+    assert!(rig.collect().observations.is_empty());
+    assert!(rig.collect().observations.is_empty());
 }

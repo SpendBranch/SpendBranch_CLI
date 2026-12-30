@@ -124,14 +124,17 @@ struct ComposerRecord {
     cwd: Option<String>,
 }
 
-/// Extracts a local folder path from allowlisted `composerData` fields, if present.
-pub fn parse_composer_workspace(json: &str) -> Option<String> {
-    let rec: ComposerRecord = serde_json::from_str(json).ok()?;
-    rec.workspace
+/// Extracts a local folder path from allowlisted `composerData` fields, if present. `Err` when
+/// they are there and are not understood.
+pub fn parse_composer_workspace(json: &str) -> serde_json::Result<Option<String>> {
+    let rec: ComposerRecord = serde_json::from_str(json)?;
+    let folder = rec
+        .workspace
         .or(rec.workspace_folder)
         .or(rec.folder)
         .or(rec.cwd)
-        .filter(|s| !s.trim().is_empty())
+        .filter(|s| !s.trim().is_empty());
+    Ok(folder)
 }
 
 #[derive(Deserialize)]

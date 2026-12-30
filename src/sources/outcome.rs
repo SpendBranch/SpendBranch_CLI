@@ -92,6 +92,11 @@ impl<'a> ReaderState<'a> {
         self.skip_before.is_none_or(|floor| at >= floor) && self.filter.takes(folder, at.millis())
     }
 
+    /// Whether what was done at `at`, in a folder that could not be read, has to wait for it.
+    pub fn needs_folder(&self, at: Iso) -> bool {
+        self.skip_before.is_none_or(|floor| at >= floor) && self.filter.filters(at.millis())
+    }
+
     /// Whether the event with this `key_hash` was already read.
     pub fn is_seen(&self, hash: u64) -> bool {
         (self.seen)(hash)

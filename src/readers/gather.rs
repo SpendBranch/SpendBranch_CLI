@@ -21,6 +21,14 @@ pub(super) struct Gather<'a> {
     cursors: HashMap<String, String>,
 }
 
+fn hash_of(event: &UsageObservation) -> u64 {
+    key_hash(&format!(
+        "{}:{}",
+        event.external_session_id.as_str(),
+        event.external_event_id.as_str()
+    ))
+}
+
 impl<'a> Gather<'a> {
     pub fn new(
         source: Source,
@@ -53,9 +61,10 @@ impl<'a> Gather<'a> {
 
     /// The next read of `key` starts where this one did.
     pub fn stay(&mut self, key: &str) {
-        if let Some(saved) = self.state.cursors.get(key) {
-            self.cursors.insert(key.to_owned(), saved.clone());
-        }
+        match self.state.cursors.get(key) {
+            Some(saved) => self.cursors.insert(key.to_owned(), saved.clone()),
+            None => self.cursors.remove(key),
+        };
     }
 
     /// Whether `key` was already told as a gap.
@@ -67,6 +76,17 @@ impl<'a> Gather<'a> {
     pub fn unreadable(&mut self, key: &str, folder_path: Option<&str>, reason: GapReason) {
         if !self.was_unreadable(key) {
             self.gap(folder_path, reason);
+        }
+        self.out.unsupported_files.push(key.to_owned());
+    }
+
+    /// `unreadable`, for what may hold back usage of a folder that is collected: told whatever
+    /// the filter leaves out.
+    pub fn holding(&mut self, key: &str, reason: GapReason) {
+        if !self.was_unreadable(key) && !self.out.unsupported_files.iter().any(|k| k == key) {
+            self.out
+                .coverage
+                .push(failure_now(self.out.source, self.now, reason));
         }
         self.out.unsupported_files.push(key.to_owned());
     }
@@ -99,13 +119,18 @@ impl<'a> Gather<'a> {
         self.state.collects(folder.as_deref(), at)
     }
 
+    /// Whether an event waits, because what says its folder is there and could not be read, and a
+    /// folder is left out. Its file is then to `stay`. No other copy of it is taken in this read.
+    pub fn holds(&mut self, event: &UsageObservation) -> bool {
+        let hash = hash_of(event);
+        self.state.needs_folder(event.occurred_at)
+            && !self.state.is_seen(hash)
+            && self.fresh.insert(hash)
+    }
+
     /// Takes in an event made in `folder_path`, unless it is known or its folder is left out.
     pub fn accept(&mut self, event: UsageObservation, folder_path: Option<&str>) {
-        let hash = key_hash(&format!(
-            "{}:{}",
-            event.external_session_id.as_str(),
-            event.external_event_id.as_str()
-        ));
+        let hash = hash_of(&event);
         if self.state.is_seen(hash) || !self.fresh.insert(hash) {
             return;
         }

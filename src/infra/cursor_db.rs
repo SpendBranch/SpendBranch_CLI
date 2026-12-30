@@ -7,11 +7,12 @@ use std::time::Duration;
 const MAX_KV_BYTES: i64 = 16 * 1024 * 1024;
 
 /// Gives `bubble` the key and the fields of each message with counters, one at a time (most have
-/// none, and there may be hundreds of thousands), and returns those of the conversations.
+/// none, and there may be hundreds of thousands), and returns those of the conversations: `None`
+/// for a record that is there and is too long or not understood.
 pub fn read_state_db(
     path: &Path,
     bubble: &mut dyn FnMut(&str, &str),
-) -> Result<Vec<(String, String)>, rusqlite::Error> {
+) -> Result<Vec<(String, Option<String>)>, rusqlite::Error> {
     let meta =
         fs::symlink_metadata(path).map_err(|_| rusqlite::Error::InvalidPath(path.to_path_buf()))?;
     if meta.file_type().is_symlink() || !meta.is_file() {
@@ -28,7 +29,11 @@ pub fn read_state_db(
         "bubbleId",
         &["bubbleId", "createdAt", "modelInfo.modelName", "tokenCount"],
         "json_type(v, '$.tokenCount') = 'object'",
-        bubble,
+        &mut |key, fields| {
+            if let Some(fields) = fields {
+                bubble(key, fields);
+            }
+        },
     )?;
     let mut composers = Vec::new();
     query_prefix(
@@ -36,12 +41,13 @@ pub fn read_state_db(
         "composerData",
         &["workspace", "workspaceFolder", "folder", "cwd"],
         "json_type(v) = 'object'",
-        &mut |key, fields| composers.push((key.to_owned(), fields.to_owned())),
+        &mut |key, fields| composers.push((key.to_owned(), fields.map(str::to_owned))),
     )?;
     Ok(composers)
 }
 
-/// The rows whose key starts with `prefix:` and that pass `kept`, each cut down by SQLite to `fields`: the text of a conversation is
+/// The rows whose key starts with `prefix:`, each cut down by SQLite to `fields` (`None` for one
+/// that is too long, is not JSON or does not pass `kept`): the text of a conversation is
 /// never loaded. A field inside another (`a.b`) comes back inside it, one level deep. The keys
 /// are asked as a range (`;` comes right after `:`), which uses the index: a `LIKE` goes through the
 /// whole table, and most of it is the text of the conversations.
@@ -50,7 +56,7 @@ fn query_prefix(
     prefix: &str,
     fields: &[&str],
     kept: &str,
-    row: &mut dyn FnMut(&str, &str),
+    row: &mut dyn FnMut(&str, Option<&str>),
 ) -> Result<(), rusqlite::Error> {
     let parts: Vec<String> = fields
         .iter()
@@ -63,16 +69,20 @@ fn query_prefix(
         })
         .collect();
     let mut stmt = conn.prepare(&format!(
-        "SELECT key, json_object({}) FROM (
-             SELECT key, CAST(value AS TEXT) AS v FROM cursorDiskKV
-             WHERE key >= ?1 || ':' AND key < ?1 || ';'
-                 AND typeof(value) IN ('text', 'blob') AND length(value) <= ?2
-         ) WHERE CASE WHEN json_valid(v) THEN {kept} ELSE 0 END",
+        "SELECT key, CASE WHEN typeof(value) IN ('text', 'blob') AND length(value) <= ?2
+             THEN CASE WHEN json_valid(v) THEN CASE WHEN {kept} THEN json_object({}) END END END
+         FROM (
+             SELECT key, value, CAST(value AS TEXT) AS v FROM cursorDiskKV
+             WHERE key >= ?1 || ':' AND key < ?1 || ';' AND value IS NOT NULL
+         )",
         parts.join(", ")
     ))?;
     let mut rows = stmt.query(rusqlite::params![prefix, MAX_KV_BYTES])?;
     while let Some(found) = rows.next()? {
-        row(found.get_ref(0)?.as_str()?, found.get_ref(1)?.as_str()?);
+        row(
+            found.get_ref(0)?.as_str()?,
+            found.get_ref(1)?.as_str_or_null()?,
+        );
     }
     Ok(())
 }

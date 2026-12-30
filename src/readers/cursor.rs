@@ -86,19 +86,22 @@ fn current_db_cursor(db: &Path) -> Option<DbCursor> {
     })
 }
 
+/// The key and the fields of each conversation.
+pub type Conversations = Vec<(String, Option<String>)>;
+
 /// Everything new since `state`. `load` reads `state.vscdb`: it hands over the key and the fields
-/// of each message, and answers with those of the conversations. It is only asked when that file
-/// changed, and answers `None` when it could not be read.
+/// of each message, and answers with those of the conversations (`None`: the record is there and
+/// could not be read). It is only asked when that file changed, and answers `None` when it could
+/// not be read.
 pub fn read(
     cfg: &Config,
     state: &ReaderState,
     now: Iso,
-    load: impl FnOnce(&Path, &mut dyn FnMut(&str, &str)) -> Option<Vec<(String, String)>>,
+    load: impl FnOnce(&Path, &mut dyn FnMut(&str, &str)) -> Option<Conversations>,
 ) -> ReadOutcome {
     let mut found = Gather::new(Source::Cursor, cfg.home.clone(), state, now);
-    if let Some(db) = &cfg.state_db {
-        read_db(&mut found, db, load);
-    }
+    let db = cfg.state_db.as_deref();
+    let db_read = db.is_none_or(|db| read_db(&mut found, db, load));
     let mut listed = Walked::default();
     for folder in ["projects", "chats"].map(|name| cfg.root.join(name)) {
         if is_real_dir(&folder) {
@@ -107,22 +110,24 @@ pub fn read(
     }
     listed.files.sort();
     for path in listed.files {
-        read_transcript(&mut found, &path);
+        read_transcript(&mut found, &path, db_read);
     }
     found.unlisted(&listed.unlisted);
     found.finish()
 }
 
+/// `false` when the database is there and could not be read.
 fn read_db(
     found: &mut Gather,
     db: &Path,
-    load: impl FnOnce(&Path, &mut dyn FnMut(&str, &str)) -> Option<Vec<(String, String)>>,
-) {
+    load: impl FnOnce(&Path, &mut dyn FnMut(&str, &str)) -> Option<Conversations>,
+) -> bool {
     let key = db.to_string_lossy().into_owned();
     // Before the rows: what is written while they are read is still new to the next read.
     let current = current_db_cursor(db);
     if current.is_some() && current == found.known(&key) {
-        return found.stay(&key);
+        found.stay(&key);
+        return true;
     }
     // Seen keys are retained for SEEN_KEEP_MS; skip older SQLite rows so changed DBs do not re-upload them.
     let oldest = found.now.millis() - SEEN_KEEP_MS;
@@ -137,25 +142,40 @@ fn read_db(
     });
     let (Some(current), Some(composers)) = (current, composers) else {
         found.stay(&key);
-        return found.unreadable(&key, None, GapReason::AdapterError);
+        found.holding(&key, GapReason::AdapterError);
+        return false;
     };
     found.advance(&key, &current);
-    let composer_dirs: HashMap<&str, String> = composers
+    // The folder of each conversation, or `Err` when its record says one that cannot be read.
+    let folders: HashMap<&str, Result<Option<String>, ()>> = composers
         .iter()
-        .filter_map(|(key, val)| {
-            let cid = key.strip_prefix("composerData:")?;
-            let raw = cursor::parse_composer_workspace(val)?;
-            Some((cid, uri_to_folder(&raw)?))
+        .filter_map(|(key, fields)| {
+            let said = fields.as_deref().map(cursor::parse_composer_workspace);
+            let folder = match said {
+                Some(Ok(raw)) => Ok(raw.as_deref().and_then(uri_to_folder)),
+                Some(Err(_)) | None => Err(()),
+            };
+            Some((key.strip_prefix("composerData:")?, folder))
         })
         .collect();
     for event in events {
-        let folder = composer_dirs.get(event.external_session_id.as_str());
-        let folder = folder.map(String::as_str);
-        found.accept(event, folder);
+        let conversation = event.external_session_id.as_str();
+        match folders.get(conversation) {
+            Some(Err(())) if found.holds(&event) => {
+                // The next read finds it again, even if by then only the filter changed.
+                found.stay(&key);
+                let record = format!("{key}:{conversation}");
+                found.holding(&record, GapReason::UnsupportedFormat);
+            }
+            Some(Ok(Some(folder))) => found.accept(event, Some(folder)),
+            _ => found.accept(event, None),
+        }
     }
+    true
 }
 
-fn read_transcript(found: &mut Gather, path: &Path) {
+/// `db_read`: when the database could not be read, what names no folder waits for it.
+fn read_transcript(found: &mut Gather, path: &Path, db_read: bool) {
     let key = path.to_string_lossy().into_owned();
     let known = found.known::<OffsetCursor>(&key);
     let (mut events, mut lines, mut too_long) = (Vec::new(), 0, 0);
@@ -190,6 +210,10 @@ fn read_transcript(found: &mut Gather, path: &Path) {
     }
     for (event, cwd) in events {
         let folder_path = cwd.as_deref().and_then(uri_to_folder);
+        if folder_path.is_none() && !db_read && found.holds(&event) {
+            found.stay(&key);
+            continue;
+        }
         found.accept(event, folder_path.as_deref());
     }
 }

@@ -196,6 +196,10 @@ taken for Codex, any other `.jsonl` for Claude Code. What was already sent is no
   opened in VS Code over SSH, WSL or a container, and of a Copilot chat in a window with several
   folders open: the chat does not say which one it is about. Such a chat is left out whenever any of
   those folders is.
+- While a folder is left out (or `only` some are collected), usage whose folder is written down but
+  cannot be read waits on your computer: a Cursor conversation record or a VS Code workspace file
+  that is too large, damaged or not allowed to be read. It counts as a gap, `status` shows it, and
+  it is sent, or left out, once the folder can be read.
 - The choice is applied on your computer, before anything is kept for upload, and your organization
   is not told that there is one. `setup` asks once, on a terminal; without one, every folder is
   collected.
