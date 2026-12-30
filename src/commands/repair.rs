@@ -41,7 +41,8 @@ fn schedule_note(exe: &str) -> String {
     format!("{VERSION} {exe}")
 }
 
-/// The agents' folders the schedule was told, one `NAME=folder` a line.
+/// The agents' folders the schedule was told, one `NAME=folder` a line. An empty `PATH` says that
+/// `setup` looked for git and had nothing to tell; none at all, that no one looked yet.
 fn agents_note(agents: &[scheduler::AgentFolder]) -> String {
     let lines: Vec<String> = agents
         .iter()
@@ -52,10 +53,11 @@ fn agents_note(agents: &[scheduler::AgentFolder]) -> String {
 
 /// The agents' folders for a schedule written again: the ones noted when `setup` wrote it. The
 /// environment of this run may be another profile's, and only `setup` changes them. It counts
-/// for a schedule from before the note.
+/// for a schedule from before the note, or from before the one of where git is.
 fn agents_again(ctx: &Ctx, store: &Store) -> Vec<scheduler::AgentFolder> {
     let Some(noted) = store.meta_get(SCHEDULE_AGENTS).ok().flatten() else {
-        return moved_agents(ctx.env);
+        let git = scheduler::path_to_git(ctx.env, ctx.system.platform());
+        return moved_agents(ctx.env).into_iter().chain(git).collect();
     };
     let noted = |var: &str| {
         let line = noted
@@ -70,14 +72,17 @@ fn agents_again(ctx: &Ctx, store: &Store) -> Vec<scheduler::AgentFolder> {
             (ctx.env)(var)
         }
     });
-    let path = noted("PATH").map(|path| ("PATH", path));
+    let path = noted("PATH")
+        .map(|path| ("PATH", path))
+        .or_else(|| scheduler::path_to_git(ctx.env, ctx.system.platform()));
     agents.into_iter().chain(path).collect()
 }
 
 pub(super) fn install_schedule(ctx: &Ctx) -> std::result::Result<scheduler::Method, String> {
     let exe = hooks::exe_text(ctx).map_err(|e| e.to_string())?;
     let mut agents = moved_agents(ctx.env);
-    agents.extend(scheduler::path_to_git(ctx.env, ctx.system.platform()));
+    let git = scheduler::path_to_git(ctx.env, ctx.system.platform());
+    agents.push(git.unwrap_or(("PATH", String::new())));
     let method = scheduler::install(ctx.system, ctx.env, ctx.system.platform(), &exe, &agents)?;
     note(ctx, SCHEDULE, &schedule_note(&exe));
     note(ctx, SCHEDULE_AGENTS, &agents_note(&agents));
@@ -174,14 +179,18 @@ pub(super) fn run(ctx: &mut Ctx, store: &Store) {
     if on.is_empty() || !ours {
         return;
     }
+    let agents = agents_again(ctx, store);
+    let noted = store.meta_get(SCHEDULE_AGENTS).ok().flatten();
+    let untold = agents.iter().any(|(var, _)| *var == "PATH")
+        && !noted.is_some_and(|noted| noted.lines().any(|line| line.starts_with("PATH=")));
     // One the person turned off keeps the note of the other version: it is written again when it
     // is on again.
     if scheduler::installed(ctx.system, ctx.env, platform)
-        && (note == schedule_note(&exe) || scheduler::turned_off(ctx.system, ctx.env, platform))
+        && ((note == schedule_note(&exe) && !untold)
+            || scheduler::turned_off(ctx.system, ctx.env, platform))
     {
         return;
     }
-    let agents = agents_again(ctx, store);
     if scheduler::reinstall(ctx.system, ctx.env, platform, &exe, &agents).is_ok() {
         let _ = store.meta_set(SCHEDULE_AGENTS, &agents_note(&agents));
         let _ = store.meta_set(SCHEDULE, &schedule_note(&exe));

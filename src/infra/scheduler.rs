@@ -191,7 +191,7 @@ fn checked_home(env: Env, platform: Platform, exe: &str) -> Result<Option<String
 
 /// What the schedule has to be told, for it does not see what the person's shell sets: the data
 /// folder and the agents' folders (`agents`). One of these that cannot be written as text is left
-/// out: the sync then reads that agent's usual folder.
+/// out: the sync then reads that agent's usual folder. An empty one says there is nothing to tell.
 fn job_env(
     env: Env,
     platform: Platform,
@@ -199,9 +199,9 @@ fn job_env(
     agents: &[AgentFolder],
 ) -> Result<Vec<AgentFolder>> {
     let home = checked_home(env, platform, exe)?.map(|h| ("SPENDBRANCH_HOME", h));
-    let agents = agents
-        .iter()
-        .filter(|(_, dir)| text::fits_a_command(dir, platform == Platform::Windows));
+    let agents = agents.iter().filter(|(_, dir)| {
+        !dir.is_empty() && text::fits_a_command(dir, platform == Platform::Windows)
+    });
     Ok(home.into_iter().chain(agents.cloned()).collect())
 }
 

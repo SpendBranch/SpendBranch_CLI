@@ -236,7 +236,8 @@ taken for Codex, any other `.jsonl` for Claude Code. What was already sent is no
 - A sync started by the schedule or by a hook also puts back the schedule and the hooks that `setup`
   installed, when they are gone or were written by an older version. What you took out with
   `spendbranch hooks uninstall <agent>` or `spendbranch logout`, or turned off with
-  `spendbranch disable <agent>`, stays out. A schedule you turned off with the system's own tools
+  `spendbranch disable <agent>`, stays out. A schedule from before it was told where git is learns
+  it the same way, from a hook that finds git. A schedule you turned off with the system's own tools
   (Task Scheduler, `systemctl --user disable`, a commented crontab line, `launchctl disable`) stays off.
 - When the buffer had no room for everything, the same run reads once more after sending.
 - After a failed upload the next try waits longer each time, and `status` says why. On a terminal,

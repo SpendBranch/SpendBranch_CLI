@@ -405,3 +405,46 @@ fn the_schedule_put_back_still_knows_where_git_is() {
     sync(&rig);
     assert_eq!(fs::read_to_string(&unit).unwrap(), before);
 }
+
+#[cfg(unix)] // The folders are paths of the pretend system.
+#[test]
+fn a_schedule_from_before_it_was_told_where_git_is_learns_it_once() {
+    let rig = set_up();
+    let unit = rig.unit_dir().join("spendbranch-sync.service");
+    let bin = rig.dir.path().join("brew/bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("git"), "").unwrap();
+    let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(bin.join("git"), runs).unwrap();
+    let bin = bin.to_str().unwrap();
+    let sync_with_git = || {
+        let out = rig.run_with(&["sync"], "", false, &[("PATH", bin)]);
+        assert_eq!(out.code, 0, "{}", out.text);
+        fs::read_to_string(&unit).unwrap()
+    };
+    // `setup` looked and had nothing to tell: another terminal's git changes nothing.
+    assert!(!sync_with_git().contains("PATH="));
+
+    // The note of a version that never looked.
+    rig.store()
+        .meta_set("installed_schedule_agents", "")
+        .unwrap();
+    installed_by(&rig, "0.0.9");
+    sync(&rig); // the schedule's own run finds no git, and the next one still looks
+    let told = sync_with_git();
+    assert!(told.contains(&format!("PATH={bin}:")), "{told}");
+    rig.system.ran.borrow_mut().clear();
+    assert_eq!(sync_with_git(), told);
+    sync(&rig);
+    assert!(rig.system.ran.borrow().is_empty());
+
+    // One the person turned off is not written again for it.
+    rig.store()
+        .meta_set("installed_schedule_agents", "")
+        .unwrap();
+    let state = "systemctl --user is-enabled spendbranch-sync.timer";
+    rig.system.answer(state, 0, "disabled\n");
+    sync_with_git();
+    let calls = rig.system.tool_calls("systemctl");
+    assert!(calls.iter().all(|c| c[1] != "enable"), "{calls:?}");
+}
