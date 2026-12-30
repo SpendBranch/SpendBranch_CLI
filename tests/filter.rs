@@ -394,3 +394,82 @@ fn a_list_made_in_steps_under_a_clock_that_ran_ahead_holds_nothing_once_it_is_se
     assert!(filter.takes(Some(&personal), now_ms() + MINUTE));
     assert!(!filter.takes(Some(&personal), now_ms() - MINUTE));
 }
+
+#[test]
+fn a_folder_taken_back_under_a_clock_that_ran_behind_stays_out_until_the_next_sync() {
+    let rig = Rig::ready();
+    choose(&rig, Mode::Except, &[PERSONAL], 60 * MINUTE);
+    work_and_play(&rig, 30 * MINUTE);
+    choose(&rig, Mode::All, &[], 120 * MINUTE);
+    sync(&rig);
+    let work = ["claude-w", "claude-wsub", "codex-w", "codex-wsub"];
+    assert_eq!(sent(&rig), work);
+    // From then on it is collected, and no later sync dates the rule again.
+    let since = now_ms();
+    sync(&rig);
+    let personal = Folder {
+        path: PERSONAL.into(),
+        real: None,
+    };
+    let filter = rig.store().folder_filter().unwrap();
+    assert!(filter.takes(Some(&personal), since));
+}
+
+#[test]
+fn a_folder_taken_back_stays_out_of_a_sync_that_runs_while_the_clock_is_still_behind() {
+    let rig = Rig::ready();
+    choose(&rig, Mode::Except, &[PERSONAL], 0);
+    choose(&rig, Mode::All, &[], 120 * MINUTE);
+    let store = rig.store();
+    let last = Iso::from_millis(now_ms()).unwrap().to_string();
+    store.sync_set("lastSyncAt", &last).unwrap();
+    // This clock says nothing of when the rules began, and the usage is read all the same.
+    store.settle_folder_rules(now_ms() - 119 * MINUTE).unwrap();
+    let personal = Folder {
+        path: PERSONAL.into(),
+        real: None,
+    };
+    let filter = store.folder_filter().unwrap();
+    assert!(!filter.takes(Some(&personal), now_ms() + MINUTE));
+}
+
+#[test]
+fn an_answer_held_while_a_rule_from_the_future_is_settled_stays_out() {
+    let rig = Rig::ready();
+    choose(&rig, Mode::Except, &[PERSONAL], -5 * 60 * MINUTE);
+    let file = claude_file(&rig, "p");
+    let aged = |minutes: u64| {
+        let when = std::time::SystemTime::now() - Duration::from_secs(minutes * 60);
+        let file = fs::File::options().append(true).open(&file).unwrap();
+        file.set_modified(when).unwrap();
+    };
+    append(&file, &[claude("claude-p", PERSONAL, MINUTE)]);
+    aged(1); // it may still be growing: held
+    sync(&rig);
+    choose(&rig, Mode::All, &[], 0);
+    aged(11);
+    sync(&rig);
+    assert!(sent(&rig).is_empty(), "{:?}", sent(&rig));
+}
+
+#[test]
+fn a_rule_settled_never_lets_out_what_the_one_before_it_left_out() {
+    let folder = |path: &str| Folder {
+        path: path.into(),
+        real: None,
+    };
+    let (other, between) = ("/synthetic/other", now_ms() - 30 * MINUTE);
+    // The second one saved under a clock ahead, then under a clock behind.
+    for second in [-5 * 60 * MINUTE, 120 * MINUTE] {
+        let rig = Rig::ready();
+        choose(&rig, Mode::Except, &[PERSONAL], 60 * MINUTE);
+        choose(&rig, Mode::Except, &[other], second);
+        rig.store().settle_folder_rules(now_ms()).unwrap();
+        choose(&rig, Mode::All, &[], -MINUTE);
+        let filter = rig.store().folder_filter().unwrap();
+        assert!(!filter.takes(Some(&folder(PERSONAL)), between));
+        assert!(!filter.takes(Some(&folder(other)), between));
+        assert!(filter.takes(Some(&folder(WORK)), between));
+        assert!(filter.takes(Some(&folder(PERSONAL)), now_ms() + 2 * MINUTE));
+    }
+}

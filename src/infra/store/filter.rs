@@ -2,8 +2,8 @@
 //! when it changes.
 use super::{Result, Store, repositories};
 use crate::contract::Iso;
-use crate::sources::folders::{Filter, Folder, Rule};
-use rusqlite::{Connection, TransactionBehavior, params};
+use crate::sources::folders::{Filter, Folder, Rule, UNDATED};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 /// Changes with every change of the rule; 0 while the person never chose.
 pub(super) fn version(conn: &Connection) -> Result<i64> {
@@ -37,19 +37,39 @@ impl Store {
         Ok(Filter::new(revisions, version))
     }
 
-    /// The rule in force, when it is from a time that has not come, was saved under a clock that
-    /// ran ahead: it counts from now. A clock behind the last `sync` is itself the wrong one, and
-    /// changes nothing.
+    /// The rule in force, when it is from a time that has not come or from before an older one,
+    /// was saved under a wrong clock, or the older one was. It counts from now, and all of those in
+    /// doubt count together up to now: nothing done under any of them gets out later. A clock
+    /// behind the last `sync` is itself the wrong one, and changes nothing.
     pub fn settle_folder_rules(&self, now_ms: i64) -> Result<()> {
         let last = self.sync_get("lastSyncAt")?;
         if last.is_some_and(|at| Iso::parse(&at).is_some_and(|at| at.millis() > now_ms)) {
             return Ok(());
         }
-        self.conn.execute(
-            "UPDATE folder_rule SET since_ms = ?1
-             WHERE since_ms > ?1 AND id = (SELECT MAX(id) FROM folder_rule)",
-            [now_ms],
-        )?;
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let wrong: Option<(i64, i64)> = tx
+            .query_row(
+                "SELECT id, since_ms FROM folder_rule AS last
+                 WHERE id = (SELECT MAX(id) FROM folder_rule)
+                   AND (since_ms > ?1 OR EXISTS (
+                       SELECT 1 FROM folder_rule AS older
+                       WHERE older.since_ms > last.since_ms AND older.since_ms < ?2))",
+                [now_ms, UNDATED],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((id, since)) = wrong {
+            tx.execute(
+                "UPDATE folder_rule SET since_ms = ?1 WHERE since_ms > ?2 OR id = ?3",
+                [UNDATED, since.min(now_ms), id],
+            )?;
+            tx.execute(
+                "INSERT INTO folder_rule(since_ms, rule)
+                 SELECT ?1, rule FROM folder_rule WHERE id = ?2",
+                [now_ms, id],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 

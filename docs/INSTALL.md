@@ -201,6 +201,8 @@ taken for Codex, any other `.jsonl` for Claude Code. What was already sent is no
   collected.
 - Leaving a folder out discards what of it was waiting to upload. Taking it back does not send what
   you did there meanwhile. What was already uploaded stays on the server.
+- When this computer's clock was wrong as you changed the choice, the change counts from the next
+  sync. What was not read before that sync and may be from a folder left out is not sent.
 - Orca keeps its git worktrees in `~/orca/workspaces`. With `only`, that folder has to be on the
   list too: `spendbranch projects include ~/orca/workspaces`. `projects` and `status` say so when
   it is missing.

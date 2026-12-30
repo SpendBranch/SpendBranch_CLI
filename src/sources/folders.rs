@@ -135,6 +135,10 @@ impl Rule {
     }
 }
 
+/// The date of a rule saved under a wrong clock: it never comes. The rule counts from the one
+/// before it to the one after.
+pub const UNDATED: i64 = i64::MAX;
+
 /// The rule in force, with the ones before it.
 #[derive(Clone, Debug, Default)]
 pub struct Filter {
@@ -161,15 +165,25 @@ impl Filter {
     /// Collected now and when it happened: taking a folder back never brings what was done
     /// while it was left out.
     pub fn takes(&self, used: Option<&Folder>, at_ms: i64) -> bool {
-        let then = self.revisions.iter().rev().find(|(from, _)| *from <= at_ms);
-        self.current().is_none_or(|rule| rule.takes(used))
-            && then.is_none_or(|(_, rule)| rule.takes(used))
-            && self.misdated(at_ms).all(|rule| rule.takes(used))
+        self.all(at_ms, |rule| rule.takes(used))
     }
 
-    /// The rules a later one was dated before: the clock ran ahead when they were saved. Since
-    /// when they really counted is not known, so they count from the rule before them to the one
-    /// after.
+    /// Whether what was done then may be of a folder left out, now or at that time.
+    pub fn filters(&self, at_ms: i64) -> bool {
+        !self.all(at_ms, |rule| !rule.filters())
+    }
+
+    /// Whether every rule that counts for that time passes.
+    fn all(&self, at_ms: i64, passes: impl Fn(&Rule) -> bool) -> bool {
+        let then = self.revisions.iter().rev().find(|(from, _)| *from <= at_ms);
+        self.current().is_none_or(&passes)
+            && then.is_none_or(|(_, rule)| passes(rule))
+            && self.misdated(at_ms).all(&passes)
+    }
+
+    /// The rules a later one was dated before: the clock was wrong when one of the two was saved.
+    /// Since when they really counted is not known, so they count from the rule before them to
+    /// the one after, and with no end while its date is in doubt too (no `sync` settled them).
     fn misdated(&self, at_ms: i64) -> impl Iterator<Item = &Rule> {
         self.revisions
             .iter()
@@ -181,7 +195,8 @@ impl Filter {
                     .min()?;
                 let before = self.revisions[..i].iter().map(|(from, _)| *from);
                 let since = before.filter(|b| *b < next).max().unwrap_or(i64::MIN);
-                (next < *from && (since..next).contains(&at_ms)).then_some(rule)
+                let ended = *from == UNDATED && at_ms >= next;
+                (next < *from && since <= at_ms && !ended).then_some(rule)
             })
     }
 }
