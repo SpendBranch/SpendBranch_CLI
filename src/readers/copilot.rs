@@ -14,6 +14,7 @@ use crate::sources::{
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 const OPEN_MESSAGE_MS: i64 = 30_000;
@@ -21,6 +22,9 @@ const OPEN_MESSAGE_MS: i64 = 30_000;
 /// Longest line of a chat we keep. The first one is the whole chat as it was, with its texts,
 /// and what the later ones change is counted from it.
 const MAX_CHAT_LINE: usize = 16 * 1024 * 1024;
+
+/// The most we read of a settings file of VS Code: a list of folders is a few kilobytes.
+const MAX_SETTINGS: u64 = 1024 * 1024;
 
 pub struct Config {
     pub root: PathBuf,
@@ -235,10 +239,15 @@ fn commented_json_of<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_str(&plain_json(&text_of(path)?)).ok()
 }
 
+/// `None` also for one longer than `MAX_SETTINGS`: it is as one that is gone.
 fn text_of(path: &Path) -> Option<String> {
-    is_real_file(path)
-        .then(|| fs::read_to_string(path).ok())
-        .flatten()
+    if !is_real_file(path) {
+        return None;
+    }
+    let mut text = String::new();
+    let file = fs::File::open(path).ok()?;
+    file.take(MAX_SETTINGS + 1).read_to_string(&mut text).ok()?;
+    (text.len() as u64 <= MAX_SETTINGS).then_some(text)
 }
 
 /// The text without its comments and the commas before a closing bracket.

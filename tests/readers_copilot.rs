@@ -808,3 +808,18 @@ fn a_workspace_file_that_is_gone_goes_by_the_folder_it_was_in() {
         ["one", "two"]
     );
 }
+
+#[test]
+fn a_workspace_file_of_an_absurd_size_is_not_loaded() {
+    let huge = json!(format!(
+        "{{ \"folders\": [{{ \"path\": \"../personal\" }}] }}{}",
+        " ".repeat(2 << 20)
+    ));
+    // As one that is gone: the folder it is in is all that is known.
+    let windows = [("one", Some(huge)), ("two", None)];
+    assert!(sent_of_windows(Mode::Except, "files", windows.clone()).is_empty());
+    assert_eq!(
+        sent_of_windows(Mode::Except, "personal", windows),
+        ["one", "two"]
+    );
+}
