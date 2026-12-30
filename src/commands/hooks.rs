@@ -4,7 +4,11 @@ use crate::cli::{messages as m, render};
 use crate::contract::Source;
 use crate::env::agent_dir;
 use crate::hooks::{self as rules, Plan, Problem, State};
-use crate::infra::{agent_files, hook_log, paths, system::Platform};
+use crate::infra::{
+    agent_files::{self, Written},
+    hook_log, paths,
+    system::Platform,
+};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -113,20 +117,25 @@ pub(super) enum Put {
 /// Puts our hook in the agent's file, replacing an older one of ours; says nothing.
 pub(super) fn put(ctx: &Ctx, source: Source, exe: &str) -> Result<Put> {
     let file = hook_file(ctx, source).ok_or(m::NO_HOME)?;
-    let Read::Text(original) = read(&file)? else {
-        return Ok(Put::Failed(Problem::NotJson));
-    };
-    Ok(
+    for _ in 0..TRIES {
+        let Read::Text(original) = read(&file)? else {
+            return Ok(Put::Failed(Problem::NotJson));
+        };
         match rules::install(source, original.as_deref(), exe, windows(ctx)) {
-            Err(problem) => Put::Failed(problem),
-            Ok(Plan::Unchanged) => Put::Unchanged,
+            Err(problem) => return Ok(Put::Failed(problem)),
+            Ok(Plan::Unchanged) => return Ok(Put::Unchanged),
             Ok(Plan::Write(text)) => {
-                agent_files::write(&file, &text)?;
-                Put::Written
+                if agent_files::write(&file, original.as_deref(), &text)? == Written::Done {
+                    return Ok(Put::Written);
+                }
             }
-        },
-    )
+        }
+    }
+    Err(m::AGENT_FILE_BUSY.into())
 }
+
+/// How many times an edit starts over when the agent saves its file meanwhile.
+const TRIES: usize = 3;
 
 /// What taking our hook out of the agent's file did.
 pub(super) enum Removal {
@@ -181,16 +190,22 @@ fn remove_from(source: Source, file: &Path) -> std::result::Result<bool, String>
         Ok(false) => Ok(false),
         _ => Err(m::hook_file_problem(&shown, layout)),
     };
-    let Read::Text(original) = read(file).map_err(|e| failed(e.to_string()))? else {
-        return unusable(false);
-    };
-    match rules::uninstall(source, original.as_deref()) {
-        Err(problem) => unusable(problem == Problem::Layout),
-        Ok(Plan::Unchanged) => Ok(false),
-        Ok(Plan::Write(text)) => agent_files::write(file, &text)
-            .map(|()| true)
-            .map_err(|e| failed(e.to_string())),
+    for _ in 0..TRIES {
+        let Read::Text(original) = read(file).map_err(|e| failed(e.to_string()))? else {
+            return unusable(false);
+        };
+        match rules::uninstall(source, original.as_deref()) {
+            Err(problem) => return unusable(problem == Problem::Layout),
+            Ok(Plan::Unchanged) => return Ok(false),
+            Ok(Plan::Write(text)) => {
+                let written = agent_files::write(file, original.as_deref(), &text);
+                if written.map_err(|e| failed(e.to_string()))? == Written::Done {
+                    return Ok(true);
+                }
+            }
+        }
     }
+    Err(failed(m::AGENT_FILE_BUSY.into()))
 }
 
 pub(super) fn uninstall(ctx: &mut Ctx, source: Source) -> Result<i32> {

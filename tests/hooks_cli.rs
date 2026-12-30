@@ -581,3 +581,47 @@ fn a_long_last_answer_does_not_hide_the_folder_of_the_session() {
         Some("/work/portal")
     );
 }
+
+/// What is in the folder of `file` besides it.
+fn beside(file: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(file.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|name| file.file_name().unwrap() != name.as_str())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_file_changed_since_it_was_read_is_not_written_over() {
+    use spendbranch::infra::agent_files::{Written, write};
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    fs::write(&file, "what the agent just saved").unwrap();
+    for read in [Some("what was read"), None] {
+        assert_eq!(write(&file, read, "ours").unwrap(), Written::Changed);
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "what the agent just saved"
+        );
+        assert!(beside(&file).is_empty(), "{:?}", beside(&file));
+    }
+    let read = Some("what the agent just saved");
+    assert_eq!(write(&file, read, "ours").unwrap(), Written::Done);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "ours");
+    fs::remove_file(&file).unwrap();
+    assert_eq!(write(&file, read, "ours").unwrap(), Written::Changed);
+    assert!(!file.exists());
+}
+
+#[test]
+fn a_write_that_fails_leaves_no_temporary_file() {
+    use spendbranch::infra::agent_files::write;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    // A folder in its place: the swap is what fails.
+    fs::create_dir_all(file.join("x")).unwrap();
+    assert!(write(&file, None, "ours").is_err());
+    assert!(beside(&file).is_empty(), "{:?}", beside(&file));
+}

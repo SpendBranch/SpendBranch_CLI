@@ -738,3 +738,42 @@ fn a_windows_task_that_could_not_be_deleted_is_not_said_to_be_absent() {
     let out = run(&rig, &["uninstall", "--yes"], "", false);
     assert_eq!(out.code, 0, "{}", out.text);
 }
+
+#[test]
+fn a_shell_file_whose_writing_stops_halfway_is_put_back() {
+    use spendbranch::infra::uninstall::strip_with;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(".zshrc");
+    let whole = format!("alias a=b\n{}", added(BASH_LINE));
+    let copy = dir.path().join(".zshrc.spendbranch.bak");
+    let full = || std::io::Error::from(std::io::ErrorKind::StorageFull);
+
+    // The disk fills once: the text of before goes back, and no copy is left.
+    fs::write(&file, &whole).unwrap();
+    let calls = std::cell::Cell::new(0);
+    let once = |path: &std::path::Path, text: &[u8]| {
+        calls.set(calls.get() + 1);
+        if calls.get() == 1 {
+            fs::write(path, "ali")?;
+            return Err(full());
+        }
+        fs::write(path, text)
+    };
+    assert!(strip_with(&file, &once).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), whole);
+    assert!(!copy.exists());
+
+    // It stays full: the copy stays too, and the error says where it is.
+    let always = |path: &std::path::Path, _: &[u8]| {
+        fs::write(path, "ali")?;
+        Err(full())
+    };
+    let why = strip_with(&file, &always).unwrap_err().to_string();
+    assert!(why.contains(".zshrc.spendbranch.bak"), "{why}");
+    assert_eq!(fs::read_to_string(&copy).unwrap(), whole);
+
+    fs::write(&file, &whole).unwrap();
+    assert!(strip_with(&file, &|path, text| fs::write(path, text)).unwrap());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "alias a=b\n");
+    assert!(!copy.exists());
+}

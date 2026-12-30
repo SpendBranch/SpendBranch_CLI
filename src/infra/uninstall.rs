@@ -1,5 +1,6 @@
 //! The files `uninstall` changes or deletes: the shell startup files the install script added a
 //! PATH line to, and the data folder. The rules are in `crate::uninstall`.
+use super::agent_files;
 use crate::env::Env;
 use crate::uninstall::{folder_is_ours, without_path_lines};
 use std::{
@@ -28,6 +29,11 @@ pub fn shell_files(env: Env) -> Vec<PathBuf> {
 /// Takes our PATH lines out of `file`. A file that held nothing else (the fish file is ours
 /// alone) is deleted. `Ok(false)`: no such file, or nothing of ours in it.
 pub fn strip_path_lines(file: &Path) -> io::Result<bool> {
+    strip_with(file, &|path, text| fs::write(path, text))
+}
+
+/// `strip_path_lines`, with the writing given.
+pub fn strip_with(file: &Path, write: &dyn Fn(&Path, &[u8]) -> io::Result<()>) -> io::Result<bool> {
     let text = match fs::read(file) {
         Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -39,8 +45,23 @@ pub fn strip_path_lines(file: &Path) -> io::Result<bool> {
     if kept.trim_ascii().is_empty() && file.extension().is_some_and(|e| e == "fish") {
         fs::remove_file(file)?;
     } else {
-        // Written in place: the file keeps its owner, mode and any link pointing at it.
-        fs::write(file, kept)?;
+        // Written in place: the file keeps its owner, mode and any link pointing at it. A copy
+        // waits beside it meanwhile, for a disk that fills or a computer that stops halfway.
+        let copy = agent_files::backup_path(file);
+        fs::copy(file, &copy)?;
+        if let Err(why) = write(file, &kept) {
+            // One that could not even be opened is still whole.
+            let whole = fs::read(file).is_ok_and(|now| now == text);
+            if !whole && write(file, &text).is_err() {
+                return Err(io::Error::new(
+                    why.kind(),
+                    format!("{why}; the file as it was is in {}", copy.display()),
+                ));
+            }
+            let _ = fs::remove_file(&copy);
+            return Err(why);
+        }
+        fs::remove_file(&copy)?;
     }
     Ok(true)
 }
