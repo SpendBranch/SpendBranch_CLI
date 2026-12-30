@@ -912,3 +912,26 @@ fn a_folder_that_cannot_be_listed_is_one_gap_and_its_rollouts_keep_their_place()
     assert!(again.is_empty(), "told once");
     assert_eq!(before, after);
 }
+
+#[test]
+fn an_archive_an_older_version_refused_is_tried_again_once_by_this_one() {
+    let mut rig = Rig::new();
+    fs::create_dir_all(rig.archived("x").parent().unwrap()).unwrap();
+    fs::write(rig.archived("rollout-b.jsonl.zst"), b"plain text").unwrap();
+    let mut refused = rig.collect();
+    assert_eq!(gaps(&refused), [GapReason::AdapterError]);
+    assert!(gaps(&rig.collect()).is_empty());
+    for (_, cursor) in &mut refused.cursor_set {
+        let mut value: Value = serde_json::from_str(cursor).unwrap();
+        value["refused_by"] = "0.0.1".into();
+        *cursor = value.to_string();
+    }
+    refused.coverage.clear();
+    rig.store
+        .commit_read(&refused, SpoolLimits::default())
+        .unwrap();
+    let again = rig.collect();
+    let cursor = &again.cursor_set.first().expect("it was tried again").1;
+    assert!(cursor.contains(spendbranch::cli::VERSION), "{cursor}");
+    assert!(rig.collect().cursor_set.is_empty(), "once");
+}

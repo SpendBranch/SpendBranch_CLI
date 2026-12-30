@@ -2,7 +2,12 @@
 //! before, and the complete lines added since.
 use crate::sources::fnv;
 
-/// (device, file id): tells a replaced file from the same file grown. Windows has no stable
+/// The version doing the reading: what one did not understand, another one tries again.
+pub(crate) const READER: &str = env!("CARGO_PKG_VERSION");
+
+/// (device, file id): the id tells a replaced file from the same file grown. The device is only
+/// kept, never compared: on some systems its number changes at each boot, and every file would be
+/// read again from the start. Windows has no stable
 /// file id in std, so its creation time stands in: a replaced file gets a new one.
 pub(crate) fn identity(meta: &std::fs::Metadata) -> (u64, u64) {
     #[cfg(unix)]
@@ -99,7 +104,7 @@ where
     let (dev, ino) = identity(&sym);
     let size = sym.len();
     let modified = mtime_ms(&sym);
-    let same_file = known.is_some_and(|k| k.dev == dev && k.ino == ino);
+    let same_file = known.is_some_and(|k| k.ino == ino);
     if let Some(k) = known.filter(|_| same_file)
         && k.size == size
         && k.mtime_ms == modified

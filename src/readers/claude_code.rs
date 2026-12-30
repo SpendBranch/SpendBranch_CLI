@@ -3,7 +3,7 @@ use super::{
     Folders, account, cursor_json, discover,
     git::RepoResolver,
     hold::OpenMessage,
-    incremental::{OPEN_MESSAGE_MS, identity, mtime_ms, still_holds, tail_at},
+    incremental::{OPEN_MESSAGE_MS, READER, identity, mtime_ms, still_holds, tail_at},
     lines::{Lines, MAX_LINE, Next},
     settle,
 };
@@ -54,6 +54,11 @@ impl Config {
     }
 }
 
+/// How long the last message of a transcript is taken as still growing. A long answer writes its
+/// first lines, with a small counter, minutes before the ones that hold the whole count, and the
+/// server keeps the first copy it gets.
+const GROWING_MS: i64 = 10 * 60 * 1000;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct FileCursor {
     dev: u64,
@@ -66,6 +71,10 @@ struct FileCursor {
     /// Who pays, when a line before `offset` said so.
     #[serde(default)]
     payer: Option<String>,
+    /// The version of this program that did not understand what comes after `offset`: another
+    /// one tries again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    refused_by: Option<String>,
 }
 
 struct FileRead {
@@ -109,6 +118,7 @@ impl Stat {
             offset,
             tail,
             payer,
+            refused_by: None,
         }
     }
 
@@ -146,6 +156,7 @@ fn read_file(
     known: Option<&FileCursor>,
     seen: &dyn Fn(u64) -> bool,
     now: Iso,
+    growing_ms: i64,
     max_line: usize,
 ) -> io::Result<Option<FileRead>> {
     let Ok(meta) = fs::metadata(path) else {
@@ -158,13 +169,15 @@ fn read_file(
         size: meta.len(),
         mtime_ms: mtime_ms(&meta),
     };
-    let same_file = known.is_some_and(|k| k.dev == dev && k.ino == ino);
+    let same_file = known.is_some_and(|k| k.ino == ino);
     if let Some(k) = known.filter(|_| same_file)
         && k.size == stat.size
         && k.mtime_ms == stat.mtime_ms
-        && k.offset == stat.size
+        && (k.offset == stat.size || k.refused_by.as_deref() == Some(READER))
     {
-        return Ok(Some(stat.quiet(k.offset, k.tail, k.payer.clone())));
+        let mut quiet = stat.quiet(k.offset, k.tail, k.payer.clone());
+        quiet.cursor.refused_by.clone_from(&k.refused_by);
+        return Ok(Some(quiet));
     }
     let mut file = File::open(path)?;
     let start = start_of(&mut file, known, same_file, stat.size);
@@ -183,8 +196,8 @@ fn read_file(
     let changed =
         known.is_none_or(|k| !same_file || k.size != stat.size || k.mtime_ms != stat.mtime_ms);
     let recent = match now.millis() - stat.mtime_ms {
-        age if age < -OPEN_MESSAGE_MS => changed,
-        age => age < OPEN_MESSAGE_MS,
+        age if age < -growing_ms => changed,
+        age => age < growing_ms,
     };
     let pass = Pass {
         seen,
@@ -230,14 +243,22 @@ fn stream_new(mut file: File, start: u64, stat: &Stat, pass: &Pass) -> io::Resul
         let key = if too_long { None } else { message_key(&text) };
         open_message.push(&buf, too_long, line_start, key, &mut feed);
     }
-    let end = open_message
+    let mut end = open_message
         .finish(pass.recent, &mut feed)
         .unwrap_or(reader.complete_end);
     let mut file = reader.into_inner().into_inner();
-    let tail = tail_at(&mut file, end)?;
     let result = parser.finish();
+    // Nothing in it was understood: a version that knows the format reads it from here.
+    let refused = result.format == Format::UnsupportedFormat;
+    if refused {
+        end = start;
+    }
+    let tail = tail_at(&mut file, end)?;
     Ok(FileRead {
-        cursor: stat.cursor(end, tail, result.payer.clone()),
+        cursor: FileCursor {
+            refused_by: refused.then(|| READER.to_owned()),
+            ..stat.cursor(end, tail, result.payer.clone())
+        },
         fed,
         non_empty,
         result: Some(result),
@@ -249,6 +270,8 @@ struct Scan<'a> {
     config: &'a Config,
     state: &'a ReaderState<'a>,
     now: Iso,
+    /// See [`GROWING_MS`]; a copy given to `sync --path` is not growing for that long.
+    growing_ms: i64,
     /// The transcripts there are.
     listed: &'a [PathBuf],
     out: ReadOutcome,
@@ -284,6 +307,7 @@ impl<'a> Scan<'a> {
             config,
             state,
             now,
+            growing_ms: GROWING_MS,
             listed,
             out: ReadOutcome {
                 filter_version: state.filter.version(),
@@ -315,6 +339,7 @@ impl<'a> Scan<'a> {
             known.as_ref(),
             &is_seen,
             self.now,
+            self.growing_ms,
             self.config.max_line,
         ) {
             Ok(Some(f)) => f,
@@ -488,6 +513,7 @@ pub fn read_one(
 ) -> Option<ReadOutcome> {
     let listed = [path.to_path_buf()];
     let mut scan = Scan::new(config, state, now, &listed);
+    scan.growing_ms = OPEN_MESSAGE_MS;
     scan.transcript(path);
     let unreadable = scan.unsupported.iter().any(|k| Path::new(k) == path);
     super::imported(scan.finish(), state, unreadable)

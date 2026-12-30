@@ -7,7 +7,7 @@ use super::ssh::SshHosts;
 use super::{
     Folders, cursor_json,
     discover::{self, Rollout},
-    incremental::{identity, mtime_ms, still_holds, tail_at},
+    incremental::{READER, identity, mtime_ms, still_holds, tail_at},
     lines::{Lines, MAX_LINE, Next},
     settle,
     zstd::Zstd,
@@ -68,6 +68,18 @@ struct FileCursor {
     /// The limit a `.zst` was read under: one refused under another is tried again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     limit: Option<u64>,
+    /// The version of this program that did not understand the file: another one tries again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    refused_by: Option<String>,
+}
+
+impl FileCursor {
+    /// A refused file that did not change is tried again under another limit, or by another
+    /// version of this program when there is something it did not get past.
+    fn worth_another_try(&self, limit: Option<u64>) -> bool {
+        self.limit != limit
+            || (self.offset < self.size && self.refused_by.as_deref() != Some(READER))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -192,7 +204,7 @@ fn read_plain(
     threads: &HashMap<String, ThreadCursor>,
 ) -> io::Result<FileRead> {
     let options = ReadOptions::default();
-    let same = known.filter(|k| k.dev == stat.dev && k.ino == stat.ino && k.size <= stat.size);
+    let same = known.filter(|k| k.ino == stat.ino && k.size <= stat.size);
     let resume = same
         .filter(|k| k.offset > 0 && still_holds(&mut file, stat.size, k.offset, k.tail))
         .and_then(|k| k.resume.clone().map(|r| (k.offset, r)));
@@ -226,6 +238,7 @@ fn blank(stat: &Stat) -> FileCursor {
         thread_id: None,
         resume: None,
         limit: None,
+        refused_by: None,
     }
 }
 
@@ -296,7 +309,9 @@ impl<'a> Scan<'a> {
         let limit = rollout.archived.then_some(self.config.max_archive_output);
         let refused = self.state.unsupported_files.contains(&path);
         if let Some(k) = known.as_ref().filter(|k| {
-            k.size == stat.size && k.mtime_ms == stat.mtime_ms && !(refused && k.limit != limit)
+            k.size == stat.size
+                && k.mtime_ms == stat.mtime_ms
+                && !(refused && k.worth_another_try(limit))
         }) {
             self.cursors.insert(key, cursor_json(k));
             if refused {
@@ -328,12 +343,13 @@ impl<'a> Scan<'a> {
         }
         // A plain rollout is tried again next time, from where it was (the failure may be passing). An archive
         // that cannot be decompressed stays as it is: trying again would repeat expensive work
-        // for the same result, until the limit changes.
+        // for the same result, until the limit or this program changes.
         if limit.is_some() {
             self.cursors.insert(
                 key,
                 cursor_json(&FileCursor {
                     limit,
+                    refused_by: Some(READER.to_owned()),
                     ..blank(stat)
                 }),
             );
@@ -378,9 +394,11 @@ impl<'a> Scan<'a> {
                 ));
             }
             self.unsupported.push(path.clone());
+            cursor.refused_by = Some(READER.to_owned());
         }
         if hard {
-            // Not understood: do not advance. A later change re-reads from the old offset.
+            // Not understood: do not advance. A later change, or another version, reads from the
+            // old offset.
             (cursor.offset, cursor.tail, cursor.resume) = match known {
                 Some(k) => (k.offset, k.tail, k.resume.clone()),
                 None => (0, 0, None),

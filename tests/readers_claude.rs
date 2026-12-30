@@ -1378,3 +1378,72 @@ fn an_answer_without_a_request_id_is_held_until_it_settles_too() {
         Some(40)
     );
 }
+
+#[test]
+fn a_long_answer_that_stops_writing_for_a_minute_is_still_held() {
+    let mut rig = Rig::new();
+    let file = rig.path("p/s1.jsonl");
+    write(&file, &[line("s1", "r1", "2026-06-01T11:58:00Z", 1)]);
+    set_age(&file, 60);
+    assert!(ids(&rig.collect()).is_empty(), "the answer may go on");
+    append(&file, &[line("s1", "r1", "2026-06-01T11:58:00Z", 9000)]);
+    let done = rig.collect();
+    assert_eq!(ids(&done), ["r1"]);
+    assert_eq!(
+        done.observations[0].counters.output_tokens.get(),
+        Some(9000)
+    );
+}
+
+/// Changes the cursors saved for the reader, as another version or another boot left them.
+fn rewrite_cursors(rig: &mut Rig, mut last: ReadOutcome, edit: impl Fn(&mut serde_json::Value)) {
+    for (_, cursor) in &mut last.cursor_set {
+        let mut value = serde_json::from_str(cursor).unwrap();
+        edit(&mut value);
+        *cursor = value.to_string();
+    }
+    last.observations.clear();
+    last.coverage.clear();
+    rig.store
+        .commit_read(&last, SpoolLimits::default())
+        .unwrap();
+}
+
+#[test]
+fn what_an_older_version_did_not_understand_is_tried_again_by_this_one() {
+    let mut rig = Rig::new();
+    let file = rig.path("p/s1.jsonl");
+    write(&file, &["garbage".into(), "42".into(), "43".into()]);
+    let refused = rig.collect();
+    assert_eq!(gaps(&refused), [GapReason::UnsupportedFormat]);
+    assert!(
+        gaps(&rig.collect()).is_empty(),
+        "this version already tried"
+    );
+    let cursor: serde_json::Value = serde_json::from_str(&refused.cursor_set[0].1).unwrap();
+    assert_eq!(cursor["offset"], 0, "the place before what was not read");
+    rewrite_cursors(&mut rig, refused, |c| c["refused_by"] = json!("0.0.1"));
+    let again = rig.collect();
+    let cursor = &again.cursor_set.first().expect("it was tried again").1;
+    assert!(cursor.contains(spendbranch::cli::VERSION), "{cursor}");
+    assert!(rig.collect().cursor_set.is_empty(), "once");
+}
+
+#[test]
+fn a_disk_with_another_number_after_a_boot_does_not_send_an_old_file_again() {
+    let mut rig = Rig::new();
+    write(
+        &rig.path("p/s1.jsonl"),
+        &[line("s1", "r1", "2026-06-01T10:00:00Z", 5)],
+    );
+    let first = rig.collect();
+    rewrite_cursors(&mut rig, first, |c| c["dev"] = json!(987_654));
+    // Long enough for the event itself to be forgotten: only the place in the file is left.
+    let later = Iso::parse("2026-07-30T12:00:00Z").unwrap();
+    let empty = ReadOutcome::empty(Source::ClaudeCode, later);
+    rig.store
+        .commit_read(&empty, SpoolLimits::default())
+        .unwrap();
+    assert_eq!(rig.store.seen_count(Source::ClaudeCode).unwrap(), 0);
+    assert!(rig.collect_at(later).observations.is_empty());
+}
