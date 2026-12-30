@@ -281,6 +281,10 @@ A step that fails does not stop the others, and each one says what is left. If a
 removed, the program, its `PATH` lines and the data folder stay, because the agent would still start
 it: fix the file it names and run `spendbranch uninstall` again.
 
+If the computer stopped while a shell startup file was being changed, the file as it was is beside
+it, ending in `.spendbranch.bak`. The next `uninstall` never writes over that copy: it says where it
+is and leaves both. Keep the right one, delete the copy and run it again.
+
 If you set `SPENDBRANCH_HOME` to a folder that is not named `spendbranch`, that folder is left as
 it is: delete what you want from it yourself.
 

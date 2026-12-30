@@ -772,8 +772,19 @@ fn a_shell_file_whose_writing_stops_halfway_is_put_back() {
     assert!(why.contains(".zshrc.spendbranch.bak"), "{why}");
     assert_eq!(fs::read_to_string(&copy).unwrap(), whole);
 
+    // Tried again, that copy is never written over, whatever is left of the file.
+    let write = |path: &std::path::Path, text: &[u8]| fs::write(path, text);
+    for left in ["ali", &added(BASH_LINE)] {
+        fs::write(&file, left).unwrap();
+        let why = strip_with(&file, &write).unwrap_err().to_string();
+        assert!(why.contains(".zshrc.spendbranch.bak"), "{why}");
+        assert_eq!(fs::read_to_string(&copy).unwrap(), whole);
+        assert_eq!(fs::read_to_string(&file).unwrap(), left);
+    }
+
+    fs::remove_file(&copy).unwrap();
     fs::write(&file, &whole).unwrap();
-    assert!(strip_with(&file, &|path, text| fs::write(path, text)).unwrap());
+    assert!(strip_with(&file, &write).unwrap());
     assert_eq!(fs::read_to_string(&file).unwrap(), "alias a=b\n");
     assert!(!copy.exists());
 }
