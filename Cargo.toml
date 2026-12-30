@@ -54,7 +54,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 
 [profile.release]
-opt-level = "z"
+opt-level = 2
 lto = "thin"
 codegen-units = 1
 strip = true
