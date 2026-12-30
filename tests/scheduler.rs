@@ -4,7 +4,7 @@ use crate::rig;
 
 use rig::Rig;
 use spendbranch::infra::scheduler::{self, Method, Platform};
-use std::fs;
+use std::{fs, path::Path};
 
 // --- the path written for the executable ----------------------------------------------
 
@@ -627,10 +627,23 @@ fn the_unit_goes_where_systemd_looks_and_not_where_only_the_shell_does() {
     assert!(rig.unit_dir().join("spendbranch-sync.timer").exists());
     assert!(!shell.join(timer).exists());
 
-    let its = format!("LANG=C\nXDG_CONFIG_HOME={}\n", shell.display());
+    let its = format!(
+        "{0}/systemd/user.control /run/user/1000/systemd/transient {0}/systemd/user /etc/systemd/user\n",
+        shell.display()
+    );
     rig.system
-        .answer("systemctl --user show-environment", 0, &its);
+        .answer("systemctl --user show -p UnitPath --value", 0, &its);
     rig.install_schedule(Platform::Linux, &env).unwrap();
+    assert!(shell.join(timer).exists());
+    // A terminal that was not told of the folder finds it, and takes the schedule out of it.
+    let bare = rig.env_of(&[]);
+    let bare = |k: &str| bare.get(k).cloned();
+    assert_eq!(
+        scheduler::remove(&rig.system, &bare, Platform::Linux),
+        Ok(true)
+    );
+    assert!(!shell.join(timer).exists());
+    rig.install_schedule(Platform::Linux, &[]).unwrap();
     assert!(shell.join(timer).exists());
 
     let env = rig.env_of(&env);
@@ -646,14 +659,27 @@ fn the_unit_goes_where_systemd_looks_and_not_where_only_the_shell_does() {
 #[cfg(unix)] // The folders are paths of the pretend system.
 #[test]
 fn the_schedule_is_told_where_git_is_when_it_is_out_of_the_usual_folders() {
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt;
     let rig = Rig::new();
     let bin = rig.dir.path().join("brew/bin");
     fs::create_dir_all(&bin).unwrap();
     fs::write(bin.join("git"), "").unwrap();
-    let bin = bin.to_str().unwrap();
+    let (folder, bin) = (&bin, bin.to_str().unwrap());
     let told = |path: String, platform| {
         scheduler::path_to_git(&|k| (k == "PATH").then(|| path.clone()), platform)
     };
+    let allow =
+        |path: &Path, mode| fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
+    assert_eq!(told(bin.into(), Platform::Linux), None, "it does not run");
+    allow(&folder.join("git"), 0o755);
+    allow(folder, 0o777);
+    assert_eq!(
+        told(bin.into(), Platform::Linux),
+        None,
+        "anyone writes in it"
+    );
+    allow(folder, 0o775);
     let expected = format!("{bin}:/usr/local/bin:/usr/bin:/bin");
     for platform in [Platform::Linux, Platform::MacOs] {
         assert_eq!(

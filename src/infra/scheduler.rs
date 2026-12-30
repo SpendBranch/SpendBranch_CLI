@@ -57,34 +57,68 @@ fn systemd_dirs(env: Env) -> Result<Vec<PathBuf>> {
     Ok(bases.into_iter().map(units).collect())
 }
 
-/// Where systemd looks: it has its own environment, and a variable only the person's shell sets
-/// is not in it.
-fn systemd_dir(sys: &dyn System, env: Env) -> Result<PathBuf> {
-    let dirs = systemd_dirs(env)?;
-    let its = sys
-        .run("systemctl", &["--user", "show-environment"], None)
-        .map(|ran| ran.stdout)
-        .unwrap_or_default();
-    let its = its.lines().find_map(|l| l.strip_prefix("XDG_CONFIG_HOME="));
-    let its = its.map(|v| v.trim_start_matches("$'").trim_end_matches('\''));
-    let named = its.map(|base| Path::new(base).join("systemd").join("user"));
-    let known = dirs.iter().find(|dir| Some(*dir) == named.as_ref());
-    known.or(dirs.first()).cloned().ok_or(BAD_PATH.to_owned())
+/// The person's unit folder as systemd itself names it: its environment is not the terminal's.
+/// `None` when it does not say, or when the path cannot be told apart in the list.
+fn systemd_own_dir(sys: &dyn System) -> Option<PathBuf> {
+    let ask = ["--user", "show", "-p", "UnitPath", "--value"];
+    let said = sys.run("systemctl", &ask, None).ok()?.stdout;
+    // The list begins with `<config>/systemd/user.control`, and `<config>/systemd/user` is in it.
+    let first = said.split_whitespace().next()?;
+    let dir = first.strip_suffix(".control")?;
+    let named = Path::new(dir).ends_with("systemd/user") && dir.starts_with('/');
+    let listed = said.split_whitespace().any(|path| path == dir);
+    (named && listed).then(|| PathBuf::from(dir))
+}
+
+/// Every folder a unit of ours may be in, the one systemd looks in first.
+fn unit_dirs(sys: &dyn System, env: Env) -> Result<Vec<PathBuf>> {
+    let mut dirs = systemd_dirs(env)?;
+    if let Some(own) = systemd_own_dir(sys) {
+        dirs.retain(|dir| *dir != own);
+        dirs.insert(0, own);
+    }
+    Ok(dirs)
+}
+
+/// Whether a program can be run from `dir`, and not everyone can put another one there.
+#[cfg(unix)]
+fn runs_from(dir: &Path, program: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| fs::metadata(path).map(|m| m.permissions().mode());
+    let program = dir.join(program);
+    program.is_file()
+        && mode(&program).is_ok_and(|m| m & 0o111 != 0)
+        && mode(dir).is_ok_and(|m| m & 0o002 == 0)
+}
+
+#[cfg(not(unix))]
+fn runs_from(dir: &Path, program: &str) -> bool {
+    dir.join(program).is_file()
 }
 
 /// Where the schedule finds `git`, when it is not in a folder it already looks in: without git,
-/// a session goes without its repository.
+/// a session goes without its repository. The `PATH` written takes the place of the system's, so
+/// `systemctl` is looked for too.
 pub fn path_to_git(env: Env, platform: Platform) -> Option<AgentFolder> {
     const USUAL: [&str; 3] = ["/usr/local/bin", "/usr/bin", "/bin"];
     if platform == Platform::Windows {
         return None;
     }
     let path = env("PATH")?;
-    let dir =
-        std::env::split_paths(&path).find(|dir| dir.is_absolute() && dir.join("git").is_file())?;
-    let dir = dir.to_str().filter(|dir| !dir.contains(':'))?;
+    let folder_of = |program: &str| {
+        let dir = std::env::split_paths(&path)
+            .find(|dir| dir.is_absolute() && runs_from(dir, program))?;
+        let dir = dir.to_str().filter(|dir| !dir.contains(':'))?;
+        Some(dir.to_owned())
+    };
     // cron and launchd look in the last two alone.
-    (!USUAL[1..].contains(&dir)).then(|| ("PATH", format!("{dir}:{}", USUAL.join(":"))))
+    let git = folder_of("git").filter(|dir| !USUAL[1..].contains(&dir.as_str()))?;
+    let mut dirs = vec![git];
+    dirs.extend(folder_of("systemctl").filter(|dir| !USUAL.contains(&dir.as_str())));
+    dirs.extend(USUAL.map(str::to_owned));
+    let mut seen = std::collections::HashSet::new();
+    dirs.retain(|dir| seen.insert(dir.clone()));
+    Some(("PATH", dirs.join(":")))
 }
 
 fn plist_path(env: Env) -> Result<PathBuf> {
@@ -201,7 +235,7 @@ pub fn reinstall(
     exe: &str,
     agents: &[AgentFolder],
 ) -> Result<Method> {
-    if platform == Platform::Linux && has_timer(env) && !systemd_usable(sys) {
+    if platform == Platform::Linux && has_timer(sys, env) && !systemd_usable(sys) {
         return Err("`systemctl --user` does not answer".into());
     }
     if platform != Platform::MacOs {
@@ -221,9 +255,9 @@ pub fn reinstall(
 }
 
 fn install_systemd(sys: &dyn System, env: Env, job: &Job) -> Result<Method> {
-    let dir = systemd_dir(sys, env)?;
+    let dir = unit_dirs(sys, env)?.swap_remove(0);
     let timer = format!("{}.timer", text::SYSTEMD_UNIT);
-    let had_one = has_timer(env);
+    let had_one = has_timer(sys, env);
     write(
         &dir.join(format!("{}.service", text::SYSTEMD_UNIT)),
         text::systemd_service(job),
@@ -328,7 +362,7 @@ pub fn remove(sys: &dyn System, env: Env, platform: Platform) -> Result<bool> {
 fn remove_systemd(sys: &dyn System, env: Env) -> Result<bool> {
     let name = format!("{}.timer", text::SYSTEMD_UNIT);
     let service = format!("{}.service", text::SYSTEMD_UNIT);
-    let files: Vec<PathBuf> = systemd_dirs(env)?
+    let files: Vec<PathBuf> = unit_dirs(sys, env)?
         .iter()
         .flat_map(|dir| [dir.join(&name), dir.join(&service)])
         .collect();
@@ -375,9 +409,12 @@ fn remove_launchd(sys: &dyn System, env: Env) -> Result<bool> {
     Ok(true)
 }
 
-fn has_timer(env: Env) -> bool {
+/// systemd is asked only when the folders this terminal knows have none.
+fn has_timer(sys: &dyn System, env: Env) -> bool {
     let timer = format!("{}.timer", text::SYSTEMD_UNIT);
-    systemd_dirs(env).is_ok_and(|dirs| dirs.iter().any(|dir| dir.join(&timer).exists()))
+    let in_any = |dirs: Vec<PathBuf>| dirs.iter().any(|dir| dir.join(&timer).exists());
+    systemd_dirs(env).is_ok_and(in_any)
+        || systemd_own_dir(sys).is_some_and(|dir| dir.join(&timer).exists())
 }
 
 pub fn state(sys: &dyn System, env: Env, platform: Platform) -> Schedule {
@@ -399,7 +436,7 @@ pub fn turned_off(sys: &dyn System, env: Env, platform: Platform) -> bool {
             .unwrap_or_default()
     };
     match platform {
-        Platform::Linux if has_timer(env) => {
+        Platform::Linux if has_timer(sys, env) => {
             let timer = format!("{}.timer", text::SYSTEMD_UNIT);
             text::systemd_off(&said("systemctl", &["--user", "is-enabled", &timer]))
         }
@@ -417,7 +454,7 @@ pub fn turned_off(sys: &dyn System, env: Env, platform: Platform) -> bool {
 
 pub fn installed(sys: &dyn System, env: Env, platform: Platform) -> bool {
     match platform {
-        Platform::Linux => has_timer(env) || crontab(sys).is_ok_and(|c| text::has_cron(&c)),
+        Platform::Linux => has_timer(sys, env) || crontab(sys).is_ok_and(|c| text::has_cron(&c)),
         Platform::MacOs => plist_path(env).is_ok_and(|p| p.exists()),
         Platform::Windows => tool(
             sys,

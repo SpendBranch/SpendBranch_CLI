@@ -392,6 +392,8 @@ fn the_schedule_put_back_still_knows_where_git_is() {
     let bin = rig.dir.path().join("brew/bin");
     fs::create_dir_all(&bin).unwrap();
     fs::write(bin.join("git"), "").unwrap();
+    let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(bin.join("git"), runs).unwrap();
     let bin = bin.to_str().unwrap();
     let out = rig.run_with(&["setup"], "y\n", false, &[("PATH", bin)]);
     assert_eq!(out.code, 0, "{}", out.text);
