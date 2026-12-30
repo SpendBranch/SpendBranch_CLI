@@ -3,9 +3,9 @@ use super::{
     Folders, account, cursor_json, discover,
     git::RepoResolver,
     hold::OpenMessage,
-    identity,
+    incremental::{OPEN_MESSAGE_MS, identity, mtime_ms, still_holds, tail_at},
     lines::{Lines, MAX_LINE, Next},
-    mtime_ms, settle, tail_hash,
+    settle,
 };
 use crate::contract::{
     AccountRef, BillingMode, CoverageReport, CoverageState, GapReason, Iso, PayerEvidence, Source,
@@ -26,9 +26,6 @@ use std::{
     io::{self, BufReader, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
-
-/// A file modified more recently than this may still be growing its last message.
-const OPEN_MESSAGE_MS: i64 = 30_000;
 
 pub struct Config {
     pub projects_dir: PathBuf,
@@ -129,10 +126,9 @@ impl Stat {
 /// Where to start reading: at the saved offset if this is the same file and still holds the
 /// bytes read last time, else at the beginning (it shrank or was rewritten in place).
 fn start_of(file: &mut File, known: Option<&FileCursor>, same_file: bool, size: u64) -> u64 {
-    let start = known.filter(|_| same_file).map_or(0, |k| k.offset);
-    let lost = size < start
-        || (start > 0 && known.is_none_or(|k| tail_hash(file, start).ok() != Some(k.tail)));
-    if lost { 0 } else { start }
+    known
+        .filter(|k| same_file && still_holds(file, size, k.offset, k.tail))
+        .map_or(0, |k| k.offset)
 }
 
 /// How a read goes on once there is something new.
@@ -238,11 +234,7 @@ fn stream_new(mut file: File, start: u64, stat: &Stat, pass: &Pass) -> io::Resul
         .finish(pass.recent, &mut feed)
         .unwrap_or(reader.complete_end);
     let mut file = reader.into_inner().into_inner();
-    let tail = if end == 0 {
-        0
-    } else {
-        tail_hash(&mut file, end)?
-    };
+    let tail = tail_at(&mut file, end)?;
     let result = parser.finish();
     Ok(FileRead {
         cursor: stat.cursor(end, tail, result.payer.clone()),

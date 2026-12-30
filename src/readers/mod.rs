@@ -10,10 +10,12 @@ pub mod discover;
 mod gather;
 pub mod git;
 pub mod hold;
+mod incremental;
 pub mod lines;
 pub mod ssh;
+mod zstd;
 
-use crate::sources::{fnv, folders::Folder};
+use crate::sources::folders::Folder;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -61,47 +63,6 @@ impl Folders {
     }
 }
 
-/// (device, file id): tells a replaced file from the same file grown. Windows has no stable
-/// file id in std, so its creation time stands in: a replaced file gets a new one.
-pub(crate) fn identity(meta: &std::fs::Metadata) -> (u64, u64) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        (meta.dev(), meta.ino())
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        (0, meta.creation_time())
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = meta;
-        (0, 0)
-    }
-}
-
-pub(crate) fn mtime_ms(meta: &std::fs::Metadata) -> i64 {
-    meta.modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_millis() as i64)
-}
-
-/// Fingerprint of the first 64 bytes and of the (up to) 64 bytes before `offset`. If the file
-/// was replaced or rewritten in place, one of them changed and the saved offset no longer
-/// means anything.
-pub(crate) fn tail_hash(file: &mut std::fs::File, offset: u64) -> std::io::Result<u64> {
-    use std::io::{Read, Seek, SeekFrom};
-    let n = offset.min(64) as usize;
-    let mut bytes = [0u8; 128];
-    file.seek(SeekFrom::Start(0))?;
-    file.read_exact(&mut bytes[..n])?;
-    file.seek(SeekFrom::Start(offset - n as u64))?;
-    file.read_exact(&mut bytes[n..2 * n])?;
-    Ok(fnv(&bytes[..2 * n]))
-}
-
 /// A cursor as the JSON kept in `state.db`. These are plain data, so serializing cannot fail;
 /// an empty string would only make the next read start the file over.
 pub(crate) fn cursor_json<T: serde::Serialize>(cursor: &T) -> String {
@@ -116,96 +77,6 @@ pub(crate) fn is_real_file(path: &std::path::Path) -> bool {
 /// True when `dir` exists as a directory (never following symlinks).
 pub(crate) fn is_real_dir(dir: &std::path::Path) -> bool {
     std::fs::symlink_metadata(dir).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir())
-}
-
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct OffsetCursor {
-    pub dev: u64,
-    pub ino: u64,
-    pub size: u64,
-    pub mtime_ms: i64,
-    pub offset: u64,
-    pub tail: u64,
-}
-
-/// Reads complete lines added after the previous [`OffsetCursor`]. `on_line` is told where the read
-/// started, and the line: `None` for one longer than `max_line`, which is never loaded. Returns `Ok(None)` if unchanged or vanished; refuses symlinks via `Err`.
-pub(crate) fn read_jsonl_incremental<F>(
-    path: &std::path::Path,
-    known: Option<&OffsetCursor>,
-    max_line: usize,
-    mut on_line: F,
-) -> std::io::Result<Option<OffsetCursor>>
-where
-    F: FnMut(u64, Option<&str>),
-{
-    use lines::{Lines, Next};
-    use std::io::{BufReader, Seek, SeekFrom};
-
-    let Ok(sym) = std::fs::symlink_metadata(path) else {
-        return Ok(None);
-    };
-    if sym.file_type().is_symlink() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "symlinks are never read",
-        ));
-    }
-    if !sym.is_file() {
-        return Ok(None);
-    }
-    let (dev, ino) = identity(&sym);
-    let size = sym.len();
-    let modified = mtime_ms(&sym);
-    let same_file = known.is_some_and(|k| k.dev == dev && k.ino == ino);
-    if let Some(k) = known.filter(|_| same_file)
-        && k.size == size
-        && k.mtime_ms == modified
-        && k.offset == size
-    {
-        return Ok(None);
-    }
-    let mut file = std::fs::File::open(path)?;
-    let start = known
-        .filter(|_| same_file)
-        .filter(|k| {
-            size >= k.offset
-                && (k.offset == 0 || tail_hash(&mut file, k.offset).ok() == Some(k.tail))
-        })
-        .map_or(0, |k| k.offset);
-    if size == start {
-        let tail = known.filter(|_| start > 0).map_or(0, |k| k.tail);
-        return Ok(Some(OffsetCursor {
-            dev,
-            ino,
-            size,
-            mtime_ms: modified,
-            offset: start,
-            tail,
-        }));
-    }
-    file.seek(SeekFrom::Start(start))?;
-    let mut reader = Lines::new(BufReader::with_capacity(64 * 1024, file), start, max_line);
-    let mut buf = Vec::new();
-    while let Next::Line { too_long } = reader.next(&mut buf)? {
-        let line = String::from_utf8_lossy(&buf);
-        on_line(start, (!too_long).then_some(&line));
-    }
-    let end = reader.complete_end;
-    let mut file = reader.into_inner().into_inner();
-    let tail = if end == 0 {
-        0
-    } else {
-        tail_hash(&mut file, end)?
-    };
-    Ok(Some(OffsetCursor {
-        dev,
-        ino,
-        size,
-        mtime_ms: modified,
-        offset: end,
-        tail,
-    }))
 }
 
 /// Converts a `file://` URI or local path string to a local folder path.

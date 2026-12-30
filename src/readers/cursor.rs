@@ -1,12 +1,12 @@
 //! Reads Cursor local usage from `state.vscdb` (`cursorDiskKV`: `bubbleId:*`, `composerData:*`)
 //! and `cursor-agent` JSONL transcripts.
 use super::{
-    OffsetCursor,
     discover::{Walked, is_jsonl, walk},
     gather::Gather,
+    incremental::{OffsetCursor, mtime_ms, read_jsonl_incremental},
     is_real_dir, is_real_file,
     lines::MAX_LINE,
-    mtime_ms, read_jsonl_incremental, uri_to_folder,
+    uri_to_folder,
 };
 use crate::contract::{GapReason, Iso, Source};
 use crate::env::{Env, agent_dir, user_home};

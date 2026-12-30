@@ -10,6 +10,7 @@ pub mod http;
 pub mod keys;
 pub mod lock;
 pub mod paths;
+pub mod peer;
 pub mod private_fs;
 pub mod relay_server;
 pub mod scheduler;

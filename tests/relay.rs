@@ -422,7 +422,7 @@ fn on_macos_a_client_of_this_user_is_recognised() {
     let _client = TcpStream::connect(("127.0.0.1", port)).unwrap();
     let (stream, peer) = listener.accept().unwrap();
     let started = Instant::now();
-    assert!(relay_server::same_user(&stream, peer));
+    assert!(spendbranch::infra::peer::same_user(&stream, peer));
     assert!(
         started.elapsed() < Duration::from_secs(2),
         "{:?}",

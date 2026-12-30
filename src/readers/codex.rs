@@ -7,9 +7,10 @@ use super::ssh::SshHosts;
 use super::{
     Folders, cursor_json,
     discover::{self, Rollout},
-    identity,
+    incremental::{identity, mtime_ms, still_holds, tail_at},
     lines::{Lines, MAX_LINE, Next},
-    mtime_ms, settle, tail_hash,
+    settle,
+    zstd::Zstd,
 };
 use crate::contract::{GapReason, Iso, Repository, Source};
 use crate::env::{Env, agent_dir};
@@ -20,16 +21,12 @@ use crate::sources::{
     key_hash,
     outcome::{ReadOutcome, ReaderState},
 };
-use ruzstd::decoding::{
-    BlockDecodingStrategy, FrameDecoder,
-    errors::{FrameDecoderError, ReadFrameHeaderError},
-};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     ffi::OsString,
     fs::{self, File},
-    io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
+    io::{self, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
@@ -184,80 +181,6 @@ fn read_archive(
     Ok(read)
 }
 
-/// A zstd stream decoded frame after frame, as the reference decoder does it: skippable frames
-/// are passed over, and a frame that carries a checksum must match it.
-struct Zstd<R: BufRead> {
-    source: R,
-    frame: FrameDecoder,
-    /// A frame is being decoded.
-    open: bool,
-}
-
-impl<R: BufRead> Zstd<R> {
-    fn new(source: R) -> Self {
-        Self {
-            source,
-            frame: FrameDecoder::new(),
-            open: false,
-        }
-    }
-
-    /// Reads the next frame's header; `false` at the end of the stream.
-    fn next_frame(&mut self) -> io::Result<bool> {
-        loop {
-            if self.source.fill_buf()?.is_empty() {
-                return Ok(false);
-            }
-            match self.frame.reset(&mut self.source) {
-                Ok(()) => return Ok(true),
-                Err(FrameDecoderError::ReadFrameHeaderError(ReadFrameHeaderError::SkipFrame {
-                    length,
-                    ..
-                })) => {
-                    let wanted = u64::from(length);
-                    let skipped = io::copy(&mut (&mut self.source).take(wanted), &mut io::sink())?;
-                    if skipped < wanted {
-                        return Err(io::Error::other("archive ends inside a skippable frame"));
-                    }
-                }
-                Err(e) => return Err(io::Error::other(e)),
-            }
-        }
-    }
-}
-
-impl<R: BufRead> Read for Zstd<R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if buf.is_empty() {
-            return Ok(0);
-        }
-        loop {
-            if !self.open {
-                if !self.next_frame()? {
-                    return Ok(0);
-                }
-                self.open = true;
-            }
-            while self.frame.can_collect() == 0 && !self.frame.is_finished() {
-                self.frame
-                    .decode_blocks(&mut self.source, BlockDecodingStrategy::UptoBlocks(1))
-                    .map_err(io::Error::other)?;
-            }
-            let n = self.frame.read(buf)?;
-            if n > 0 {
-                return Ok(n);
-            }
-            // The frame is decoded and handed out in full.
-            if let Some(expected) = self.frame.get_checksum_from_data()
-                && self.frame.get_calculated_checksum() != Some(expected)
-            {
-                return Err(io::Error::other("archive checksum does not match"));
-            }
-            self.open = false;
-        }
-    }
-}
-
 /// A `.jsonl` continues from the saved offset only if this is the same file, still holding the
 /// bytes read last time, and the thread's context was kept; otherwise it starts over.
 fn read_plain(
@@ -271,8 +194,7 @@ fn read_plain(
     let options = ReadOptions::default();
     let same = known.filter(|k| k.dev == stat.dev && k.ino == stat.ino && k.size <= stat.size);
     let resume = same
-        .filter(|k| k.offset > 0 && k.offset <= stat.size)
-        .filter(|k| tail_hash(&mut file, k.offset).ok() == Some(k.tail))
+        .filter(|k| k.offset > 0 && still_holds(&mut file, stat.size, k.offset, k.tail))
         .and_then(|k| k.resume.clone().map(|r| (k.offset, r)));
     let (start, parser) = match resume {
         Some((offset, state)) => (offset, Parser::resume(&options, state)),
@@ -288,11 +210,7 @@ fn read_plain(
         threads,
         stat.size,
     )?;
-    read.tail = if read.offset == 0 {
-        0
-    } else {
-        tail_hash(&mut file, read.offset)?
-    };
+    read.tail = tail_at(&mut file, read.offset)?;
     Ok(read)
 }
 

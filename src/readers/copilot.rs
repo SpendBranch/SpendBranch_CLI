@@ -1,10 +1,10 @@
 //! Reads GitHub Copilot local usage from VS Code `chatSessions/*.jsonl` (+ `workspace.json`).
 use super::{
-    OffsetCursor,
     discover::{Walked, is_jsonl, list, walk},
     gather::Gather,
     git::is_network_path,
-    is_real_dir, is_real_file, read_jsonl_incremental, uri_to_folder,
+    incremental::{OPEN_MESSAGE_MS, OffsetCursor, read_jsonl_incremental},
+    is_real_dir, is_real_file, uri_to_folder,
 };
 use crate::contract::{GapReason, Iso, Source};
 use crate::env::{Env, user_home};
@@ -16,8 +16,6 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-
-const OPEN_MESSAGE_MS: i64 = 30_000;
 
 /// Longest line of a chat we keep. The first one is the whole chat as it was, with its texts,
 /// and what the later ones change is counted from it.
