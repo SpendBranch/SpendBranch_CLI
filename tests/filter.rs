@@ -335,6 +335,8 @@ fn a_folder_left_out_under_a_clock_that_ran_ahead_counts_from_the_next_sync() {
     choose(&rig, Mode::Except, &[PERSONAL], -5 * 60 * MINUTE);
     sync(&rig);
     work_and_play(&rig, 0);
+    // A rule counts from its own millisecond on: the work has to be in one before it.
+    std::thread::sleep(std::time::Duration::from_millis(2));
     choose(&rig, Mode::All, &[], 0);
     sync(&rig);
     assert_eq!(

@@ -4,7 +4,7 @@ use crate::rig;
 
 use rig::Rig;
 use spendbranch::infra::scheduler::{self, Method, Platform};
-use std::{fs, path::Path};
+use std::fs;
 
 // --- the path written for the executable ----------------------------------------------
 
@@ -669,8 +669,9 @@ fn the_schedule_is_told_where_git_is_when_it_is_out_of_the_usual_folders() {
     let told = |path: String, platform| {
         scheduler::path_to_git(&|k| (k == "PATH").then(|| path.clone()), platform)
     };
-    let allow =
-        |path: &Path, mode| fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
+    let allow = |path: &std::path::Path, mode| {
+        fs::set_permissions(path, Permissions::from_mode(mode)).unwrap()
+    };
     assert_eq!(told(bin.into(), Platform::Linux), None, "it does not run");
     allow(&folder.join("git"), 0o755);
     allow(folder, 0o777);

@@ -6,7 +6,7 @@ use spendbranch::infra::cursor_db::read_state_db;
 use spendbranch::infra::store::{Commit, SpoolLimits, Store};
 use spendbranch::readers::cursor::{Config, read};
 use spendbranch::readers::named_folder;
-use spendbranch::sources::folders::{Mode, Rule};
+use spendbranch::sources::folders::{Folder, Mode, Rule};
 use spendbranch::sources::outcome::ReadOutcome;
 use std::fs::{self, File};
 use std::io::Write;
@@ -483,7 +483,11 @@ fn unavailable(outcome: &ReadOutcome) -> Vec<GapReason> {
 }
 
 fn choose(rig: &mut Rig, mode: Mode, folder: &str) {
-    let folders = vec![named_folder(folder, None).0];
+    // As the records name it: made absolute, it would gain a drive on Windows.
+    let folders = vec![Folder {
+        path: folder.into(),
+        real: None,
+    }];
     let rule = Rule { mode, folders };
     rig.store.set_folder_rule(&rule, 0).unwrap();
 }
