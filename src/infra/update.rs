@@ -98,6 +98,9 @@ pub fn install(
         Some(folder) => work.0.join(folder).join("spendbranch"),
         None => work.0.join("spendbranch.exe"),
     };
+    // On the disk before the swap: a computer that stops right after must not find it empty. And
+    // before it runs: Windows may still hold a program that has just ended.
+    synced(&new).map_err(failed)?;
     let runs = new
         .to_str()
         .and_then(|new| system.run(new, &["--version"], None).ok())
@@ -105,8 +108,6 @@ pub fn install(
     if !runs {
         return Err("the downloaded program does not run on this computer".into());
     }
-    // On the disk before the swap: a computer that stops right after must not find it empty.
-    synced(&new).map_err(failed)?;
     // The schedule's program first: it only starts the other one, so either version of it works.
     let (new_helper, helper) = (
         new.with_file_name(WINDOWS_HELPER),
@@ -146,7 +147,8 @@ fn clear_leftovers(dir: &Path) {
     }
 }
 
-fn synced(file: &Path) -> io::Result<()> {
+/// Waits until what the file holds is on the disk.
+pub(super) fn synced(file: &Path) -> io::Result<()> {
     // Windows only syncs a file open for writing.
     let open = fs::OpenOptions::new()
         .read(true)

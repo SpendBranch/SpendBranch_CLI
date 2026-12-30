@@ -1,6 +1,6 @@
 //! The files `uninstall` changes or deletes: the shell startup files the install script added a
 //! PATH line to, and the data folder. The rules are in `crate::uninstall`.
-use super::agent_files;
+use super::{agent_files, update::synced};
 use crate::env::Env;
 use crate::uninstall::{folder_is_ours, without_path_lines};
 use std::{
@@ -48,7 +48,10 @@ pub fn strip_with(file: &Path, write: &dyn Fn(&Path, &[u8]) -> io::Result<()>) -
         // Written in place: the file keeps its owner, mode and any link pointing at it. A copy
         // waits beside it meanwhile, for a disk that fills or a computer that stops halfway.
         let copy = agent_files::backup_path(file);
-        fs::copy(file, &copy)?;
+        if let Err(why) = fs::copy(file, &copy).and_then(|_| synced(&copy)) {
+            let _ = fs::remove_file(&copy); // half a copy helps nobody
+            return Err(why);
+        }
         if let Err(why) = write(file, &kept) {
             // One that could not even be opened is still whole.
             let whole = fs::read(file).is_ok_and(|now| now == text);
@@ -61,7 +64,10 @@ pub fn strip_with(file: &Path, write: &dyn Fn(&Path, &[u8]) -> io::Result<()>) -
             let _ = fs::remove_file(&copy);
             return Err(why);
         }
-        fs::remove_file(&copy)?;
+        // Only once the new text is on the disk is the copy of no use.
+        if synced(file).is_ok() {
+            fs::remove_file(&copy)?;
+        }
     }
     Ok(true)
 }
