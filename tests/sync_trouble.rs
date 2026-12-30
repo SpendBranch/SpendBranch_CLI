@@ -862,3 +862,17 @@ fn the_pause_the_server_asks_for_is_obeyed_on_the_last_try_too() {
     assert_eq!(rig.run(&["sync"]).code, 0);
     assert_eq!(sizes(&rig), [(2, 0), (2, 0)], "and the batch is halved");
 }
+
+#[test]
+fn the_last_failure_is_forgotten_by_a_sync_that_went_through_and_by_a_new_login() {
+    for again in ["sync", "login"] {
+        let rig = Rig::ready();
+        rig.store()
+            .sync_set("lastError", "UNAUTHENTICATED")
+            .unwrap();
+        assert!(rig.run(&["status"]).text.contains("Last upload failed"));
+        assert_eq!(rig.run(&[again]).code, 0);
+        let status = rig.run(&["status"]).text;
+        assert!(!status.contains("Last upload failed"), "{again}: {status}");
+    }
+}

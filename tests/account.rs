@@ -1280,3 +1280,16 @@ fn a_lone_enter_is_asked_again_on_a_narrow_terminal_too() {
     let out = rig.run_with(&["login"], "\ny\n", true, &env);
     assert!(rig.store().is_connected().unwrap(), "{}", out.text);
 }
+
+#[test]
+fn a_device_the_server_could_not_take_back_is_named_to_the_person() {
+    let refused = |script: fn(&mut crate::fake_server::State)| {
+        let rig = Rig::new();
+        rig.server.configure(script);
+        rig.run_with(&["login"], "n\n", false, &[]).text
+    };
+    let said = refused(|s| s.logout_down = true);
+    assert!(said.contains(messages::NEW_DEVICE_NOT_REVOKED), "{said}");
+    let said = refused(|_| ());
+    assert!(!said.contains(messages::NEW_DEVICE_NOT_REVOKED), "{said}");
+}

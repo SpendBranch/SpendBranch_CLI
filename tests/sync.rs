@@ -391,6 +391,11 @@ fn one_claude_session(rig: &Rig) -> String {
 #[test]
 fn what_did_not_fit_is_read_and_sent_in_the_same_run_once_there_is_room() {
     let rig = Rig::ready();
+    // The key is due for a change: it changes once, after everything went.
+    let soon = Iso::from_millis(now_ms() + 50 * 24 * 60 * 60 * 1000).unwrap();
+    rig.store()
+        .meta_set("expires_at", &soon.to_string())
+        .unwrap();
     fill(&rig);
     let dir = one_claude_session(&rig);
     let env = [
@@ -400,6 +405,8 @@ fn what_did_not_fit_is_read_and_sent_in_the_same_run_once_there_is_room() {
     let out = rig.run_with(&["sync"], "", false, &env);
     assert_eq!(out.code, 0, "{}", out.text);
     assert_eq!(out.text.matches("the local buffer is full").count(), 1);
+    let seen = rig.paths_seen();
+    assert_eq!(seen.last().map(String::as_str), Some("/api/cli/v1/key"));
     assert!(
         out.text.contains("Uploaded 100001 usage events."),
         "{}",

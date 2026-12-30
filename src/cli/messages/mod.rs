@@ -92,6 +92,8 @@ pub const NO_ANSWER: &str =
     "Nobody answered the question above: run this in a terminal, where you can type the answer.";
 pub const LOGIN_LOCK_BUSY: &str = "The new access was approved, but another `spendbranch sync` kept running and it was not saved. Run `spendbranch setup` again after the sync ends.";
 pub const OLD_DEVICE_NOT_REVOKED: &str = "The previous device could not be revoked on the server. Revoke it in \"My devices\" on the web.";
+/// The approved device that this computer did not keep, when the server did not answer.
+pub const NEW_DEVICE_NOT_REVOKED: &str = "The server did not answer, so it still lists a device for this computer. Nothing here can use it. Remove it in \"My devices\" on the web.";
 pub const BUFFER_DISCARDED: &str = "This is a different organization or server: what was read for the previous one and not sent was discarded, and collection was turned off.";
 /// After [`BUFFER_DISCARDED`], when nothing turns the agents on again by itself.
 pub const ENABLE_AGAIN: &str = "Turn it on again with `spendbranch enable <agent>`.";

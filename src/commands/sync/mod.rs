@@ -4,7 +4,10 @@ use super::account::{self, Loaded, now, open};
 use super::{Ctx, Mark, Result, captured, repair, say, show_step};
 use crate::cli::{messages as m, render};
 use crate::contract::{Iso, Source};
-use crate::infra::{clock, hook_log, lock, store::LAST_GRANTS};
+use crate::infra::{
+    clock, hook_log, lock,
+    store::{LAST_GRANTS, Store},
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const INGEST: &str = "/api/ingest/v1/events";
@@ -167,10 +170,16 @@ fn start(ctx: &mut Ctx) -> Result<std::result::Result<Opened, i32>> {
 /// early: what to say is already on the screen.
 fn read_and_send(ctx: &mut Ctx, opened: &mut Opened, tally: &mut Tally) -> Result<Option<i32>> {
     let code = read_and_send_once(ctx, opened, tally)?;
-    if code.is_some() || !tally.again() {
+    if code.is_some() {
         return Ok(code);
     }
-    read_and_send_once(ctx, opened, tally)
+    let last = if tally.again() {
+        read_and_send_once(ctx, opened, tally)
+    } else {
+        Ok(None)
+    };
+    renew(opened);
+    last
 }
 
 fn read_and_send_once(
@@ -187,18 +196,24 @@ fn read_and_send_once(
     }
     let code = upload(ctx, store, &opened.connection, tally, known)?;
     if code.is_none() {
-        sent(opened)?;
+        sent(&opened.account.store)?;
     }
     Ok(code)
 }
 
 /// The end of a run that went through.
-fn sent(opened: &Opened) -> Result<()> {
-    let store = &opened.account.store;
+fn sent(store: &Store) -> Result<()> {
     store.sync_set("lastSyncAt", &now().to_string())?;
-    // It failing is not the run failing: the next one tries again, long before the key expires.
-    let _ = account::renew(&opened.account, &opened.connection);
+    // Why an upload failed once says nothing any more.
+    store.sync_delete(&["lastError"])?;
     Ok(())
+}
+
+/// The very last thing of a run that went through: whatever came after it would still sign with
+/// the old key. It failing is not the run failing: the next one tries again, long before the key
+/// expires.
+fn renew(opened: &Opened) {
+    let _ = account::renew(&opened.account, &opened.connection);
 }
 
 pub fn run(ctx: &mut Ctx, import: Option<&Import>) -> Result<i32> {
@@ -308,6 +323,9 @@ pub fn dry_run(ctx: &mut Ctx, import: Option<&Import>) -> Result<i32> {
 fn steps(ctx: &mut Ctx, opened: &mut Opened, tally: &mut Tally) -> Result<i32> {
     let code = steps_once(ctx, opened, tally)?;
     if code.is_some() || !tally.again() {
+        if code.is_none() {
+            renew(opened);
+        }
         return Ok(code.unwrap_or(0));
     }
     writeln!(ctx.out)?;
@@ -317,7 +335,9 @@ fn steps(ctx: &mut Ctx, opened: &mut Opened, tally: &mut Tally) -> Result<i32> {
         rest: tally.rest.take(),
         ..Tally::default()
     };
-    Ok(steps_once(ctx, opened, tally)?.unwrap_or(0))
+    let last = steps_once(ctx, opened, tally);
+    renew(opened);
+    Ok(last?.unwrap_or(0))
 }
 
 fn steps_once(ctx: &mut Ctx, opened: &mut Opened, tally: &mut Tally) -> Result<Option<i32>> {
@@ -333,7 +353,7 @@ fn steps_once(ctx: &mut Ctx, opened: &mut Opened, tally: &mut Tally) -> Result<O
     show_step(ctx, mark, "Read", &detail, &said, true)?;
     let (code, said) = captured(ctx, |ctx| upload(ctx, store, connection, tally, known))?;
     if code.is_none() {
-        sent(opened)?;
+        sent(store)?;
     }
     let (mark, detail, more) = upload_step(tally, code);
     let said = more.iter().fold(said, |all, l| all + l + "\n");

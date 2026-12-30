@@ -77,6 +77,8 @@ pub struct State {
     pub organization_name: String,
     /// The status route answers 503, while the other routes still work.
     pub status_down: bool,
+    /// The logout route answers 503.
+    pub logout_down: bool,
     /// The next status answer leaves only after this long (a slow server, once).
     pub delay_next_status: Option<std::time::Duration>,
     pub sources: Vec<serde_json::Value>,
@@ -379,6 +381,7 @@ fn route(s: &mut State, req: Seen) -> Reply {
             Ok(id) => change_key(s, &id, &req.body),
             Err(reply) => reply,
         },
+        ("POST", "/api/cli/v1/logout") if s.logout_down => error(503, "UNAVAILABLE"),
         ("POST", "/api/cli/v1/logout") => match authenticate(s, &req) {
             Ok(id) => {
                 let d = s.devices.get_mut(&id).unwrap();

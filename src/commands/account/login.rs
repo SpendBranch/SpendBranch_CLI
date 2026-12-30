@@ -118,9 +118,12 @@ fn connect(
     note_time_away(ctx, &account.store, &approval, server)?;
     let answer = confirmed(ctx, &approval.organization_name, member.as_deref())?;
     if answer != Some(true) {
-        let _ = revoke(&new); // the server already made the device: take it back
+        let gone = revoke(&new).is_ok(); // the server already made the device: take it back
         account.store.meta_delete(LAST_SERVER)?; // nor is this address the next default
         say(ctx, m::LOGIN_CANCELLED, 1)?;
+        if !gone {
+            say(ctx, m::NEW_DEVICE_NOT_REVOKED, 1)?;
+        }
         if answer.is_none() {
             say(ctx, m::NO_ANSWER, 1)?;
         }
@@ -128,7 +131,9 @@ fn connect(
     }
     // Saving changes the database the `sync` works on: wait for it to finish.
     let Some(_lock) = wait_for_lock(ctx, &account.dir)? else {
-        let _ = revoke(&new);
+        if revoke(&new).is_err() {
+            say(ctx, m::NEW_DEVICE_NOT_REVOKED, 1)?;
+        }
         return say(ctx, m::LOGIN_LOCK_BUSY, 1);
     };
     if leave_previous(ctx, account, &approval, server)? {
@@ -251,6 +256,10 @@ fn save(
     store.forget_grants()?;
     // Of the pairing before: it may be another organization.
     store.sync_delete(&[crate::infra::store::LAST_GRANTS])?;
+    // The device it says was refused is not this one.
+    if store.sync_get("lastError")?.as_deref() == Some("UNAUTHENTICATED") {
+        store.sync_delete(&["lastError"])?;
+    }
     if account.keys.backend() == Backend::File {
         say(ctx, m::KEY_IN_FILE, 0)?;
     }
