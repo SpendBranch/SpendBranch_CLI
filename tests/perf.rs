@@ -31,6 +31,14 @@ fn now() -> Iso {
     Iso::parse("2026-06-01T12:00:00Z").unwrap()
 }
 
+/// Yesterday by the clock of this computer, which is the one the real program goes by.
+fn recent() -> String {
+    let day = 24 * 60 * 60 * 1000;
+    Iso::from_millis(spendbranch::infra::clock::now_ms() - day)
+        .unwrap()
+        .to_string()
+}
+
 fn age(path: &Path) {
     let old = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
     fs::OpenOptions::new()
@@ -172,8 +180,7 @@ fn reading_and_saving_stay_within_budget() {
 #[test]
 #[ignore = "slow; run in release mode with the others"]
 fn the_hook_exits_in_under_200_ms() {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
+    use std::process::Command;
     let dir = tempfile::tempdir().unwrap();
     {
         let store = Store::open(dir.path()).unwrap();
@@ -195,15 +202,29 @@ fn the_hook_exits_in_under_200_ms() {
         let done = Command::new("git").args(args).current_dir(&folder).status();
         assert!(done.unwrap().success());
     }
-    let body = serde_json::json!({"hook_event_name": "SessionEnd", "session_id": "s1",
-        "transcript_path": "/x", "cwd": folder})
-    .to_string();
+    // The end of a turn brings the agent's whole last answer: up to 1 MiB of it is read.
+    for answer in [0, 1_000_000] {
+        let body = serde_json::json!({"last_assistant_message": "a \"b\"\n".repeat(answer / 10),
+            "hook_event_name": "SessionEnd", "session_id": "s1",
+            "transcript_path": "/x", "cwd": folder})
+        .to_string();
+        let median = median_of_the_hook(dir.path(), &body);
+        println!("hook with an answer of {answer} bytes: median {median:?}");
+        if !cfg!(debug_assertions) {
+            assert!(median < Duration::from_millis(200), "{median:?}");
+        }
+    }
+}
+
+fn median_of_the_hook(data: &Path, body: &str) -> Duration {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
     let mut times = Vec::new();
     for _ in 0..15 {
         let started = Instant::now();
         let mut child = Command::new(env!("CARGO_BIN_EXE_spendbranch"))
             .args(["hook", "claude-code"])
-            .env("SPENDBRANCH_HOME", dir.path())
+            .env("SPENDBRANCH_HOME", data)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -224,15 +245,8 @@ fn the_hook_exits_in_under_200_ms() {
         );
     }
     times.sort();
-    let (median, worst) = (times[times.len() / 2], times[times.len() - 1]);
-    println!("hook: median {median:?}, worst {worst:?}");
     std::thread::sleep(Duration::from_millis(500)); // let the detached syncs finish
-    if !cfg!(debug_assertions) {
-        assert!(
-            median < Duration::from_millis(200),
-            "hook median {median:?}"
-        );
-    }
+    times[times.len() / 2]
 }
 
 /// The real binary, in the rig's home, against its server. Variables from the machine running
@@ -314,7 +328,7 @@ fn a_sync_with_nothing_new_takes_under_300_ms() {
 fn a_first_sync_of_a_big_transcript_stays_under_30_mb() {
     let rig = rig::Rig::ready();
     let file = rig.dir.path().join(".claude/projects/p/s1.jsonl");
-    let bytes = claude_transcript(&file, 200, "2026-11-15T10:00:00Z");
+    let bytes = claude_transcript(&file, 200, &recent());
     let started = Instant::now();
     let (status, peak) = wait_with_peak(spendbranch(&rig, &["sync"]));
     let took = started.elapsed();
@@ -336,7 +350,8 @@ fn a_first_sync_of_a_big_transcript_stays_under_30_mb() {
 /// One answer with its counters, as a line of a Claude Code transcript.
 fn answer(session: &str, request: &str, cwd: &str) -> String {
     format!(
-        r#"{{"type":"assistant","sessionId":"{session}","requestId":"{request}","timestamp":"2026-11-15T10:00:00Z","version":"2.1.300","cwd":{cwd:?},"message":{{"id":"m_{request}","model":"claude-test-1","usage":{{"input_tokens":10,"output_tokens":20}}}}}}"#
+        r#"{{"type":"assistant","sessionId":"{session}","requestId":"{request}","timestamp":"{}","version":"2.1.300","cwd":{cwd:?},"message":{{"id":"m_{request}","model":"claude-test-1","usage":{{"input_tokens":10,"output_tokens":20}}}}}}"#,
+        recent()
     )
 }
 
@@ -430,5 +445,71 @@ fn the_memory_of_a_first_sync_grows_little_with_the_events() {
         if !cfg!(debug_assertions) {
             assert!(mib < most_mib, "peak memory {mib} MiB");
         }
+    }
+}
+
+/// Cursor keeps every message ever written in one database, and most of them carry no counters:
+/// what a first sync holds depends on what it sends, not on the size of that history.
+#[test]
+#[ignore = "slow; run in release mode with the others"]
+fn a_first_sync_of_a_big_cursor_history_stays_within_budget() {
+    let rig = rig::Rig::ready();
+    rig.server.configure(|s| {
+        s.sources
+            .push(serde_json::json!({"source": "cursor", "state": "active",
+            "parserVersion": spendbranch::sources::cursor::PARSER,
+            "fields": spendbranch::sources::cursor::FIELDS,
+            "windowStart": "2026-11-01T00:00:00Z"}));
+    });
+    assert_eq!(rig.run(&["enable", "cursor"]).code, 0);
+    let folder = rig
+        .dir
+        .path()
+        .join(".config/Cursor/User/globalStorage/state.vscdb");
+    fs::create_dir_all(folder.parent().unwrap()).unwrap();
+    let mut db = rusqlite::Connection::open(&folder).unwrap();
+    db.execute_batch("CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value TEXT)")
+        .unwrap();
+    let text = "lorem ipsum dolor sit amet ".repeat(20);
+    let all = db.transaction().unwrap();
+    let recent = recent();
+    for i in 0..300_000 {
+        let (at, tokens) = match i % 30 {
+            0 => (
+                recent.as_str(),
+                r#","tokenCount":{"inputTokens":10,"outputTokens":20}"#,
+            ),
+            1..=9 => (
+                "2025-01-15T10:00:00Z",
+                r#","tokenCount":{"inputTokens":10,"outputTokens":20}"#,
+            ),
+            10..=19 => (
+                recent.as_str(),
+                r#","tokenCount":{"inputTokens":0,"outputTokens":0}"#,
+            ),
+            _ => (recent.as_str(), ""),
+        };
+        let bubble = format!(
+            r#"{{"bubbleId":"b{i}","createdAt":"{at}","modelInfo":{{"modelName":"gpt-test-1"}},"text":"{text}"{tokens}}}"#
+        );
+        all.execute(
+            "INSERT INTO cursorDiskKV VALUES (?1, ?2)",
+            [&format!("bubbleId:c{}:b{i}", i / 100), &bubble],
+        )
+        .unwrap();
+    }
+    all.commit().unwrap();
+    drop(db);
+    let started = Instant::now();
+    let (status, peak) = wait_with_peak(spendbranch(&rig, &["sync"]));
+    let took = started.elapsed();
+    assert!(status.success());
+    let sent = rig.server.state.lock().unwrap().stored.len();
+    let mib = peak.unwrap_or(0) / 1024;
+    println!("first sync of 300000 Cursor messages: {took:?}, peak {mib} MiB, {sent} sent");
+    assert_eq!(sent, 10_000);
+    if !cfg!(debug_assertions) {
+        assert!(mib < 45, "peak memory {mib} MiB");
+        assert!(took < Duration::from_secs(10), "took {took:?}");
     }
 }

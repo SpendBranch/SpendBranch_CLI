@@ -577,7 +577,9 @@ fn a_long_last_answer_does_not_hide_the_folder_of_the_session() {
     })
     .to_string();
     assert_eq!(
-        spendbranch::hooks::folder(input.as_bytes()).as_deref(),
+        spendbranch::hooks::Input::parse(input.as_bytes())
+            .folder
+            .as_deref(),
         Some("/work/portal")
     );
 }

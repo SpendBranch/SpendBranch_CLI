@@ -3,8 +3,8 @@
 use serde_json::{Value, json};
 use spendbranch::contract::{Iso, Source};
 use spendbranch::hooks::{
-    self, Plan, Problem, State, command, install, is_ours, last_firing, log_line, parse_input,
-    plain, state, uninstall,
+    self, Input, Plan, Problem, State, command, install, is_ours, last_firing, log_line, plain,
+    state, uninstall,
 };
 
 const EXE: &str = "/home/me/.local/bin/spendbranch";
@@ -382,7 +382,7 @@ fn the_command_is_quoted_for_the_shell_of_each_system() {
 
 #[test]
 fn the_folder_comes_only_from_its_own_field() {
-    use spendbranch::hooks::folder;
+    let folder = |bytes: &[u8]| Input::parse(bytes).folder;
     let input = json!({"cwd": "/w/app", "transcript_path": "/secret"}).to_string();
     assert_eq!(folder(input.as_bytes()).as_deref(), Some("/w/app"));
     for body in [
@@ -405,18 +405,23 @@ fn what_the_agent_sends_is_reduced_to_the_event_and_the_session() {
     })
     .to_string();
     assert_eq!(
-        parse_input(input.as_bytes()),
-        (Some("Stop".into()), Some("abc-123".into()))
+        Input::parse(input.as_bytes()),
+        Input {
+            event: Some("Stop".into()),
+            session: Some("abc-123".into()),
+            folder: None
+        }
     );
     // Odd characters, too long, wrong type, not JSON: nothing gets through.
     let long = "a".repeat(65);
     for body in [
         json!({"hook_event_name": "Stop; rm -rf", "session_id": long}).to_string(),
         json!({"hook_event_name": 5, "session_id": ""}).to_string(),
+        json!(["Stop", "abc-123", "/work"]).to_string(),
         "garbage".into(),
         String::new(),
     ] {
-        assert_eq!(parse_input(body.as_bytes()), (None, None), "{body}");
+        assert_eq!(Input::parse(body.as_bytes()), Input::default(), "{body}");
     }
     assert_eq!(plain("SessionEnd").as_deref(), Some("SessionEnd"));
     assert_eq!(plain("a b"), None);

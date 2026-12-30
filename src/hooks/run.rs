@@ -1,6 +1,7 @@
 //! The rules of the hook itself: what it may log, and when it starts a `sync`. Pure.
 use crate::contract::Iso;
-use serde_json::{Map, Value, json};
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 /// A `Stop` (or anything that is not the end of a session) starts a `sync` at most this often.
 pub const INTERVAL_MS: i64 = 10 * 60 * 1000;
@@ -23,23 +24,42 @@ pub fn plain(text: &str) -> Option<String> {
     ok.then(|| text.to_owned())
 }
 
-/// The event and the session out of Claude's stdin JSON. Of the rest of it only [`folder`] is
-/// looked at: never the transcript path nor the prompt.
-pub fn parse_input(bytes: &[u8]) -> (Option<String>, Option<String>) {
-    let Some(map) = object(bytes) else {
-        return (None, None);
-    };
-    let field = |k: &str| map.get(k).and_then(Value::as_str).and_then(plain);
-    (field("hook_event_name"), field("session_id"))
+/// What the hook looks at in Claude's stdin JSON. The rest of it (the transcript path, the
+/// prompt, the last answer) is passed over without being kept.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Input {
+    pub event: Option<String>,
+    pub session: Option<String>,
+    /// The folder the agent is working in. It is never logged.
+    pub folder: Option<String>,
 }
 
-/// The folder the agent is working in, out of the same JSON. It is never logged.
-pub fn folder(bytes: &[u8]) -> Option<String> {
-    object(bytes)?.get("cwd")?.as_str().map(str::to_owned)
+#[derive(Deserialize)]
+struct Fields {
+    hook_event_name: Option<Value>,
+    session_id: Option<Value>,
+    cwd: Option<Value>,
 }
 
-fn object(bytes: &[u8]) -> Option<Map<String, Value>> {
-    serde_json::from_slice(&bytes[..bytes.len().min(MAX_INPUT)]).ok()
+impl Input {
+    pub fn parse(bytes: &[u8]) -> Self {
+        let bytes = &bytes[..bytes.len().min(MAX_INPUT)];
+        // An array of three texts would pass for the fields in order.
+        let object = bytes.trim_ascii_start().starts_with(b"{");
+        let fields = object.then(|| serde_json::from_slice::<Fields>(bytes).ok());
+        let Some(fields) = fields.flatten() else {
+            return Self::default();
+        };
+        let text = |field: Option<Value>| match field {
+            Some(Value::String(text)) => Some(text),
+            _ => None,
+        };
+        Self {
+            event: text(fields.hook_event_name).as_deref().and_then(plain),
+            session: text(fields.session_id).as_deref().and_then(plain),
+            folder: text(fields.cwd),
+        }
+    }
 }
 
 /// A line of `hook.log`.

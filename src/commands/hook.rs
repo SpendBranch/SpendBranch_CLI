@@ -32,18 +32,19 @@ pub(super) fn run(ctx: &mut Ctx, agent: Option<&str>, event: Option<&str>) -> Re
     // Codex's stdin carries the last answer of the assistant: it is never read.
     let input = (source == Source::ClaudeCode)
         .then(|| ctx.system.stdin_brief())
-        .flatten();
-    let cwd = input.as_deref().and_then(hooks::folder);
-    let mut known = cwd
-        .as_deref()
-        .and_then(|cwd| collecting(ctx, source, cwd, at).ok().flatten());
+        .flatten()
+        .map(|bytes| hooks::Input::parse(&bytes))
+        .unwrap_or_default();
+    let cwd = input.folder.as_deref();
+    let mut known = cwd.and_then(|cwd| collecting(ctx, source, cwd, at).ok().flatten());
     // Before the sync, which would lay the session on the account of its own environment.
-    if let (Some((store, filter)), Some(input)) = (&mut known, input.as_deref()) {
-        let _ = remember_account(ctx, store, *filter, input, at);
+    if let (Some((store, filter)), Some(session)) = (&mut known, input.session.as_deref()) {
+        let _ = remember_account(ctx, store, *filter, session, at);
     }
-    let _ = fire(ctx, source, event, input.as_deref(), at);
+    let open = known.as_ref().map(|(store, _)| store);
+    let _ = fire(ctx, source, event, &input, open, at);
     // Last: the agent gives the end of a session three seconds, and the sync matters more.
-    if let (Some((store, filter)), Some(cwd)) = (&mut known, &cwd) {
+    if let (Some((store, filter)), Some(cwd)) = (&mut known, cwd) {
         let _ = remember_repository(ctx, source, store, *filter, cwd, at);
     }
     Ok(0)
@@ -69,12 +70,12 @@ fn remember_account(
     ctx: &Ctx,
     store: &mut Store,
     filter_version: i64,
-    input: &[u8],
+    session: &str,
     at: Iso,
 ) -> Result<()> {
     let account = Config::from_env(ctx.env).and_then(|c| read_local_account(&c.account_file));
-    if let (Some(session), Some(account)) = (hooks::parse_input(input).1, account) {
-        store.remember_session_account(filter_version, &session, &account, at)?;
+    if let Some(account) = account {
+        store.remember_session_account(filter_version, session, &account, at)?;
     }
     Ok(())
 }
@@ -103,29 +104,28 @@ fn remember_repository(
     Ok(())
 }
 
+/// Logs the event and starts a `sync` when one is due. `open` is the database, when it is
+/// already open.
 fn fire(
     ctx: &Ctx,
     source: Source,
     argv_event: Option<&str>,
-    input: Option<&[u8]>,
+    input: &hooks::Input,
+    open: Option<&Store>,
     at: Iso,
 ) -> Result<()> {
     let dir = account::data_dir(ctx)?;
-    let (event, session) = match source {
-        Source::Codex => (
-            Some(format!(
-                "codex:{}",
-                argv_event
-                    .and_then(hooks::plain)
-                    .unwrap_or_else(|| "?".into())
-            )),
-            None,
-        ),
-        Source::ClaudeCode => input.map_or((None, None), hooks::parse_input),
-        Source::Cursor | Source::Copilot => (None, None),
+    let event = match source {
+        Source::Codex => Some(format!(
+            "codex:{}",
+            argv_event
+                .and_then(hooks::plain)
+                .unwrap_or_else(|| "?".into())
+        )),
+        _ => input.event.clone(),
     };
     let label = event.clone().unwrap_or_else(|| "unknown".into());
-    let _ = hook_log::append(&dir, &hooks::log_line(at, &label, session.as_deref()));
+    let _ = hook_log::append(&dir, &hooks::log_line(at, &label, input.session.as_deref()));
     let bare = event
         .as_deref()
         .map(|e| e.strip_prefix("codex:").unwrap_or(e));
@@ -135,11 +135,16 @@ fn fire(
     if stamp.is_some() && !hooks::due(bare, stamp, at) {
         return Ok(());
     }
-    // Nothing to send before the first login, and no reason to create the database here.
-    if !Store::exists(&dir) {
-        return Ok(());
-    }
-    let store = Store::open_waiting(&dir, DATABASE_WAIT)?;
+    let opened;
+    let store = match open {
+        Some(store) => store,
+        // Nothing to send before the first login, and no reason to create the database here.
+        None if !Store::exists(&dir) => return Ok(()),
+        None => {
+            opened = Store::open_waiting(&dir, DATABASE_WAIT)?;
+            &opened
+        }
+    };
     if !store.is_connected()? {
         return Ok(());
     }
