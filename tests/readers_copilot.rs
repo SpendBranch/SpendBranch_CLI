@@ -63,7 +63,6 @@ impl Rig {
 
     fn config(&self) -> Config {
         Config {
-            root: self.root.path().join(".copilot"),
             chat_roots: vec![self.ws_root()],
             empty_window_roots: vec![self.empty_root()],
             home: None,

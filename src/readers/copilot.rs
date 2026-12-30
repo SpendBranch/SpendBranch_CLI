@@ -7,7 +7,7 @@ use super::{
     is_real_dir, is_real_file, read_jsonl_incremental, uri_to_folder,
 };
 use crate::contract::{GapReason, Iso, Source};
-use crate::env::{Env, agent_dir, user_home};
+use crate::env::{Env, user_home};
 use crate::sources::{
     copilot,
     outcome::{ReadOutcome, ReaderState},
@@ -23,11 +23,18 @@ const OPEN_MESSAGE_MS: i64 = 30_000;
 /// and what the later ones change is counted from it.
 const MAX_CHAT_LINE: usize = 16 * 1024 * 1024;
 
+impl Config {
+    /// The first folder with chats on this computer.
+    pub fn found(&self) -> Option<&PathBuf> {
+        let mut folders = self.chat_roots.iter().chain(&self.empty_window_roots);
+        folders.find(|folder| folder.is_dir())
+    }
+}
+
 /// The most we read of a settings file of VS Code: a list of folders is a few kilobytes.
 const MAX_SETTINGS: u64 = 1024 * 1024;
 
 pub struct Config {
-    pub root: PathBuf,
     pub chat_roots: Vec<PathBuf>,
     pub empty_window_roots: Vec<PathBuf>,
     pub home: Option<PathBuf>,
@@ -35,7 +42,6 @@ pub struct Config {
 
 impl Config {
     pub fn from_env(env: Env) -> Option<Self> {
-        let root = agent_dir(env, Source::Copilot)?;
         let home = user_home(env);
         let mut chat_roots = Vec::new();
         let mut empty_window_roots = Vec::new();
@@ -45,14 +51,18 @@ impl Config {
             empty_window_roots.push(user.join("globalStorage/emptyWindowChatSessions"));
         }
         if let Some(h) = &home {
-            for rel in ["Library/Application Support/Code/User", ".config/Code/User"] {
+            let mut folders = ["Library/Application Support/Code/User", ".config/Code/User"];
+            if cfg!(target_os = "linux") {
+                folders.reverse(); // the one of this system first
+            }
+            for rel in folders {
                 let user = h.join(rel);
                 chat_roots.push(user.join("workspaceStorage"));
                 empty_window_roots.push(user.join("globalStorage/emptyWindowChatSessions"));
             }
         }
-        Some(Self {
-            root,
+        // The folder of the command-line tool is not one of them: it keeps no log we read.
+        (!chat_roots.is_empty()).then_some(Self {
             chat_roots,
             empty_window_roots,
             home,

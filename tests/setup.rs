@@ -191,6 +191,17 @@ fn setup_without_any_agent_says_so_and_fails() {
     );
 }
 
+/// Its command-line tool keeps no log we read: its folder alone is not something to collect.
+#[test]
+fn the_folder_of_the_copilot_command_line_is_not_taken_for_copilot() {
+    let rig = Rig::new();
+    authorize(&rig);
+    agents(&rig, true, false);
+    fs::create_dir_all(rig.dir.path().join(".copilot")).unwrap();
+    let out = rig.run(&["setup"]);
+    assert!(!out.text.contains("Copilot"), "{}", out.text);
+}
+
 #[test]
 fn setup_only_does_what_was_found_and_asked() {
     let rig = Rig::new();

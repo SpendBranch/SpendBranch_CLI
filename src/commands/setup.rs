@@ -57,13 +57,8 @@ pub(super) fn run(
             }
             Source::Cursor => crate::readers::cursor::Config::from_env(ctx.env)
                 .is_some_and(|c| c.root.is_dir() || c.state_db.is_some()),
-            Source::Copilot => {
-                crate::readers::copilot::Config::from_env(ctx.env).is_some_and(|c| {
-                    c.root.is_dir()
-                        || c.chat_roots.iter().any(|r| r.is_dir())
-                        || c.empty_window_roots.iter().any(|r| r.is_dir())
-                })
-            }
+            Source::Copilot => crate::readers::copilot::Config::from_env(ctx.env)
+                .is_some_and(|c| c.found().is_some()),
         })
         .collect();
     let missing: Vec<Source> = asked

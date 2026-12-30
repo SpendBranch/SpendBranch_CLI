@@ -45,7 +45,6 @@ fn a_chat_with_lines_of_15_mib_is_read_within_the_budget_of_sync() {
     f.set_modified(old).unwrap();
 
     let cfg = copilot::Config {
-        root: dir.path().join("none"),
         chat_roots: Vec::new(),
         empty_window_roots: vec![chats],
         home: None,
