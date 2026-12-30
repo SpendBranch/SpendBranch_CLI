@@ -4,8 +4,9 @@ The CLI is one program. Install it once per computer, outside any project. It re
 company authorized from Claude Code, Codex, Cursor and GitHub Copilot sessions, and sends metadata:
 IDs, model, token counts, speed tier, inference region, repository, branch and the identifier of the
 provider account that pays.
-Prompts, responses, code and local paths never leave your computer. Inline ghost-text completions in
-Copilot leave no local session log and are not collected.
+Prompts, responses, code and local paths never leave your computer. Of GitHub Copilot, only the
+Chat in VS Code is read: the Copilot CLI, Copilot in other editors and inline ghost-text completions
+are not collected.
 [What leaves your machine](https://spendbranch.com/docs/what-leaves) explains every field.
 
 ## Install: one command
