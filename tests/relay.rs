@@ -1027,3 +1027,28 @@ fn the_program_refuses_a_busy_port_an_unpaired_device_and_a_missing_otel() {
         "{said}"
     );
 }
+
+/// The system has no file left for one more connection: the relay waits and goes on.
+#[cfg(target_os = "linux")]
+#[test]
+fn running_out_of_open_files_does_not_end_the_relay() {
+    let rig = Rig::new();
+    authorize(&rig);
+    assert_eq!(rig.run(&["login"]).code, 0);
+    let (port, token) = agent_endpoint(&rig);
+    let mut child = start_program(&rig, port);
+    let pid = child.0.id().to_string();
+    let may_open = |files: &str| {
+        let set = Command::new("prlimit")
+            .args(["--pid", &pid, &format!("--nofile={files}:")])
+            .status();
+        assert!(set.unwrap().success());
+    };
+    may_open("3");
+    let waiting = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    thread::sleep(Duration::from_millis(500));
+    assert!(child.0.try_wait().unwrap().is_none(), "the relay ended");
+    drop(waiting);
+    may_open("256");
+    assert_eq!(post_to(port, &token, &sample()).0, 200);
+}

@@ -24,6 +24,10 @@ const READ_WAIT: Duration = Duration::from_secs(5);
 const REQUEST_WAIT: Duration = Duration::from_secs(10);
 /// The headers come at once from an exporter; whoever trickles them gives the slot back soon.
 const HEAD_WAIT: Duration = Duration::from_secs(2);
+/// How long to wait when the system has nothing left for one more connection, and how many times
+/// in a row: together, a little longer than a connection may take.
+const STARVED_PAUSE: Duration = Duration::from_millis(100);
+const STARVED_TRIES: u32 = 150;
 /// After an early answer, how much of the unread body is taken in, and for how long, so the
 /// close is a clean end of stream and not a reset that would lose the answer.
 const DRAIN_MAX: u64 = 256 * 1024;
@@ -127,10 +131,12 @@ pub fn serve_with(
 ) -> io::Result<()> {
     let limit = Mutex::new(RateLimit::default());
     let active = AtomicUsize::new(0);
+    let mut starved = 0;
     thread::scope(|scope| {
         while !stop.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((stream, peer)) => {
+                    starved = 0;
                     if stop.load(Ordering::Relaxed) {
                         break;
                     }
@@ -155,11 +161,25 @@ pub fn serve_with(
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 // A connection that died before it was accepted is not the listener's problem.
                 Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => {}
+                // The connections open now end within `REQUEST_WAIT`, and give back what is missing.
+                Err(e) if out_of_resources(&e) && starved < STARVED_TRIES => {
+                    starved += 1;
+                    thread::sleep(STARVED_PAUSE);
+                }
                 Err(e) => return Err(e),
             }
         }
         Ok(())
     })
+}
+
+/// The system has no more open files or memory for one more connection.
+fn out_of_resources(e: &io::Error) -> bool {
+    #[cfg(unix)]
+    let codes = [libc::EMFILE, libc::ENFILE, libc::ENOBUFS, libc::ENOMEM];
+    #[cfg(windows)]
+    let codes = [10024, 10055]; // WSAEMFILE, WSAENOBUFS
+    e.raw_os_error().is_some_and(|code| codes.contains(&code))
 }
 
 /// Whether the client runs as this user. Linux says so in `/proc/net/tcp`, macOS through
