@@ -2,8 +2,8 @@
 
 The CLI is one program. Install it once per computer, outside any project. It reads only what your
 company authorized from Claude Code, Codex, Cursor and GitHub Copilot sessions, and sends metadata:
-IDs, model, token counts, speed tier, inference region, repository, branch and the identifier of the
-provider account that pays.
+IDs, times, model, token counts, speed tier, inference region, repository, branch, the identifier of the
+provider account that pays and whether it is a subscription.
 Prompts, responses, code and local paths never leave your computer. Of GitHub Copilot, only the
 Chat in VS Code is read: the Copilot CLI, Copilot in other editors and inline ghost-text completions
 are not collected.

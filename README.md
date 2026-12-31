@@ -1,6 +1,6 @@
 # SpendBranch CLI
 
-Collects only company-authorized metadata (IDs, model, token counts, speed tier, inference region, normalized repository, branch and the provider account identifier that pays) from local AI coding agent sessions (Claude Code, Codex, Cursor and GitHub Copilot Chat in VS Code) and uploads it to SpendBranch. Prompts, responses, code and local paths never leave the device. [What leaves your machine](https://spendbranch.com/docs/what-leaves) explains every field.
+Collects only company-authorized metadata (IDs, times, model, token counts, speed tier, inference region, normalized repository, branch, the provider account identifier that pays and whether it is a subscription) from local AI coding agent sessions (Claude Code, Codex, Cursor and GitHub Copilot Chat in VS Code) and uploads it to SpendBranch. Prompts, responses, code and local paths never leave the device. [What leaves your machine](https://spendbranch.com/docs/what-leaves) explains every field.
 
 ## Install
 
@@ -40,6 +40,7 @@ This repository is **source-available for auditing, not open source**. It is pub
 Requires Rust 1.89 or newer.
 
 ```sh
+cargo build --release --locked && ./target/release/spendbranch --help
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked

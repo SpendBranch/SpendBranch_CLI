@@ -16,13 +16,14 @@ acknowledge your report and keep you informed while we fix it.
 
 These are the properties worth trying to break:
 
-- **Only metadata leaves the machine.** IDs, model, token counts, the speed tier and inference
-  region of an answer, a normalized repository (`host/owner/name`), a branch and, when it is
-  known, the identifier of the provider account that pays (a value that looks like an e-mail
-  address is refused). For GitHub Copilot that identifier is the GitHub username of the account
-  signed in, which may point to a person. Never prompts, responses, code, local paths, e-mail
-  addresses or, other than that username, people's names. The set of fields is fixed in the code and in `schema/ingest-v1.json`, and
-  [What leaves your machine](https://spendbranch.com/docs/what-leaves) explains each one.
+- **Only metadata leaves the machine.** IDs, model, token counts, the time, speed tier and inference
+  region of an answer, whether the account that pays is a subscription, a normalized repository
+  (`host/owner/name`), a branch and, when it is known, the identifier of the provider account that
+  pays (a value that looks like an e-mail address is refused). For GitHub Copilot that identifier is
+  the GitHub username of the account signed in, which may point to a person. Never prompts,
+  responses, code, local paths, e-mail addresses or, other than that username, people's names. The
+  set of fields is fixed in the code and in `schema/ingest-v1.json`, and [What leaves your
+  machine](https://spendbranch.com/docs/what-leaves) explains each one.
 - **What you leave out stays out.** A folder left out (`spendbranch projects`) and a paused agent
   (`spendbranch disable`) are applied on the device, before anything is buffered or reported as
   coverage. The choice and the folder names stay in the local database, and the server is not told.

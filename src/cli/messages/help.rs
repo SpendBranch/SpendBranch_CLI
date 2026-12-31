@@ -2,8 +2,8 @@
 
 pub const TAGLINE: &str = "· usage metadata for your organization";
 pub const PRIVACY: [&str; 3] = [
-    "Sends only company-authorized metadata: IDs, model, token counts, speed,",
-    "inference region, normalized repository, branch, and the account that pays.",
+    "Sends only company-authorized metadata: IDs, times, model, token counts, speed,",
+    "inference region, normalized repository, branch, and who pays and how.",
     "Prompts, responses, code, and paths never leave the device.",
 ];
 
